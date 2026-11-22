@@ -428,6 +428,8 @@ public sealed partial class HomePage : Page
             if (FavoritesNavText != null) FavoritesNavText.Text = loc["Nav_Favorites"];
             if (SavedMomentsNavText != null) SavedMomentsNavText.Text = loc["Nav_SavedMoments"];
             if (SharedNavText != null) SharedNavText.Text = loc["Nav_Shared"];
+            EditorNavText.Text = loc["Nav_ClipEditor"];
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(EditorNavButton, loc["Nav_ClipEditor"]);
             if (FoldersHeaderNavText != null) FoldersHeaderNavText.Text = loc["Nav_Folders"];
             if (FoldersAddNavText != null) FoldersAddNavText.Text = loc["Nav_AddFolder"];
             if (SettingsNavText != null) SettingsNavText.Text = loc["Nav_Settings"];
@@ -3600,6 +3602,8 @@ public sealed partial class HomePage : Page
         await ViewModel.AddDirectoryAsync(App.WindowHandle);
     }
 
+    private void OnOpenEditorClick(object sender, RoutedEventArgs e) => Helpers.EditorLauncher.Open();
+
     private async void OnOpenVideoFileClick(object sender, RoutedEventArgs e)
     {
         try
@@ -3813,7 +3817,11 @@ public sealed partial class HomePage : Page
             flyout.Items.Add(playItem);
 
             var shareItem = new MenuFlyoutItem { Text = loc?["ContextMenu_Share"] ?? "Share…", Icon = new FontIcon { Glyph = "" } };
-            shareItem.Click += async (s, args) => await Helpers.ShareUi.ShowAsync(clip, XamlRoot, DialogTheme);
+            var editItem = new MenuFlyoutItem { Text = loc?["Clip_Edit"], Icon = new FontIcon { Glyph = "\uE70F" } };
+            editItem.Click += (s, args) => Helpers.EditorLauncher.Open(clip);
+            flyout.Items.Add(editItem);
+            shareItem.Click += async (s, args) => await Helpers.ShareUi.ShowAsync(clip, XamlRoot, DialogTheme,
+                editBeforeSharing: (range, destination) => Helpers.EditorLauncher.Open(clip, range: range, destination: destination));
             flyout.Items.Add(shareItem);
             if (clip.IsShared)
             {

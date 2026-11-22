@@ -8,6 +8,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using Reeled.Models;
+using Reeled.Models.Editing;
 using Reeled.Services;
 using Reeled.Services.Sharing;
 
@@ -30,7 +31,9 @@ internal static class ShareUi
     private static ILocalizationService Loc => App.GetService<ILocalizationService>();
 
     /// <param name="range">The player's loop (start, length) when one is set, offered as "only this part".</param>
-    public static async Task ShowAsync(GameClip clip, XamlRoot? root, ElementTheme theme, (TimeSpan Start, TimeSpan Length)? range = null)
+    public static async Task ShowAsync(GameClip clip, XamlRoot? root, ElementTheme theme, (TimeSpan Start, TimeSpan Length)? range = null,
+        Action<(TimeSpan Start, TimeSpan Length)?, ShareDestination>? editBeforeSharing = null,
+        EditSequence? sequence = null, ExportOptions? export = null, ShareDestination? initialDestination = null)
     {
         if (root == null || IsOpen) return;
         var loc = Loc;
@@ -63,7 +66,9 @@ internal static class ShareUi
             MaxLines = 2,
             TextWrapping = TextWrapping.Wrap
         };
-        var facts = new TextBlock { FontSize = 12, Foreground = Brush("TextFillColorSecondaryBrush"), Text = Facts(subject) };
+        var shownSequence = job?.Request.Sequence ?? (job == null ? sequence : null);
+        var facts = new TextBlock { FontSize = 12, Foreground = Brush("TextFillColorSecondaryBrush"),
+            Text = shownSequence == null ? Facts(subject) : string.Format(loc["Export_Duration"], FormatTime(shownSequence.Duration)) };
         var headerText = new StackPanel { Spacing = 3, VerticalAlignment = VerticalAlignment.Center };
         headerText.Children.Add(name);
         headerText.Children.Add(facts);
@@ -138,7 +143,7 @@ internal static class ShareUi
         var destinations = new[] { ShareDestination.Litterbox, ShareDestination.Catbox, ShareDestination.GoFile, ShareDestination.PixelDrain, ShareDestination.FileOnly };
         var destinationBox = new ComboBox { HorizontalAlignment = HorizontalAlignment.Stretch };
         foreach (var d in destinations) destinationBox.Items.Add(DestinationName(d, prefs));
-        destinationBox.SelectedIndex = Math.Max(0, Array.IndexOf(destinations, prefs.Destination));
+        destinationBox.SelectedIndex = Math.Max(0, Array.IndexOf(destinations, initialDestination ?? prefs.Destination));
         var destinationInfo = new InfoBlock(Brush);
 
         // ---- Only the looped part ----
@@ -235,14 +240,18 @@ internal static class ShareUi
         resultPanel.Children.Add(fileRow);
 
         var options = new StackPanel { Spacing = 8 };
-        options.Children.Add(Label(loc["Share_Quality"]));
-        options.Children.Add(qualityRow);
-        options.Children.Add(customPanel);
-        options.Children.Add(qualityInfo.Root);
+        if (sequence == null)
+        {
+            options.Children.Add(Label(loc["Share_Quality"]));
+            options.Children.Add(qualityRow);
+            options.Children.Add(customPanel);
+            options.Children.Add(qualityInfo.Root);
+        }
         options.Children.Add(Label(loc["Share_Destination"]));
         options.Children.Add(destinationBox);
         options.Children.Add(destinationInfo.Root);
         if (rangeBox != null) options.Children.Add(rangeBox);
+        bool openEditor = false;
 
         var panel = new StackPanel { Spacing = 14, Width = 440, RequestedTheme = theme };
         panel.Children.Add(header);
@@ -261,8 +270,21 @@ internal static class ShareUi
             CloseButtonText = loc["Common_Cancel"],
             DefaultButton = ContentDialogButton.Primary
         };
-
         ShareQuality quality = prefs.Quality;
+        if (editBeforeSharing != null)
+        {
+            var editButton = new HyperlinkButton { Content = loc["Export_EditBeforeSharing"], Padding = new Thickness(0) };
+            options.Children.Add(editButton);
+            editButton.Click += (s, e) =>
+            {
+                prefs.Quality = quality;
+                prefs.Destination = Destination();
+                _ = storage.SaveSettingsAsync(storage.CurrentSettings);
+                openEditor = true;
+                dialog.Hide();
+            };
+        }
+
         ShareDestination Destination() => destinations[Math.Max(0, destinationBox.SelectedIndex)];
         bool UseRange() => rangeBox?.IsChecked == true;
 
@@ -304,7 +326,7 @@ internal static class ShareUi
             long target = prefs.TargetSizeMb * 1024L * 1024L;
             // A whole clip that already fits is sent as it is (see ShareService), so FFmpeg isn't needed for it
             bool alreadySmall = !UseRange() && originalBytes > 0 && originalBytes <= target;
-            bool needsFfmpeg = ShareService.NeedsFfmpeg(quality, UseRange()) && !(quality == ShareQuality.Compressed && alreadySmall);
+            bool needsFfmpeg = sequence != null || (ShareService.NeedsFfmpeg(quality, UseRange()) && !(quality == ShareQuality.Compressed && alreadySmall));
             bool hasFfmpeg = FfmpegLocator.IsAvailable;
             long customBytes = ClipCompressor.EstimateCustomBytes(TimeSpan.FromSeconds(seconds), CustomKbps(subject, prefs));
             switch (quality)
@@ -356,7 +378,7 @@ internal static class ShareUi
                         OpenSettingsRequested?.Invoke();
                     }));
             }
-            else if (ShareUploader.MaxBytes(destination) is long max && uploadBytes > max)
+            else if (sequence == null && ShareUploader.MaxBytes(destination) is long max && uploadBytes > max)
             {
                 blocked = true;
                 ShowNotice(InfoBarSeverity.Warning, loc["Share_TooBigTitle"],
@@ -478,10 +500,13 @@ internal static class ShareUi
                 return;
             }
 
-            prefs.Quality = quality;
+            if (sequence == null) prefs.Quality = quality;
             prefs.Destination = Destination();
             _ = storage.SaveSettingsAsync(storage.CurrentSettings);
-            var request = UseRange() && range is { } part
+            var request = sequence != null
+                ? new ShareRequest(clip, export!.TargetSizeMb > 0 ? ShareQuality.Compressed : ShareQuality.Custom,
+                    Destination(), Sequence: sequence, Export: export)
+                : UseRange() && range is { } part
                 ? new ShareRequest(clip, quality, Destination(), part.Start, part.Length)
                 : new ShareRequest(clip, quality, Destination());
             Attach(service.Start(request));
@@ -506,6 +531,7 @@ internal static class ShareUi
             FfmpegLocator.Changed -= OnFfmpegChanged;
             if (job != null) job.PropertyChanged -= OnJobChanged;
         }
+        if (openEditor) editBeforeSharing?.Invoke(UseRange() ? range : null, Destination());
     }
 
     /// <summary>
@@ -715,7 +741,8 @@ internal static class ShareUi
         {
             IsOpen = false;
         }
-        if (shareAgain && originalExists) await ShowAsync(clip, root, theme);
+        if (shareAgain && originalExists) await ShowAsync(clip, root, theme,
+            editBeforeSharing: (range, destination) => EditorLauncher.Open(clip, range: range, destination: destination));
     }
 
     private static string WhenText(DateTime utc)
@@ -741,7 +768,9 @@ internal static class ShareUi
     private static string RangeText(SharedLink share) =>
         share.StartMs is long s && share.LengthMs is long l
             ? $"{FormatTime(TimeSpan.FromMilliseconds(s))} → {FormatTime(TimeSpan.FromMilliseconds(s + l))}"
-            : string.Empty;
+            : share.EditedTitle != null && share.LengthMs is long duration
+                ? string.Format(Loc["Export_Duration"], FormatTime(TimeSpan.FromMilliseconds(duration)))
+                : string.Empty;
 
     /// <summary>"Expires in 2 h 10 min", "Expired", or what the host does with the file.</summary>
     private static string ExpiryText(SharedLink share)

@@ -341,6 +341,10 @@
                                VerticalAlignment="Center"
                                TextTrimming="CharacterEllipsis"
                                MaxWidth="550" />
+                    <Button x:Name="PlayerEditButton" Click="OnEditClick" Width="30" Height="30"
+                            Padding="0" Style="{ThemeResource SubtleButtonStyle}">
+                        <FontIcon Glyph="&#xE70F;" FontSize="13" Foreground="White" />
+                    </Button>
                     <Button x:Name="PlayerShareButton"
                             Click="OnShareClick"
                             Width="30"

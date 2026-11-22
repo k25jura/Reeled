@@ -40,8 +40,19 @@ public sealed partial class PlayerPage
         (TimeSpan, TimeSpan)? range = ViewModel.LoopStart is TimeSpan a && ViewModel.LoopEnd is TimeSpan b && b > a
             ? (a, b - a)
             : null;
-        await Helpers.ShareUi.ShowAsync(clip, XamlRoot, ElementTheme.Dark, range);
+        await Helpers.ShareUi.ShowAsync(clip, XamlRoot, ElementTheme.Dark, range,
+            (selection, destination) => Helpers.EditorLauncher.Open(clip, ViewModel.CurrentTime, selection, destination));
     }
+
+    private void EditCurrentClip()
+    {
+        if (ViewModel.CurrentClip is not { } clip) return;
+        (TimeSpan, TimeSpan)? range = ViewModel.LoopStart is TimeSpan a && ViewModel.LoopEnd is TimeSpan b && b > a
+            ? (a, b - a) : null;
+        Helpers.EditorLauncher.Open(clip, ViewModel.CurrentTime, range);
+    }
+
+    private void OnEditClick(object sender, RoutedEventArgs e) => EditCurrentClip();
 
     private void OnShareClick(object sender, RoutedEventArgs e) => ShareCurrentClip();
 
@@ -92,6 +103,7 @@ public sealed partial class PlayerPage
         menu.Items.Add(Item(loc["Player_Tooltip_PreviousClip"], "", vm.PlayPrevious, "P", vm.HasPreviousClip));
         menu.Items.Add(Item(loc["Player_Tooltip_NextClip"], "", vm.PlayNext, "N", vm.HasNextClip));
         menu.Items.Add(Item(loc["Player_MarkMoment_Title"], "", () => ShowMomentsFlyout(MomentsTabMark), "B"));
+        menu.Items.Add(Item(loc["Clip_Edit"], "\uE70F", EditCurrentClip, enabled: vm.CurrentClip != null));
         menu.Items.Add(Item(loc["Player_Share"] + "…", "", ShareCurrentClip, enabled: vm.CurrentClip != null));
         menu.Items.Add(new MenuFlyoutSeparator());
 

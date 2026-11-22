@@ -163,7 +163,16 @@ public static class ShareUploader
     private static ProgressFileContent OpenFile(string path, IProgress<double> progress)
     {
         var content = new ProgressFileContent(path, progress);
-        content.Headers.ContentType = new MediaTypeHeaderValue("video/mp4");
+        var mediaType = Path.GetExtension(path).ToLowerInvariant() switch
+        {
+            ".mp4" or ".m4v" => "video/mp4",
+            ".webm" => "video/webm",
+            ".mov" => "video/quicktime",
+            ".mkv" => "video/x-matroska",
+            ".avi" => "video/x-msvideo",
+            _ => "application/octet-stream"
+        };
+        content.Headers.ContentType = new MediaTypeHeaderValue(mediaType);
         return content;
     }
 

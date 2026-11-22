@@ -66,6 +66,7 @@ public class SharedLink
     /// <summary>The compressed or cut copy in the Shared folder; null when the original was sent or the copy was deleted.</summary>
     public string? CopyPath { get; set; }
     public long Bytes { get; set; }
+    public string? EditedTitle { get; set; }
     /// <summary>Only this part of the clip was shared (milliseconds).</summary>
     public long? StartMs { get; set; }
     public long? LengthMs { get; set; }

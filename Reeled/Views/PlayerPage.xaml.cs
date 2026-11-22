@@ -250,6 +250,8 @@ public sealed partial class PlayerPage : Page
             // Header Back Button
             if (BackToLibraryText != null) BackToLibraryText.Text = loc["Player_BackToLibrary"];
             if (BackToLibraryButton != null) ToolTipService.SetToolTip(BackToLibraryButton, loc["Player_Tooltip_BackToLibrary"]);
+            ToolTipService.SetToolTip(PlayerEditButton, loc["Clip_Edit"]);
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(PlayerEditButton, loc["Clip_Edit"]);
             if (PlayerShareButton != null)
             {
                 ToolTipService.SetToolTip(PlayerShareButton, loc["Player_Share"]);
@@ -716,6 +718,7 @@ public sealed partial class PlayerPage : Page
             SnapshotButton,
             ShareBarButton,
             PlayerShareButton,
+            PlayerEditButton,
             SpeedButton,
             MomentsButton,
             TracksButton,

@@ -1,0 +1,68 @@
+<Window
+    x:Class="Reeled.Views.ClipEditorWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <Grid x:Name="Root" Background="{ThemeResource ApplicationPageBackgroundThemeBrush}" AllowDrop="True"
+          DragOver="OnDragOver" Drop="OnDrop">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+        <CommandBar x:Name="Commands" DefaultLabelPosition="Right" IsDynamicOverflowEnabled="True">
+            <CommandBar.Content>
+                <TextBlock x:Name="Heading" FontSize="21" Margin="18,8" FontWeight="SemiBold" />
+            </CommandBar.Content>
+            <AppBarButton x:Name="Add" Icon="Add" Click="AddClick"/>
+            <AppBarButton x:Name="Undo" Icon="Undo" Click="UndoClick"/>
+            <AppBarButton x:Name="Redo" Icon="Redo" Click="RedoClick"/>
+            <AppBarSeparator/>
+            <AppBarButton x:Name="Export" Icon="Share" Click="ExportClick"/>
+        </CommandBar>
+        <Grid Grid.Row="1" Padding="16,4,16,0" ColumnSpacing="12">
+            <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition x:Name="InspectorColumn" Width="294"/></Grid.ColumnDefinitions>
+            <Border CornerRadius="8" Background="{ThemeResource LayerFillColorDefaultBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1">
+                <Grid>
+                    <MediaPlayerElement x:Name="Monitor" AreTransportControlsEnabled="False" AutoPlay="False" Stretch="Uniform" />
+                    <Image x:Name="Still" Stretch="Uniform"/>
+                    <Button x:Name="EmptyPrompt" HorizontalAlignment="Center" VerticalAlignment="Center" Click="AddClick"/>
+                </Grid>
+            </Border>
+            <ScrollViewer x:Name="InspectorScroll" Grid.Column="1" HorizontalScrollMode="Disabled">
+                <StackPanel x:Name="Inspector" Spacing="8" Padding="8,4,10,12"/>
+            </ScrollViewer>
+        </Grid>
+        <Grid Grid.Row="2" Padding="16,5" ColumnSpacing="10">
+            <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+            <Button x:Name="Play" Click="PlayClick" Padding="10,5"><FontIcon x:Name="PlayIcon" Glyph="&#xE768;" FontSize="16"/></Button>
+            <TextBlock Grid.Column="1" x:Name="Clock" VerticalAlignment="Center" FontSize="13"/>
+            <Slider Grid.Column="2" x:Name="Seek" Minimum="0" StepFrequency="0.001" ValueChanged="OnSeek" VerticalAlignment="Center"/>
+            <Button x:Name="CancelPreview" Grid.Column="3" Click="CancelPreviewClick" Visibility="Collapsed"/>
+        </Grid>
+        <Grid Grid.Row="3" x:Name="TimelinePanel" Background="{ThemeResource LayerFillColorDefaultBrush}" Padding="16,6,16,12" RowSpacing="4">
+            <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+            <CommandBar x:Name="TimelineCommands" DefaultLabelPosition="Right" IsDynamicOverflowEnabled="True">
+                <CommandBar.Content><TextBlock x:Name="TimelineHeading" FontWeight="SemiBold" FontSize="18" Margin="0,8,12,8"/></CommandBar.Content>
+                <AppBarButton x:Name="Split" Icon="Cut" Click="SplitClick"/>
+                <AppBarButton x:Name="Remove" Icon="Delete" Click="RemoveClick"/>
+                <AppBarButton x:Name="Earlier" Icon="Back" Click="EarlierClick"/>
+                <AppBarButton x:Name="Later" Icon="Forward" Click="LaterClick"/>
+                <AppBarSeparator/>
+                <AppBarButton x:Name="ZoomOut" Icon="ZoomOut" Click="ZoomOutClick"/>
+                <AppBarButton x:Name="ZoomIn" Icon="ZoomIn" Click="ZoomInClick"/>
+                <AppBarButton x:Name="Fit" Click="FitClick">
+                    <AppBarButton.Icon><FontIcon Glyph="&#xE9A6;"/></AppBarButton.Icon>
+                </AppBarButton>
+            </CommandBar>
+            <ScrollViewer x:Name="TimelineScroll" Grid.Row="1" Height="166" HorizontalScrollMode="Enabled" HorizontalScrollBarVisibility="Auto"
+                          VerticalScrollMode="Enabled" VerticalScrollBarVisibility="Auto" SizeChanged="TimelineSizeChanged">
+                <Grid x:Name="LaneGrid" HorizontalAlignment="Left" VerticalAlignment="Top">
+                    <Canvas x:Name="Lanes" Background="Transparent" Tapped="LaneTapped"/>
+                    <Border x:Name="Playhead" IsHitTestVisible="False" HorizontalAlignment="Left" VerticalAlignment="Stretch" Width="2" Background="{ThemeResource AccentFillColorDefaultBrush}"/>
+                </Grid>
+            </ScrollViewer>
+            <TextBlock x:Name="Status" Grid.Row="2" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+        </Grid>
+    </Grid>
+</Window>

@@ -6,13 +6,16 @@ using System.Threading;
 using System.Threading.Tasks;
 using CommunityToolkit.Mvvm.ComponentModel;
 using Reeled.Models;
+using Reeled.Models.Editing;
+using Reeled.Services.Editing;
 
 namespace Reeled.Services.Sharing;
 
 public enum ShareStage { Preparing, Compressing, Trimming, Uploading, Done, Failed, Cancelled }
 
 /// <summary>What to share: a clip (or the part start..start+length of it), how, and where.</summary>
-public sealed record ShareRequest(GameClip Clip, ShareQuality Quality, ShareDestination Destination, TimeSpan? Start = null, TimeSpan? Length = null);
+public sealed record ShareRequest(GameClip Clip, ShareQuality Quality, ShareDestination Destination, TimeSpan? Start = null, TimeSpan? Length = null,
+    EditSequence? Sequence = null, ExportOptions? Export = null);
 
 /// <summary>One share in progress or finished. Created on the UI thread, so its progress updates arrive there.</summary>
 public sealed partial class ShareJob : ObservableObject
@@ -196,8 +199,9 @@ public sealed class ShareService
             ExpiresUtc = expires,
             CopyPath = isCopy ? job.OutputPath : null,
             Bytes = job.OutputBytes,
+            EditedTitle = request.Sequence != null ? request.Clip.CustomTitle ?? Path.GetFileNameWithoutExtension(request.Clip.FileName) : null,
             StartMs = request.Start is TimeSpan s ? (long)s.TotalMilliseconds : null,
-            LengthMs = request.Length is TimeSpan l ? (long)l.TotalMilliseconds : null
+            LengthMs = (request.Sequence?.Duration ?? request.Length) is TimeSpan l ? (long)l.TotalMilliseconds : null
         });
         Save(source);
     }
@@ -227,12 +231,24 @@ public sealed class ShareService
         try
         {
             string source = request.Clip.FilePath;
-            if (!File.Exists(source)) throw new ShareUploadException(_loc["Share_Error_Missing"]);
+            if (request.Sequence == null && !File.Exists(source)) throw new ShareUploadException(_loc["Share_Error_Missing"]);
             string fileToShare = source;
 
             // A whole clip that already fits goes as it is: re-encoding would only lose quality
-            bool alreadySmall = !range && new FileInfo(source).Length <= prefs.TargetSizeMb * 1024L * 1024L;
-            if (request.Quality == ShareQuality.Custom || (request.Quality == ShareQuality.Compressed && !alreadySmall))
+            bool alreadySmall = request.Sequence == null && !range && new FileInfo(source).Length <= prefs.TargetSizeMb * 1024L * 1024L;
+            if (request.Sequence is { } sequence)
+            {
+                var options = request.Export ?? throw new ArgumentException(nameof(request.Export));
+                Directory.CreateDirectory(WorkFolder);
+                string extension = options.Container == ExportContainer.WebM ? ".webm" : ".mp4";
+                workFile = Path.Combine(WorkFolder, $"{SafeName(request.Clip)}-{Guid.NewGuid():N}{extension}");
+                job.Stage = ShareStage.Compressing;
+                job.Status = _loc["Export_Rendering"];
+                var progress = new Progress<double>(p => job.Progress = p * prepWeight);
+                await new EditRenderer().RenderAsync(sequence, workFile, options, progress, token);
+                fileToShare = workFile;
+            }
+            else if (request.Quality == ShareQuality.Custom || (request.Quality == ShareQuality.Compressed && !alreadySmall))
             {
                 Directory.CreateDirectory(WorkFolder);
                 string output = Path.Combine(WorkFolder, CopyName(request.Clip, ".mp4"));
@@ -272,6 +288,7 @@ public sealed class ShareService
 
             job.OutputPath = fileToShare;
             job.OutputBytes = new FileInfo(fileToShare).Length;
+            token.ThrowIfCancellationRequested();
 
             if (upload)
             {

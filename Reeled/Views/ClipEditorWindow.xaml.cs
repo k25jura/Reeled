@@ -80,8 +80,7 @@ public sealed partial class ClipEditorWindow : Window
             ApplyTimelineScroll();
             ApplyElementScroll();
             if (ready && !previewFullscreen && !timelineDrawTimer.IsEnabled &&
-                (Math.Abs(lastViewportWidth - TimelineViewportWidth) > .5 ||
-                 Math.Abs(lastViewportHeight - TimelineScroll.ViewportHeight) > .5))
+                Math.Abs(lastViewportWidth - TimelineViewportWidth) > .5)
                 ScheduleTimelineDraw();
         };
         TrackHeaderScroll.ViewChanged += (_, _) =>

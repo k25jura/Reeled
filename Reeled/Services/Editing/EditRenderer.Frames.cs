@@ -48,17 +48,23 @@ public sealed partial class EditRenderer
     }
 
     /// <summary>Returns absolute peak amplitude in equal time bins for one unmixed source stream.</summary>
-    public async Task<float[]> WaveformAsync(EditSegment segment, int streamIndex, int bins, CancellationToken ct = default)
+    public Task<float[]> WaveformAsync(EditSegment segment, int streamIndex, int bins, CancellationToken ct = default)
     {
-        if (bins is < 1 or > 65536) throw new ArgumentOutOfRangeException(nameof(bins));
         if (!segment.Source.AudioStreams.Any(s => s.StreamIndex == streamIndex) || segment.Duration <= TimeSpan.Zero)
             throw new ArgumentException("Invalid audio range.");
+        return WaveformAsync(segment.Source.Path, streamIndex, segment.In, segment.Duration, bins, ct);
+    }
+
+    internal async Task<float[]> WaveformAsync(string path, int? streamIndex, TimeSpan start, TimeSpan duration, int bins,
+        CancellationToken ct)
+    {
+        if (bins is < 1 or > 65536) throw new ArgumentOutOfRangeException(nameof(bins));
         const int rate = 8000;
         var peaks = new float[bins];
         var buffer = new byte[16385];
-        long samples = Math.Max(1, (long)Math.Ceiling(segment.Duration.TotalSeconds * rate));
-        await RunAsync(Ffmpeg, ["-nostdin", "-v", "error", "-ss", Number(segment.In.TotalSeconds), "-t",
-            Number(segment.Duration.TotalSeconds), "-i", segment.Source.Path, "-map", $"0:{streamIndex}",
+        long samples = Math.Max(1, (long)Math.Ceiling(duration.TotalSeconds * rate));
+        await RunAsync(Ffmpeg, ["-nostdin", "-v", "error", "-ss", Number(start.TotalSeconds), "-t",
+            Number(duration.TotalSeconds), "-i", path, "-map", streamIndex is int absoluteStream ? $"0:{absoluteStream}" : "0:a:0",
             "-af", $"aresample={rate}:async=1:first_pts=0", "-ac", "1", "-ar", Number(rate), "-f", "s16le", "pipe:1"],
             async stream =>
             {

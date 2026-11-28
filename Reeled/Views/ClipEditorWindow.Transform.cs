@@ -117,14 +117,14 @@ public sealed partial class ClipEditorWindow
         return bitmap;
     }
 
-    private async Task LoadViewportImageAsync(string path, BitmapImage bitmap)
+    private async Task LoadViewportImageAsync(string path, BitmapImage bitmap, bool refreshViewport = true)
     {
         try
         {
             var file = await Windows.Storage.StorageFile.GetFileFromPathAsync(path);
             using var stream = await file.OpenReadAsync();
             await bitmap.SetSourceAsync(stream);
-            if (!closed)
+            if (!closed && refreshViewport)
             {
                 UpdateViewportTransform();
                 if (LiveViewport.Visibility == Visibility.Visible) PositionLiveScene();

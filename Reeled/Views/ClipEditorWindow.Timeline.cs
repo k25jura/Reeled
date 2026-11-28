@@ -16,17 +16,22 @@ namespace Reeled.Views;
 
 public sealed partial class ClipEditorWindow
 {
-    private double scale = 1, fitScale = 1, lastRenderedOffset, lastViewportWidth, lastViewportHeight;
+    private double scale = 1, fitScale = 1, lastRenderedOffset, lastViewportWidth;
     private bool hasTimelineScale;
     private bool fitTimeline = true;
     private double? pendingTimelineOffset;
     private readonly DispatcherTimer timelineDrawTimer = new() { Interval = TimeSpan.FromMilliseconds(16) };
     private CancellationTokenSource? drawing;
-    private readonly Dictionary<(string Path, long Time), BitmapImage> thumbnails = new();
-    private readonly Dictionary<(string Path, long Time, CancellationToken Request), Task<BitmapImage>> loadingThumbnails = new();
-    private readonly Dictionary<(string Path, int Stream), float[]> waveforms = new();
-    private readonly Dictionary<(string Path, int Stream), Task<float[]>> loadingWaveforms = new();
+    private readonly record struct ThumbnailKey(string Path, int Stream, long Time);
+    private sealed record TimelineWaveform(float[] Peaks, TimeSpan Duration);
+    private readonly Dictionary<ThumbnailKey, BitmapImage> thumbnails = new();
+    private readonly Dictionary<ThumbnailKey, Task<BitmapImage>> loadingThumbnails = new();
+    private readonly Dictionary<string, BitmapImage> overlayThumbnails = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<(string Path, int? Stream), TimelineWaveform> waveforms = new();
+    private readonly Dictionary<(string Path, int? Stream), Task<TimelineWaveform>> loadingWaveforms = new();
+    private readonly List<Rectangle> rulerGuides = new();
     private readonly SemaphoreSlim decoding = new(2);
+    private readonly SemaphoreSlim thumbnailDecoding = new(2);
     private readonly SemaphoreSlim waveformDecoding = new(1);
     private const double TimelineOverscan = 120;
     private const double RulerHeight = 32, MomentsHeight = 18, FilmHeight = 48, AudioHeight = 32;
@@ -332,6 +337,7 @@ public sealed partial class ClipEditorWindow
         LaneGrid.Width = Lanes.Width = width;
         LaneGrid.Height = Lanes.Height = Playhead.Height = Math.Max(TimelineContentHeight, TimelineScroll.ViewportHeight);
         TrackHeaders.MinHeight = Lanes.Height + Math.Max(0, TrackHeaderScroll.ActualHeight - TimelineScroll.ViewportHeight);
+        foreach (var guide in rulerGuides) guide.Height = Playhead.Height - RulerHeight;
     }
 
     private void ScheduleTimelineDraw()
@@ -341,7 +347,9 @@ public sealed partial class ClipEditorWindow
 
     private void TimelineSizeChanged(object sender, SizeChangedEventArgs e)
     {
-        if (ready && !previewFullscreen) ScheduleTimelineDraw();
+        if (!ready || previewFullscreen) return;
+        if (Math.Abs(e.NewSize.Width - e.PreviousSize.Width) > .5) ScheduleTimelineDraw();
+        else if (Math.Abs(e.NewSize.Height - e.PreviousSize.Height) > .5) UpdateTimelineExtent();
     }
 
     private void LaneTapped(object sender, TappedRoutedEventArgs e)
@@ -456,10 +464,10 @@ public sealed partial class ClipEditorWindow
         var request = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
         drawing = request;
         Lanes.Children.Clear();
+        rulerGuides.Clear();
         var sequence = document.Sequence;
         var viewport = TimelineViewportWidth;
         lastViewportWidth = viewport;
-        lastViewportHeight = TimelineScroll.ViewportHeight;
         double duration = document.Duration.TotalSeconds;
         fitScale = viewport / Math.Max(.001, duration);
         if ((!hasTimelineScale || fitTimeline) && !sequence.Segments.IsEmpty)
@@ -530,7 +538,7 @@ public sealed partial class ClipEditorWindow
                 DrawSegment(i, s, segmentStart, segmentWidth, left, right, jobs, request.Token);
             segmentStart += segmentWidth;
         }
-        DrawElementLanes(sequence, left, right);
+        DrawElementLanes(sequence, left, right, jobs, request.Token);
         _ = RunVisualJobs(jobs, request);
     }
 
@@ -551,8 +559,10 @@ public sealed partial class ClipEditorWindow
             label.Foreground = Brush("TextFillColorSecondaryBrush");
             label.IsHitTestVisible = false;
             Place(label, x + 4, 2);
-            Place(new Rectangle { Width = 1, Height = Playhead.Height - RulerHeight, Fill = divider, Opacity = .55,
-                IsHitTestVisible = false }, x, RulerHeight);
+            var guide = new Rectangle { Width = 1, Height = Playhead.Height - RulerHeight, Fill = divider, Opacity = .55,
+                IsHitTestVisible = false };
+            rulerGuides.Add(guide);
+            Place(guide, x, RulerHeight);
             for (int i = 0; i < 5; i++)
             {
                 double tickX = x + i * interval * scale / 5;
@@ -563,7 +573,7 @@ public sealed partial class ClipEditorWindow
         }
     }
 
-    private void DrawElementLanes(EditSequence sequence, double left, double right)
+    private void DrawElementLanes(EditSequence sequence, double left, double right, List<Func<Task>> jobs, CancellationToken ct)
     {
         foreach (var item in sequence.Elements)
         {
@@ -582,6 +592,45 @@ public sealed partial class ClipEditorWindow
                 BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(3), Padding = new Thickness(4, 0, 4, 0),
                 Child = end - start >= 52 ? TrackCaption(name, appearance) : Label(name, 11)
             };
+            if (item.Kind == ElementKind.Image && end - start >= 60)
+            {
+                if (!overlayThumbnails.TryGetValue(item.Value, out var bitmap))
+                {
+                    if (overlayThumbnails.Count >= 96) overlayThumbnails.Remove(overlayThumbnails.Keys.First());
+                    overlayThumbnails[item.Value] = bitmap = new BitmapImage { DecodePixelWidth = 64 };
+                    _ = LoadViewportImageAsync(item.Value, bitmap, refreshViewport: false);
+                }
+                var picture = new Image { Source = bitmap, Width = 26, Height = 23, Stretch = Stretch.UniformToFill,
+                    VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = false };
+                var caption = Label(name, 11);
+                caption.VerticalAlignment = VerticalAlignment.Center;
+                caption.TextTrimming = TextTrimming.CharacterEllipsis;
+                var row = new Grid { ColumnSpacing = 4, Children = { picture, caption } };
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                row.ColumnDefinitions.Add(new ColumnDefinition());
+                Grid.SetColumn(caption, 1);
+                tile.Child = row;
+            }
+            if (item.Kind == ElementKind.Audio && end - start >= 12)
+            {
+                var waveform = new Polyline { Stroke = appearance.Stroke, StrokeThickness = 1, IsHitTestVisible = false,
+                    Opacity = item.AudioMuted || (sequence.HasSoloedAddedAudio && !item.AudioSolo) ? .15 : .38 };
+                double firstSecond = item.SourceOffset.TotalSeconds + (start - item.Start.TotalSeconds * scale) / scale;
+                double secondsPerPixel = 1 / scale;
+                if (waveforms.TryGetValue((item.Value, item.AudioStreamIndex), out var cached))
+                    SetWavePoints(waveform, cached, firstSecond, secondsPerPixel, end - start);
+                else
+                    jobs.Add(async () =>
+                    {
+                        var duration = await AudioDurationAsync(item).WaitAsync(ct);
+                        if (duration is { Ticks: > 0 })
+                            await LoadWave(waveform, item.Value, item.AudioStreamIndex, duration.Value,
+                                firstSecond, secondsPerPixel, end - start, ct);
+                    });
+                var caption = (UIElement)tile.Child;
+                tile.Child = null;
+                tile.Child = new Grid { Children = { waveform, caption } };
+            }
             Describe(tile, name);
             BindTimelineItem(tile, () => item, y, selected,
                 () => SelectElement(item, scrollTrack: false, seekToElement: false),
@@ -758,6 +807,7 @@ public sealed partial class ClipEditorWindow
         };
         Place(film, visibleLeft, FilmTop);
         const double tile = 86;
+        double sampleInterval = Math.Pow(2, Math.Clamp(Math.Floor(Math.Log2(tile / scale)), -2, 12));
         for (double local = Math.Floor((visibleLeft - x) / tile) * tile; local < visibleRight - x; local += tile)
         {
             double start = Math.Max(visibleLeft, x + local);
@@ -766,16 +816,15 @@ public sealed partial class ClipEditorWindow
             var image = new Image { Width = end - start - 2, Height = FilmHeight - 8, Stretch = Stretch.UniformToFill, IsHitTestVisible = false };
             Place(image, start + 1, FilmTop + 3);
             double localTime = Math.Clamp((local + tile * .5) / scale, 0, segment.Duration.TotalSeconds * .999);
-            double sampleInterval = Math.Pow(2, Math.Clamp(Math.Floor(Math.Log2(tile / scale)), -2, 12));
             double sourceTime = segment.In.TotalSeconds + localTime;
             var t = SampleAt(sampleInterval);
-            var key = (segment.Source.Path, t.Ticks);
+            var key = new ThumbnailKey(segment.Source.Path, segment.Source.VideoStreamIndex, t.Ticks);
             if (thumbnails.TryGetValue(key, out var cached)) image.Source = cached;
             else
             {
                 // Reuse an already decoded sample from a nearby zoom level until this tile loads.
-                if (thumbnails.TryGetValue((key.Path, SampleAt(sampleInterval / 2).Ticks), out var nearby) ||
-                    thumbnails.TryGetValue((key.Path, SampleAt(sampleInterval * 2).Ticks), out nearby))
+                if (thumbnails.TryGetValue(key with { Time = SampleAt(sampleInterval / 2).Ticks }, out var nearby) ||
+                    thumbnails.TryGetValue(key with { Time = SampleAt(sampleInterval * 2).Ticks }, out nearby))
                     image.Source = nearby;
                 jobs.Add(() => LoadThumbnail(image, segment.Source, t, ct));
             }
@@ -832,7 +881,13 @@ public sealed partial class ClipEditorWindow
                 BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(3), Background = sourceAudioTrack.Clip,
                 IsHitTestVisible = false }, visibleLeft, y);
             Place(waveform, visibleLeft, y);
-            jobs.Add(() => LoadWave(waveform, segment, mix.StreamIndex, visibleLeft - x, visibleWidth, width, ct));
+            double sourceStart = segment.In.TotalSeconds + (visibleLeft - x) / scale;
+            double secondsPerPixel = 1 / scale;
+            if (waveforms.TryGetValue((segment.Source.Path, mix.StreamIndex), out var cached))
+                SetWavePoints(waveform, cached, sourceStart, secondsPerPixel, visibleWidth);
+            else
+                jobs.Add(() => LoadWave(waveform, segment.Source.Path, mix.StreamIndex, segment.Source.Duration,
+                    sourceStart, secondsPerPixel, visibleWidth, ct));
             if (visibleWidth > 72)
             {
                 var name = TrackCaption(TrackName(segment, mix.StreamIndex), sourceAudioTrack);
@@ -933,56 +988,74 @@ public sealed partial class ClipEditorWindow
 
     private async Task LoadThumbnail(Image image, SourceMedia source, TimeSpan time, CancellationToken ct)
     {
-        var key = (source.Path, time.Ticks);
+        var key = new ThumbnailKey(source.Path, source.VideoStreamIndex, time.Ticks);
         if (!thumbnails.TryGetValue(key, out var bitmap))
         {
-            var pending = (source.Path, time.Ticks, ct);
-            if (!loadingThumbnails.TryGetValue(pending, out var fetch))
-                loadingThumbnails[pending] = fetch = DecodeThumbnail(source, time, key, ct);
-            try { bitmap = await fetch; }
-            finally { loadingThumbnails.Remove(pending); }
+            if (!loadingThumbnails.TryGetValue(key, out var fetch))
+                loadingThumbnails[key] = fetch = DecodeThumbnail(source, time, key, lifetime.Token);
+            bitmap = await fetch.WaitAsync(ct);
         }
         ct.ThrowIfCancellationRequested();
         image.Source = bitmap;
     }
 
-    private async Task<BitmapImage> DecodeThumbnail(SourceMedia source, TimeSpan time, (string Path, long Time) key, CancellationToken ct)
+    private async Task<BitmapImage> DecodeThumbnail(SourceMedia source, TimeSpan time, ThumbnailKey key, CancellationToken ct)
     {
-        var bytes = await Task.Run(() => renderer.ThumbnailAsync(source, time, ct), ct);
-        ct.ThrowIfCancellationRequested();
-        var bitmap = await DecodeAsync(bytes);
-        ct.ThrowIfCancellationRequested();
-        if (thumbnails.Count >= 384) thumbnails.Remove(thumbnails.Keys.First());
-        thumbnails[key] = bitmap;
-        return bitmap;
+        try
+        {
+            await thumbnailDecoding.WaitAsync(ct);
+            try
+            {
+                var bytes = await Task.Run(() => renderer.ThumbnailAsync(source, time, ct), ct);
+                ct.ThrowIfCancellationRequested();
+                var bitmap = await DecodeAsync(bytes);
+                ct.ThrowIfCancellationRequested();
+                if (thumbnails.Count >= 384) thumbnails.Remove(thumbnails.Keys.First());
+                return thumbnails[key] = bitmap;
+            }
+            finally { thumbnailDecoding.Release(); }
+        }
+        finally { loadingThumbnails.Remove(key); }
     }
 
-    private async Task LoadWave(Polyline line, EditSegment s, int stream, double offset, double visibleWidth, double width, CancellationToken ct)
+    private async Task LoadWave(Polyline line, string path, int? stream, TimeSpan duration, double sourceStart,
+        double secondsPerPixel, double visibleWidth, CancellationToken ct)
     {
-        var key = (s.Source.Path, stream);
-        if (!waveforms.TryGetValue(key, out var values))
+        var key = (path, stream);
+        if (!waveforms.TryGetValue(key, out var waveform))
         {
             if (!loadingWaveforms.TryGetValue(key, out var fetch))
-                loadingWaveforms[key] = fetch = DecodeWaveform(s, stream, key, lifetime.Token);
-            values = await fetch.WaitAsync(ct);
+                loadingWaveforms[key] = fetch = DecodeWaveform(key, duration, lifetime.Token);
+            waveform = await fetch.WaitAsync(ct);
         }
         ct.ThrowIfCancellationRequested();
+        SetWavePoints(line, waveform, sourceStart, secondsPerPixel, visibleWidth);
+    }
+
+    private static void SetWavePoints(Polyline line, TimelineWaveform waveform, double sourceStart,
+        double secondsPerPixel, double visibleWidth)
+    {
+        var values = waveform.Peaks;
         if (values.Length == 0) return;
         var points = new PointCollection();
         const double center = AudioHeight / 2;
+        double binsPerPixel = secondsPerPixel / waveform.Duration.TotalSeconds * values.Length;
+        double offset = sourceStart / waveform.Duration.TotalSeconds * values.Length;
         for (int x = 1; x < visibleWidth - 1; x += 3)
         {
-            double second = s.In.TotalSeconds + (x + offset) / width * s.Duration.TotalSeconds;
-            int index = Math.Clamp((int)(second / s.Source.Duration.TotalSeconds * values.Length), 0, values.Length - 1);
-            double amp = Math.Max(.5, Math.Clamp(values[index], 0f, 1f) * (center - 2));
+            double firstBin = offset + (x - 1) * binsPerPixel;
+            int first = Math.Clamp((int)firstBin, 0, values.Length - 1);
+            int end = Math.Clamp((int)(firstBin + 3 * binsPerPixel), first + 1, values.Length);
+            float peak = 0;
+            for (int i = first; i < end; i++) peak = Math.Max(peak, values[i]);
+            double amp = Math.Max(.5, Math.Clamp(peak, 0f, 1f) * (center - 2));
             points.Add(new Point(x, center - amp));
             points.Add(new Point(x, center + amp));
         }
         line.Points = points;
     }
 
-    private async Task<float[]> DecodeWaveform(EditSegment segment, int stream,
-        (string Path, int Stream) key, CancellationToken ct)
+    private async Task<TimelineWaveform> DecodeWaveform((string Path, int? Stream) key, TimeSpan duration, CancellationToken ct)
     {
         try
         {
@@ -990,16 +1063,13 @@ public sealed partial class ClipEditorWindow
             float[] values;
             try
             {
-                var source = segment.Source;
-                int bins = (int)Math.Clamp(source.Duration.TotalSeconds * 200, 2048, 65536);
-                var entireSource = segment with { In = TimeSpan.Zero, Out = source.Duration };
-                values = await Task.Run(() => renderer.WaveformAsync(entireSource, stream, bins, ct), ct);
+                int bins = (int)Math.Clamp(duration.TotalSeconds * 200, 2048, 65536);
+                values = await Task.Run(() => renderer.WaveformAsync(key.Path, key.Stream, TimeSpan.Zero, duration, bins, ct), ct);
             }
             finally { waveformDecoding.Release(); }
             ct.ThrowIfCancellationRequested();
             if (waveforms.Count >= 128) waveforms.Remove(waveforms.Keys.First());
-            waveforms[key] = values;
-            return values;
+            return waveforms[key] = new TimelineWaveform(values, duration);
         }
         finally { loadingWaveforms.Remove(key); }
     }

@@ -48,10 +48,11 @@ internal static class MediaProcess
         }
     }
 
-    public static async Task<byte[]> CaptureAsync(string executable, IEnumerable<string> args, CancellationToken ct)
+    public static async Task<byte[]> CaptureAsync(string executable, IEnumerable<string> args, CancellationToken ct,
+        string? workingDirectory = null)
     {
         using var data = new MemoryStream();
-        await RunAsync(executable, args, stream => stream.CopyToAsync(data, ct), ct).ConfigureAwait(false);
+        await RunAsync(executable, args, stream => stream.CopyToAsync(data, ct), ct, workingDirectory).ConfigureAwait(false);
         return data.ToArray();
     }
 }

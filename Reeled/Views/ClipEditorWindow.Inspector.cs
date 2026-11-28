@@ -207,7 +207,8 @@ public sealed partial class ClipEditorWindow
     }
 
     private InspectorNumber Parameter(StackPanel fields, string key, double value, double min, double max,
-        Func<double, double?>? apply = null, bool subValue = false)
+        Func<double, double?>? apply = null, bool subValue = false, Action<double>? preview = null,
+        Action<bool>? finishPreview = null, string? historyKey = null)
     {
         var input = new TextBox { Style = (Style)Root.Resources["EditorNumericTextStyle"],
             TextAlignment = TextAlignment.Right, IsSpellCheckEnabled = false, IsTextPredictionEnabled = false, MaxLength = 24 };
@@ -215,8 +216,8 @@ public sealed partial class ClipEditorWindow
         var history = new NumberHistory();
         if (fields.Tag is { } scope)
         {
-            var historyKey = (scope, key);
-            if (!numericHistory.TryGetValue(historyKey, out history!)) numericHistory[historyKey] = history = new();
+            var entry = (scope, historyKey ?? key);
+            if (!numericHistory.TryGetValue(entry, out history!)) numericHistory[entry] = history = new();
         }
         var field = new InspectorNumber(input, value, min, max, apply, history);
         var actions = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
@@ -248,7 +249,8 @@ public sealed partial class ClipEditorWindow
             else if (e.Key == VirtualKey.Escape) { field.RevertDraft(); e.Handled = true; }
         };
         double step = key is "CanvasWidth" or "CanvasHeight" ? 2 : Math.Min(1, (max - min) / 200);
-        BindNumericDrag(input, dragSurface, field, step, key is "CanvasWidth" or "CanvasHeight" ? 2 : 0, Commit);
+        BindNumericDrag(input, dragSurface, field, step, key is "CanvasWidth" or "CanvasHeight" ? 2 : 0, Commit,
+            preview, finishPreview);
         return field;
 
         void Commit()
@@ -302,9 +304,14 @@ public sealed partial class ClipEditorWindow
             {
                 if (Current() is not { } clip) return null;
                 document.SetPlayback(value / 100, clip.InterpolateFrames, clip.PreservePitch);
-                RefreshEdit();
+                RefreshInspectorEdit();
                 return value;
-            });
+            }, preview: value =>
+            {
+                if (Current() is { } clip && document.At(document.Position) == selection)
+                    PreviewInspectorFrame(document.Sequence with { Segments = document.Sequence.Segments.SetItem(selection,
+                        clip with { PlaybackRate = value / 100 }) });
+            }, finishPreview: FinishInspectorPreview);
             var interpolate = new CheckBox { Content = L("FrameInterpolation"), IsChecked = segment.InterpolateFrames };
             var preserve = new CheckBox { Content = L("PreservePitch"), IsChecked = segment.PreservePitch };
             speed.Fields.Children.Add(interpolate);
@@ -325,7 +332,7 @@ public sealed partial class ClipEditorWindow
             {
                 if (Current() is not { } current || current.Effects == adjustment) return;
                 document.SetEffects(adjustment);
-                RefreshEdit(refreshInspector: false);
+                RefreshInspectorEdit();
             }
         }
 
@@ -373,7 +380,7 @@ public sealed partial class ClipEditorWindow
             var next = change(current);
             if (next == current) return true;
             document.PutElement(next);
-            RefreshEdit(refreshInspector: false);
+            RefreshInspectorEdit();
             return true;
         }
 
@@ -420,15 +427,23 @@ public sealed partial class ClipEditorWindow
             {
                 Style(current => current with { LetterSpacing = (int)Math.Round(spacing * 10) });
                 return spacing;
-            });
+            }, preview: spacing => PreviewStyle(current => current with { LetterSpacing = (int)Math.Round(spacing * 10) }),
+                finishPreview: FinishInspectorPreview);
             Parameter(text.Fields, "LineSpacing", style.LineSpacing, 70, 250, spacing =>
             {
                 Style(current => current with { LineSpacing = (int)Math.Round(spacing) });
                 return Math.Round(spacing);
-            });
+            }, preview: spacing => PreviewStyle(current => current with { LineSpacing = (int)Math.Round(spacing) }),
+                finishPreview: FinishInspectorPreview);
 
             void Style(Func<CaptionStyle, CaptionStyle> change) =>
                 Update(current => current with { TextStyle = change(current.TextStyle ?? CaptionStyle.Default) });
+
+            void PreviewStyle(Func<CaptionStyle, CaptionStyle> change)
+            {
+                if (Current() is { } current)
+                    PreviewInspectorCaption(current with { TextStyle = change(current.TextStyle ?? CaptionStyle.Default) });
+            }
 
             void CommitText()
             {
@@ -448,13 +463,20 @@ public sealed partial class ClipEditorWindow
             var speed = InspectorSection(ProjectContent, L("PlaybackSpeed"), "\uE916", expanded: false, key: "overlay-speed");
             Parameter(speed.Fields, "SpeedPercent", item.PlaybackRate * 100, 25, 400, value =>
             {
-                Update(current => current with { PlaybackRate = value / 100, Length = current.Length * (current.PlaybackRate / (value / 100)) });
-                RefreshProjectPanel();
-                return value;
-            });
+                return Update(current => Retimed(current, value)) ? value : null;
+            }, preview: value =>
+            {
+                if (Current() is { } current && current.Start <= document.Position && document.Position < current.End)
+                    PreviewInspectorFrame(document.Sequence with { Elements = document.Sequence.Elements.Replace(current, Retimed(current, value)) });
+            }, finishPreview: FinishInspectorPreview);
             var interpolate = new CheckBox { Content = L("FrameInterpolation"), IsChecked = item.InterpolateFrames };
             interpolate.Click += (_, _) => Update(current => current with { InterpolateFrames = interpolate.IsChecked == true });
             speed.Fields.Children.Add(interpolate);
+
+            static EditElement Retimed(EditElement current, double percent) => current with
+            {
+                PlaybackRate = percent / 100, Length = current.Length * (current.PlaybackRate / (percent / 100))
+            };
         }
     }
 
@@ -483,29 +505,55 @@ public sealed partial class ClipEditorWindow
         Action<VideoAdjustment> apply, double min, double max)
     {
         InspectorHeading(fields, L("PositionGroup"), divider: false);
-        Parameter(fields, "AxisXPercent", start.X * 100, -100, 100, value => Edit(value, fx => fx with { X = value / 100 }), true);
-        Parameter(fields, "AxisYPercent", start.Y * 100, -100, 100, value => Edit(value, fx => fx with { Y = value / 100 }), true);
+        TransformNumber("AxisXPercent", start.X * 100, -100, 100, (fx, value) => fx with { X = value / 100 }, true);
+        TransformNumber("AxisYPercent", start.Y * 100, -100, 100, (fx, value) => fx with { Y = value / 100 }, true);
         var scale = InspectorHeading(fields, L("ScaleGroup"));
         InspectorToggle(scale, "LockAspect", "\uE785", start.AspectLocked,
             on => { if (current() is { } fx) apply(fx with { AspectLocked = on }); }, "\uE72E", "UnlockAspect");
-        Parameter(fields, "Scale", start.Scale * 100, min, max, value => Edit(value, fx => fx with { Scale = value / 100 }), true);
+        TransformNumber("Scale", start.Scale * 100, min, max, (fx, value) => fx with { Scale = value / 100 }, true);
         InspectorNumber? x = null;
         InspectorNumber? y = null;
-        x = Parameter(fields, "AxisXPercent", start.ScaleX * 100, 10, 300, value => EditAxis(value, horizontal: true), true);
-        y = Parameter(fields, "AxisYPercent", start.ScaleY * 100, 10, 300, value => EditAxis(value, horizontal: false), true);
+        x = ScaleAxis("AxisXPercent", "scale-x", start.ScaleX * 100, true);
+        y = ScaleAxis("AxisYPercent", "scale-y", start.ScaleY * 100, false);
         InspectorHeading(fields, L("Orientation"));
-        Parameter(fields, "Rotation", start.Rotation, -180, 180, value => Edit(value, fx => fx with { Rotation = value }));
+        TransformNumber("Rotation", start.Rotation, -180, 180, (fx, value) => fx with { Rotation = value });
 
-        double? Edit(double value, Func<VideoAdjustment, VideoAdjustment> update)
+        void TransformNumber(string key, double initial, double minimum, double maximum,
+            Func<VideoAdjustment, double, VideoAdjustment> change, bool subValue = false)
         {
-            if (current() is not { } fx) return null;
-            apply(update(fx));
-            return value;
+            Parameter(fields, key, initial, minimum, maximum, value =>
+            {
+                if (current() is not { } fx) return null;
+                apply(change(fx, value));
+                return value;
+            }, subValue, preview: value =>
+            {
+                if (current() is { } fx) PreviewInspectorTransform(fx, change(fx, value));
+            }, finishPreview: FinishInspectorPreview);
         }
 
-        double? EditAxis(double value, bool horizontal)
+        InspectorNumber ScaleAxis(string key, string historyKey, double initial, bool horizontal) =>
+            Parameter(fields, key, initial, 10, 300, value =>
+            {
+                if (current() is not { } fx) return null;
+                var next = AdjustScale(fx, value, horizontal);
+                if (fx.AspectLocked) (horizontal ? y : x)?.Set((horizontal ? next.ScaleY : next.ScaleX) * 100);
+                apply(next);
+                return (horizontal ? next.ScaleX : next.ScaleY) * 100;
+            }, true, preview: value =>
+            {
+                if (current() is not { } fx) return;
+                var next = AdjustScale(fx, value, horizontal);
+                if (fx.AspectLocked) (horizontal ? y : x)?.ShowDragValue((horizontal ? next.ScaleY : next.ScaleX) * 100, 0);
+                PreviewInspectorTransform(fx, next);
+            }, finishPreview: changed =>
+            {
+                if (!changed) (horizontal ? y : x)?.RevertDraft();
+                FinishInspectorPreview(changed);
+            }, historyKey: historyKey);
+
+        static VideoAdjustment AdjustScale(VideoAdjustment fx, double value, bool horizontal)
         {
-            if (current() is not { } fx) return null;
             double axis = horizontal ? fx.ScaleX : fx.ScaleY;
             double other = horizontal ? fx.ScaleY : fx.ScaleX;
             double next = value / 100;
@@ -514,10 +562,8 @@ public sealed partial class ClipEditorWindow
                 double ratio = other / axis;
                 next = Math.Clamp(next, Math.Max(.1, .1 / ratio), Math.Min(3, 3 / ratio));
                 other = Math.Clamp(next * ratio, .1, 3);
-                (horizontal ? y : x)?.Set(other * 100);
             }
-            apply(horizontal ? fx with { ScaleX = next, ScaleY = other } : fx with { ScaleX = other, ScaleY = next });
-            return next * 100;
+            return horizontal ? fx with { ScaleX = next, ScaleY = other } : fx with { ScaleX = other, ScaleY = next };
         }
     }
 
@@ -568,12 +614,9 @@ public sealed partial class ClipEditorWindow
                 AddPreset("Punchy", -.03, 1.35, 1.1);
                 presets.Flyout = choices;
                 group.Fields.Children.Add(presets);
-                Parameter(group.Fields, "Brightness", effect.Amount * 100, -100, 100,
-                    value => Modify(current => current with { Amount = value / 100 }) ? value : null);
-                Parameter(group.Fields, "Contrast", effect.Contrast * 100, 0, 200,
-                    value => Modify(current => current with { Contrast = value / 100 }) ? value : null);
-                Parameter(group.Fields, "Saturation", effect.Saturation * 100, 0, 200,
-                    value => Modify(current => current with { Saturation = value / 100 }) ? value : null);
+                EffectParameter("Brightness", effect.Amount * 100, -100, 100, (current, value) => current with { Amount = value / 100 });
+                EffectParameter("Contrast", effect.Contrast * 100, 0, 200, (current, value) => current with { Contrast = value / 100 });
+                EffectParameter("Saturation", effect.Saturation * 100, 0, 200, (current, value) => current with { Saturation = value / 100 });
 
                 void AddPreset(string name, double brightness, double contrast, double saturation)
                 {
@@ -597,8 +640,23 @@ public sealed partial class ClipEditorWindow
                     ClipEffectKind.LowPass => ("CutoffFrequency", 100d, 16000d, 1d),
                     _ => ("EffectAmount", 0d, 100d, 100d)
                 };
-                Parameter(group.Fields, label, effect.Amount * scale, min, max,
-                    value => Modify(current => current with { Amount = value / scale }) ? value : null);
+                EffectParameter(label, effect.Amount * scale, min, max, (current, value) => current with { Amount = value / scale });
+            }
+
+            void EffectParameter(string label, double initial, double min, double max, Func<ClipEffect, double, ClipEffect> change)
+            {
+                Parameter(group.Fields, label, initial, min, max,
+                    value => Modify(current => change(current, value)) ? value : null,
+                    preview: audio ? null : value =>
+                    {
+                        if (Current() is not { } effects || position >= effects.Length || !effects[position].Enabled) return;
+                        var draft = effects.SetItem(position, change(effects[position], value));
+                        var sequence = document.Sequence;
+                        if (SelectedElement() is { } active && active.Start <= document.Position && document.Position < active.End)
+                            PreviewInspectorFrame(sequence with { Elements = sequence.Elements.Replace(active, active with { LayerEffects = draft }) });
+                        else if (item == null && document.Selected is { } clip && document.At(document.Position) == selection)
+                            PreviewInspectorFrame(sequence with { Segments = sequence.Segments.SetItem(selection, clip with { VideoEffects = draft }) });
+                    }, finishPreview: audio ? null : FinishInspectorPreview);
             }
 
             bool Modify(Func<ClipEffect, ClipEffect> change)
@@ -607,7 +665,7 @@ public sealed partial class ClipEditorWindow
                 var next = change(effects[position]);
                 if (next == effects[position]) return true;
                 Save(effects.SetItem(position, next));
-                RefreshEdit(refreshInspector: false);
+                RefreshInspectorEdit();
                 return true;
             }
 

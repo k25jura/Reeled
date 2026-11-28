@@ -22,6 +22,11 @@ public sealed partial class ClipEditorWindow
     private bool heldLivePicture;
     private EditPreviewStream? liveReleaseStream;
     private EditSequence? committedLiveSequence;
+    private bool inspectorVisualDragging;
+    private EditElement? inspectorCaption;
+    private Placement? inspectorPlacement;
+    private EditSequence? inspectorDraft;
+    private CancellationTokenSource? inspectorFrameRequest;
 
     private static TextBlock ViewportCaption(EditElement item, double fontSize)
     {
@@ -142,6 +147,13 @@ public sealed partial class ClipEditorWindow
         if (LiveViewport.Visibility == Visibility.Visible && !heldLivePicture)
         {
             var picture = livePictures.FirstOrDefault(picture => picture.Element?.Id == liveElement);
+            if (picture?.Visual is Viewbox { Child: TextBlock text } && inspectorCaption?.TextStyle is { } style)
+            {
+                text.CharacterSpacing = style.LetterSpacing;
+                text.LineHeight = text.FontSize * style.LineSpacing / 100;
+                PositionLiveScene();
+                return;
+            }
             if (picture != null) ApplyLivePlacement(picture, placement);
             return;
         }
@@ -170,7 +182,7 @@ public sealed partial class ClipEditorWindow
             {
                 ElementKind.Image => new Image { Source = ViewportImage(item.Value), Stretch = Stretch.Fill },
                 ElementKind.Video => new Image { Source = frame.OverlayFrames.GetValueOrDefault(item.Id), Stretch = Stretch.Fill },
-                _ => new Viewbox { Stretch = Stretch.Fill, Child = ViewportCaption(item, 40) }
+                _ => new Viewbox { Stretch = Stretch.Fill, Child = ViewportCaption(inspectorCaption is { } draft && draft.Id == item.Id ? draft : item, 40) }
             };
             AddPicture(item, view, PlacementOf(item));
         }
@@ -197,7 +209,8 @@ public sealed partial class ClipEditorWindow
         foreach (var picture in livePictures)
         {
             var placement = picture.Element?.Id == liveElement ? changed : picture.Original;
-            var size = ElementSize(local, picture.Element, active.Video);
+            var element = inspectorCaption != null && inspectorCaption.Id == picture.Element?.Id ? inspectorCaption : picture.Element;
+            var size = ElementSize(local, element, active.Video);
             Canvas.SetLeft(picture.Visual, (local.Width - size.Width) / 2);
             Canvas.SetTop(picture.Visual, (local.Height - size.Height) / 2);
             picture.Visual.Width = size.Width;
@@ -221,6 +234,109 @@ public sealed partial class ClipEditorWindow
         keepLiveUntilRendered = livePlacement != null;
     }
 
+    private void PreviewInspectorTransform(VideoAdjustment original, VideoAdjustment draft)
+    {
+        if (!TryStartInspectorPreview()) return;
+        double sizeRatio = draft.Scale / original.Scale;
+        inspectorPlacement = new(draft.X, draft.Y, draft.ScaleX * sizeRatio, draft.ScaleY * sizeRatio,
+            draft.Rotation, draft.AspectLocked);
+        ShowLivePreview(inspectorPlacement);
+        UpdateViewportTransform();
+    }
+
+    private void PreviewInspectorCaption(EditElement draft)
+    {
+        if (!TryStartInspectorPreview()) return;
+        inspectorCaption = draft;
+        inspectorPlacement = PlacementOf(draft);
+        ShowLivePreview(inspectorPlacement);
+        UpdateViewportTransform();
+    }
+
+    private void PreviewInspectorFrame(EditSequence draft)
+    {
+        if (!TryStartInspectorPreview(prepareLayers: false)) return;
+        inspectorDraft = draft;
+        if (inspectorFrameRequest == null) RenderInspectorFrames();
+    }
+
+    private async void RenderInspectorFrames()
+    {
+        using var request = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
+        inspectorFrameRequest = request;
+        var position = document.Position;
+        try
+        {
+            // Keep at most one render in flight and replace queued drafts with the newest pointer value.
+            while (inspectorDraft is { } draft && !request.IsCancellationRequested)
+            {
+                inspectorDraft = null;
+                try
+                {
+                    var picture = await DecodeAsync(await renderer.RenderInspectorFrameAsync(draft, position, previewDivisor, request.Token));
+                    if (request.IsCancellationRequested || position != document.Position) break;
+                    InspectorFrame.Source = picture;
+                    InspectorFrame.Visibility = Visibility.Visible;
+                    UpdateViewportTransform();
+                }
+                catch (InvalidDataException ex) { Log.Error("Editor inspector preview", ex); }
+                if (inspectorDraft != null) await Task.Delay(32, request.Token);
+            }
+        }
+        catch (OperationCanceledException) when (request.IsCancellationRequested) { }
+        catch (Exception ex) { Log.Error("Editor inspector preview", ex); }
+        finally
+        {
+            inspectorFrameRequest = null;
+            if (!closed && inspectorDraft != null) RenderInspectorFrames();
+        }
+    }
+
+    private bool TryStartInspectorPreview(bool prepareLayers = true)
+    {
+        if (closed || scrubbing || previewFullscreen) return false;
+        if (inspectorVisualDragging) return true;
+        if (SelectedElement() == null && selectedAudio == null) transformSegment = document.Selection;
+        if (CurrentPlacement() == null) return false;
+        player.Pause();
+        playWhenReady = false;
+        if (keepLiveUntilRendered) ClearLivePreview(preservePicture: true);
+        inspectorVisualDragging = true;
+        if (prepareLayers) PrepareLiveSelection();
+        UpdateTransport();
+        return true;
+    }
+
+    private void FinishInspectorPreview(bool changed)
+    {
+        if (!inspectorVisualDragging) return;
+        inspectorVisualDragging = false;
+        if (changed)
+        {
+            HoldLivePreview();
+            keepLiveUntilRendered |= inspectorFrameRequest != null || InspectorFrame.Visibility == Visibility.Visible;
+            DispatcherQueue.TryEnqueue(() =>
+            {
+                if (!closed && keepLiveUntilRendered && committedLiveSequence == null)
+                {
+                    ClearLivePreview();
+                    UpdateViewportTransform();
+                }
+            });
+        }
+        else
+        {
+            ClearLivePreview();
+            UpdateViewportTransform();
+        }
+    }
+
+    private void RefreshInspectorEdit()
+    {
+        if (keepLiveUntilRendered) committedLiveSequence = document.Sequence;
+        RefreshEdit(refreshInspector: false);
+    }
+
     private async void FinishLivePreview(EditPreviewStream stream)
     {
         if ((!keepLiveUntilRendered && !heldLivePicture) || ReferenceEquals(liveReleaseStream, stream)) return;
@@ -230,7 +346,8 @@ public sealed partial class ClipEditorWindow
         if (ReferenceEquals(liveReleaseStream, stream))
         {
             liveReleaseStream = null;
-            if (!closed && transformGesture == null && ReferenceEquals(stream, previewStream) && OpenedBlockContainsPosition())
+            if (!closed && transformGesture == null && !inspectorVisualDragging &&
+                ReferenceEquals(stream, previewStream) && OpenedBlockContainsPosition())
                 ClearLivePreview();
         }
     }
@@ -240,6 +357,13 @@ public sealed partial class ClipEditorWindow
         liveRequest?.Cancel();
         liveRequest = null;
         livePlacement = null;
+        inspectorPlacement = null;
+        inspectorCaption = null;
+        inspectorVisualDragging = false;
+        inspectorDraft = null;
+        inspectorFrameRequest?.Cancel();
+        InspectorFrame.Visibility = Visibility.Collapsed;
+        InspectorFrame.Source = null;
         keepLiveUntilRendered = false;
         committedLiveSequence = null;
         liveReleaseStream = null;

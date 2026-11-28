@@ -45,11 +45,12 @@ public sealed partial class ClipEditorWindow
         if (closed || transformGesture != null) return;
         bool hasVideo = document.Duration > TimeSpan.Zero;
         bool currentPicture = OpenedBlockContainsPosition() || LiveViewport.Visibility == Visibility.Visible && !heldLivePicture ||
+            InspectorFrame.Visibility == Visibility.Visible ||
             Still.Visibility == Visibility.Visible && Still.Source != null && !HasVisualEditsAtPlayhead();
         ViewportTransformSurface.IsHitTestVisible = hasVideo && !previewFullscreen && currentPicture && !scrubbing;
         VideoMat.Visibility = hasVideo ? Visibility.Visible : Visibility.Collapsed;
         if (hasVideo) SizeVideoMat(CurrentViewportFrame());
-        var placement = CurrentPlacement();
+        var placement = inspectorVisualDragging ? inspectorPlacement ?? CurrentPlacement() : CurrentPlacement();
         bool show = ViewportTransformSurface.IsHitTestVisible && placement != null;
         if (transformBox != null) transformBox.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
         if (!show || placement is null) return;
@@ -58,7 +59,7 @@ public sealed partial class ClipEditorWindow
             Describe(AspectLock, L(placement.Locked ? "UnlockAspect" : "LockAspect"));
         var frame = CurrentViewportFrame();
         if (frame.Width > 1 && frame.Height > 1)
-            DrawTransformBox(placement, frame, ElementSize(frame, SelectedElement()));
+            DrawTransformBox(placement, frame, ElementSize(frame, inspectorVisualDragging ? inspectorCaption ?? SelectedElement() : SelectedElement()));
     }
 
     private void SizeVideoMat(Rect frame)
@@ -67,8 +68,10 @@ public sealed partial class ClipEditorWindow
             Canvas.GetLeft(VideoMat) == frame.X && Canvas.GetTop(VideoMat) == frame.Y) return;
         Canvas.SetLeft(VideoMat, frame.X);
         Canvas.SetTop(VideoMat, frame.Y);
-        VideoMat.Width = Monitor.Width = Still.Width = frame.Width;
-        VideoMat.Height = Monitor.Height = Still.Height = frame.Height;
+        Canvas.SetLeft(InspectorFrame, frame.X);
+        Canvas.SetTop(InspectorFrame, frame.Y);
+        VideoMat.Width = Monitor.Width = Still.Width = InspectorFrame.Width = frame.Width;
+        VideoMat.Height = Monitor.Height = Still.Height = InspectorFrame.Height = frame.Height;
     }
 
     private Rect CurrentViewportFrame()

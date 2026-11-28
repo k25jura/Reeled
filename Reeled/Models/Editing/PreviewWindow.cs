@@ -22,6 +22,11 @@ internal static class PreviewWindow
         var start = StartAt(source.Duration, position);
         var end = EndAt(source.Duration, start);
         var readFrom = NeedsPreroll(source, start) ? TimeSpan.FromTicks(Math.Max(0, start.Ticks - TimeSpan.FromMilliseconds(500).Ticks)) : start;
+        return (start, Slice(source, start, end, readFrom));
+    }
+
+    internal static EditSequence Slice(EditSequence source, TimeSpan start, TimeSpan end, TimeSpan readFrom)
+    {
         var offset = TimeSpan.Zero;
         var parts = new List<EditSegment>();
         foreach (var segment in source.Segments)
@@ -48,9 +53,9 @@ internal static class PreviewWindow
         var profile = source.Canvas;
         var (width, height, fps) = EditRenderer.FrameSize(source.PrimarySource,
             profile.Width, profile.Height, profile.FrameRate);
-        return (start, source with { Segments = [.. parts], Elements = [.. elements], Canvas = new(width, height, fps),
+        return source with { Segments = [.. parts], Elements = [.. elements], Canvas = new(width, height, fps),
             TimelineLength = end - readFrom, PreviewPreroll = start - readFrom,
-            SoloAddedAudio = source.HasSoloedAddedAudio });
+            SoloAddedAudio = source.HasSoloedAddedAudio };
     }
 
     private static bool NeedsPreroll(EditSequence source, TimeSpan start)

@@ -12,7 +12,8 @@ namespace Reeled.Views;
 
 public sealed partial class ClipEditorWindow
 {
-    private void BindNumericDrag(TextBox input, Border surface, InspectorNumber field, double step, double increment, Action commit)
+    private void BindNumericDrag(TextBox input, Border surface, InspectorNumber field, double step, double increment,
+        Action commit, Action<double>? preview, Action<bool>? finishPreview)
     {
         uint? pointer = null;
         var previous = 0;
@@ -58,7 +59,12 @@ public sealed partial class ClipEditorWindow
         {
             if (pointer == e.Pointer.PointerId) End();
         };
-        input.Unloaded += (_, _) => { pointer = null; dragging = false; };
+        input.Unloaded += (_, _) =>
+        {
+            if (dragging) finishPreview?.Invoke(false);
+            pointer = null;
+            dragging = false;
+        };
 
         PointInt32 ScreenPosition(PointerRoutedEventArgs e)
         {
@@ -79,6 +85,7 @@ public sealed partial class ClipEditorWindow
                 value = field.Value;
             }
             value = field.ShowDragValue(value + delta * step / (input.XamlRoot?.RasterizationScale ?? 1), increment);
+            preview?.Invoke(value);
             previous = point.X;
             int left = screen.X, right = screen.X + screen.Width - 1;
             if (wrap && screen.Width > 12 && (delta < 0 && point.X <= left + 1 || delta > 0 && point.X >= right - 1))
@@ -93,6 +100,7 @@ public sealed partial class ClipEditorWindow
             pointer = null;
             if (!dragging) return;
             dragging = false;
+            finishPreview?.Invoke(value != field.Value);
             commit();
         }
 

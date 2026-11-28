@@ -100,6 +100,9 @@
                     <Canvas x:Name="LiveViewport" Visibility="Collapsed" IsHitTestVisible="False">
                         <Canvas x:Name="LiveScene" Background="Black"><Canvas.Clip><RectangleGeometry x:Name="LiveSceneClip"/></Canvas.Clip></Canvas>
                     </Canvas>
+                    <Canvas IsHitTestVisible="False">
+                        <Image x:Name="InspectorFrame" Stretch="Uniform" Visibility="Collapsed"/>
+                    </Canvas>
                     <Canvas x:Name="ViewportTransformSurface" Background="Transparent" SizeChanged="TransformViewportResized"
                             PointerPressed="StartViewportTransform" PointerMoved="MoveViewportTransform"
                             PointerReleased="EndViewportTransform" PointerCaptureLost="CancelViewportTransform"/>

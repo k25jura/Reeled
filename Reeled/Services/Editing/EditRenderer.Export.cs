@@ -26,6 +26,29 @@ public sealed partial class EditRenderer
     internal Task RenderPreviewBufferAsync(EditSequence sequence, string path, ExportOptions options, CancellationToken ct) =>
         RenderAsync(sequence, path, options with { Encoder = VideoEncoder.Software, IsPreviewBuffer = true }, ct: ct);
 
+    internal async Task<byte[]> RenderInspectorFrameAsync(EditSequence sequence, TimeSpan position, int divisor, CancellationToken ct)
+    {
+        var options = PreviewOptions(sequence, divisor);
+        var frame = TimeSpan.FromSeconds(1 / options.FrameRate);
+        var start = TimeSpan.FromTicks(Math.Clamp(position.Ticks, 0, Math.Max(0, (sequence.Duration - frame).Ticks)));
+        var end = start + frame * 2;
+        if (end > sequence.Duration) end = sequence.Duration;
+        var slice = PreviewWindow.Slice(sequence with { Elements = [.. sequence.Elements.Where(item => item.Kind != ElementKind.Audio)],
+            SoloAddedAudio = true }, start, end, start);
+        var working = Path.Combine(Path.GetTempPath(), $"reeled-render-{Guid.NewGuid():N}");
+        try
+        {
+            var args = await BuildRenderArgumentsAsync(slice, options, working, ct, pictureOnly: true).ConfigureAwait(false);
+            args.AddRange(["-map", "[video]", "-frames:v", "1", "-c:v", "png", "-threads:v", "1", "-f", "image2pipe", "pipe:1"]);
+            var image = await CaptureAsync(Ffmpeg, args, ct, working).ConfigureAwait(false);
+            return image.Length > 0 ? image : throw new InvalidDataException("No frame was rendered for the inspector preview.");
+        }
+        finally
+        {
+            if (Directory.Exists(working)) Directory.Delete(working, recursive: true);
+        }
+    }
+
     public async Task RenderAsync(EditSequence sequence, string outputPath, ExportOptions options,
         IProgress<double>? progress = null, CancellationToken ct = default)
     {
@@ -41,47 +64,12 @@ public sealed partial class EditRenderer
         }
         var temporary = Path.Combine(Path.GetDirectoryName(outputPath)!, $".reeled-{Guid.NewGuid():N}.tmp");
         var working = Path.Combine(Path.GetTempPath(), $"reeled-render-{Guid.NewGuid():N}");
-        var graphFile = Path.Combine(working, "graph.ffgraph");
         try
         {
-            Directory.CreateDirectory(working);
-            var args = new List<string> { "-nostdin", "-hide_banner", "-v", "error", "-y", "-filter_complex_threads", "2" };
-            foreach (var segment in sequence.Segments)
-            {
-                var preroll = VideoReadPreroll(segment);
-                args.AddRange(["-ss", Number((segment.In - preroll).TotalSeconds), "-t", Number((segment.SourceDuration + preroll).TotalSeconds),
-                    "-threads", "2", "-i", Path.GetFullPath(segment.Source.Path)]);
-            }
-            bool soloAddedAudio = sequence.HasSoloedAddedAudio;
-            var timelineDuration = sequence.Duration;
-            var elements = sequence.Elements.Where(item => item.Start < timelineDuration &&
-                (item.Kind != ElementKind.Audio || (!item.AudioMuted && (!soloAddedAudio || item.AudioSolo) && item.Gain > 0)))
-                .OrderBy(item => item.Kind != ElementKind.Audio && !item.BehindVideo).ToArray();
-            foreach (var (item, index) in elements.Select((item, index) => (item, index)))
-            {
-                if (item.Kind == ElementKind.Text)
-                {
-                    var style = item.TextStyle ?? CaptionStyle.Default;
-                    if (CaptionAss.Required(style))
-                    {
-                        var (width, height, _) = FrameSize(sequence.PrimarySource, options.Width, options.Height, options.FrameRate);
-                        await File.WriteAllTextAsync(Path.Combine(working, $"caption{index}.ass"), CaptionAss.Create(item, width, height), ct).ConfigureAwait(false);
-                        continue;
-                    }
-                    var fonts = Environment.GetFolderPath(Environment.SpecialFolder.Fonts);
-                    var font = Path.Combine(fonts, style.FileName);
-                    if (!File.Exists(font)) font = Path.Combine(fonts, CaptionStyle.Default.FileName);
-                    File.Copy(font, Path.Combine(working, $"font{index}.ttf"));
-                    await File.WriteAllTextAsync(Path.Combine(working, $"text{index}.txt"), style.FormatText(item.Value), ct).ConfigureAwait(false);
-                }
-                else if (item.Kind is ElementKind.Audio or ElementKind.Video)
-                    args.AddRange(["-ss", Number(item.SourceOffset.TotalSeconds), "-t", Number(item.Length.TotalSeconds * item.PlaybackRate), "-i", item.Value]);
-                else args.AddRange(["-i", item.Value]);
-            }
-            await File.WriteAllTextAsync(graphFile, BuildGraph(sequence, options, elements), ct).ConfigureAwait(false);
-            args.AddRange(["-/filter_complex", graphFile, "-map", "[video]", "-map", "[audio]", "-map_metadata", "-1"]);
+            var args = await BuildRenderArgumentsAsync(sequence, options, working, ct).ConfigureAwait(false);
+            args.AddRange(["-map", "[video]", "-map", "[audio]", "-map_metadata", "-1"]);
             if (sequence.PreviewPreroll > TimeSpan.Zero) args.AddRange(["-ss", Number(sequence.PreviewPreroll.TotalSeconds)]);
-            double seconds = (timelineDuration - sequence.PreviewPreroll).TotalSeconds;
+            double seconds = (sequence.Duration - sequence.PreviewPreroll).TotalSeconds;
             args.AddRange(["-t", Number(seconds)]);
             long budget = checked((long)(options.TargetSizeMb * 1048576d));
             int videoRate = options.VideoKbps;
@@ -133,6 +121,51 @@ public sealed partial class EditRenderer
             File.Delete(temporary);
             if (Directory.Exists(working)) Directory.Delete(working, recursive: true);
         }
+    }
+
+    private static async Task<List<string>> BuildRenderArgumentsAsync(EditSequence sequence, ExportOptions options,
+        string working, CancellationToken ct, bool pictureOnly = false)
+    {
+        Directory.CreateDirectory(working);
+        var graphFile = Path.Combine(working, "graph.ffgraph");
+        var args = new List<string> { "-nostdin", "-hide_banner", "-v", "error", "-y", "-filter_complex_threads", "2" };
+        foreach (var segment in sequence.Segments)
+        {
+            var preroll = VideoReadPreroll(segment);
+            args.AddRange(["-ss", Number((segment.In - preroll).TotalSeconds), "-t", Number((segment.SourceDuration + preroll).TotalSeconds),
+                "-threads", "2", "-i", Path.GetFullPath(segment.Source.Path)]);
+        }
+        bool soloAddedAudio = sequence.HasSoloedAddedAudio;
+        var timelineDuration = sequence.Duration;
+        var elements = sequence.Elements.Where(item => item.Start < timelineDuration &&
+            (item.Kind != ElementKind.Audio || (!item.AudioMuted && (!soloAddedAudio || item.AudioSolo) && item.Gain > 0)))
+            .OrderBy(item => item.Kind != ElementKind.Audio && !item.BehindVideo).ToArray();
+        foreach (var (item, index) in elements.Select((item, index) => (item, index)))
+        {
+            if (item.Kind == ElementKind.Text)
+            {
+                var style = item.TextStyle ?? CaptionStyle.Default;
+                if (CaptionAss.Required(style))
+                {
+                    var (width, height, _) = FrameSize(sequence.PrimarySource, options.Width, options.Height, options.FrameRate);
+                    await File.WriteAllTextAsync(Path.Combine(working, $"caption{index}.ass"), CaptionAss.Create(item, width, height), ct).ConfigureAwait(false);
+                    continue;
+                }
+                var fonts = Environment.GetFolderPath(Environment.SpecialFolder.Fonts);
+                var font = Path.Combine(fonts, style.FileName);
+                if (!File.Exists(font)) font = Path.Combine(fonts, CaptionStyle.Default.FileName);
+                File.Copy(font, Path.Combine(working, $"font{index}.ttf"));
+                await File.WriteAllTextAsync(Path.Combine(working, $"text{index}.txt"), style.FormatText(item.Value), ct).ConfigureAwait(false);
+            }
+            else if (item.Kind is ElementKind.Audio or ElementKind.Video)
+                args.AddRange(["-ss", Number(item.SourceOffset.TotalSeconds), "-t", Number(item.Length.TotalSeconds * item.PlaybackRate), "-i", item.Value]);
+            else args.AddRange(["-i", item.Value]);
+        }
+        string graph = BuildGraph(sequence, options, elements);
+        if (pictureOnly) graph += ";[audio]anullsink";
+        await File.WriteAllTextAsync(graphFile, graph, ct).ConfigureAwait(false);
+        args.AddRange(["-/filter_complex", graphFile]);
+        return args;
     }
 
     private static int Even(double value) => Math.Max(2, (int)Math.Round(value / 2) * 2);

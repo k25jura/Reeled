@@ -89,6 +89,7 @@
                 </Grid>
             </Grid>
             <Border x:Name="ViewportHost" Grid.Column="2" CornerRadius="8" Background="{ThemeResource SolidBackgroundFillColorTertiaryBrush}">
+                <Border.RenderTransform><CompositeTransform x:Name="ViewportLayoutMotion"/></Border.RenderTransform>
                 <Grid>
                     <Canvas IsHitTestVisible="False"><Border x:Name="VideoMat" Background="Black"/></Canvas>
                     <MediaPlayerElement x:Name="Monitor" AreTransportControlsEnabled="False" AutoPlay="False" Stretch="Uniform"
@@ -144,6 +145,7 @@
                 </StackPanel>
             </ScrollViewer>
             <Grid Grid.Row="1" Grid.Column="2" ColumnSpacing="6">
+                <Grid.RenderTransform><CompositeTransform x:Name="TransportLayoutMotion"/></Grid.RenderTransform>
                 <Grid.ColumnDefinitions><ColumnDefinition Width="40"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="34"/><ColumnDefinition Width="40"/></Grid.ColumnDefinitions>
                 <Button x:Name="Play" Click="PlayClick" Height="32" HorizontalAlignment="Stretch" Padding="0"><FontIcon x:Name="PlayIcon" Glyph="&#xE768;" FontSize="16"/></Button>
                 <TextBlock Grid.Column="1" x:Name="Clock" VerticalAlignment="Center" FontSize="13" TextTrimming="CharacterEllipsis" Typography.NumeralAlignment="Tabular"/>

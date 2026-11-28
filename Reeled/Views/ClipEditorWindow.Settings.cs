@@ -3,7 +3,6 @@ using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
-using Microsoft.UI.Xaml.Media.Animation;
 using Microsoft.Windows.Storage.Pickers;
 using Reeled.Helpers;
 using Reeled.Models;
@@ -16,12 +15,12 @@ namespace Reeled.Views;
 
 public sealed partial class ClipEditorWindow
 {
-    private bool settingsOpen, settingsClosing;
+    private bool settingsOpen;
     private int settingsPage;
-    private Storyboard? settingsAnimation;
     private EditCanvas? shownCanvas;
     private ExportContainer? shownFormat;
     private bool shownHasMedia;
+    private int shownSettingsPage = -1;
     private SourceMedia? shownSettingsSource;
     private CancellationTokenSource? localExport;
     private int encoderProbe;
@@ -60,8 +59,7 @@ public sealed partial class ClipEditorWindow
         SettingsHost.Width = width;
         SettingsSidebar.Visibility = !previewFullscreen && (settingsOpen || settingsClosing) ? Visibility.Visible : Visibility.Collapsed;
         SettingsClip.Rect = new Rect(0, 0, width, Math.Max(0, SettingsHost.ActualHeight));
-        if (settingsAnimation == null || previewFullscreen)
-            SettingsSpacer.Width = !previewFullscreen && settingsOpen ? width : 0;
+        SettingsSpacer.Width = !previewFullscreen && settingsOpen ? width : 0;
     }
 
     private void SettingsHostResized(object sender, SizeChangedEventArgs e) =>
@@ -83,39 +81,9 @@ public sealed partial class ClipEditorWindow
             if (pageChanged) RefreshSettings(force: true);
             return;
         }
-        double width = SettingsPanelWidth;
-        double fromSlide = SettingsSidebar.Visibility == Visibility.Visible ? SettingsSlide.X : width;
-        double fromWidth = SettingsSpacer.Width;
-        settingsAnimation?.Stop();
-        settingsAnimation = null;
         settingsOpen = show;
-        if (show) RefreshSettings(force: true);
-        if (Motion.IsReduced || previewFullscreen)
-        {
-            settingsClosing = false;
-            SettingsSlide.X = 0;
-            ApplySettingsLayout();
-            return;
-        }
-        var animation = new Storyboard();
-        settingsAnimation = animation;
-        settingsClosing = !show;
-        SettingsSpacer.Width = fromWidth;
-        SettingsSlide.X = fromSlide;
-        ApplySettingsLayout();
-        double duration = show ? Motion.Medium : Motion.Short;
-        animation.Children.Add(Motion.Spline(SettingsSlide, "X", show ? 0 : width, duration, from: fromSlide));
-        animation.Children.Add(Motion.Spline(SettingsSpacer, "Width", show ? width : 0, duration, from: fromWidth, dependent: true));
-        animation.Completed += (_, _) =>
-        {
-            if (!ReferenceEquals(animation, settingsAnimation)) return;
-            settingsAnimation = null;
-            settingsClosing = false;
-            animation.Stop();
-            SettingsSlide.X = 0;
-            ApplySettingsLayout();
-        };
-        Motion.BeginExact(animation);
+        AnimateSidebar(project: false, show);
+        if (show) RefreshSettings();
     }
 
     private void RefreshSettings(bool force = false)
@@ -124,8 +92,9 @@ public sealed partial class ClipEditorWindow
         var sequence = document.Sequence;
         bool hasMedia = !sequence.Segments.IsEmpty;
         var source = sequence.Segments.FirstOrDefault()?.Source;
-        if (!force && shownCanvas == sequence.Canvas && shownFormat == sequence.OutputFormat &&
+        if (!force && shownSettingsPage == settingsPage && shownCanvas == sequence.Canvas && shownFormat == sequence.OutputFormat &&
             shownHasMedia == hasMedia && shownSettingsSource == source) return;
+        shownSettingsPage = settingsPage;
         shownCanvas = sequence.Canvas;
         shownFormat = sequence.OutputFormat;
         shownHasMedia = hasMedia;

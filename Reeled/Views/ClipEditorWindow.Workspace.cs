@@ -3,7 +3,9 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media.Animation;
 using Microsoft.UI.Xaml.Media.Imaging;
+using Reeled.Helpers;
 using Reeled.Models.Editing;
 using Reeled.Services;
 
@@ -19,6 +21,8 @@ public sealed partial class ClipEditorWindow
     private double resizeStartY, resizeStartHeight;
     private int? selectedAudio;
     private bool linkedSelection = true;
+    private bool panelClosing, settingsClosing;
+    private Storyboard? panelAnimation, settingsAnimation, monitorLayoutAnimation;
 
     private void CenterEditorWindow()
     {
@@ -73,12 +77,75 @@ public sealed partial class ClipEditorWindow
         var inset = previewFullscreen ? 0 : 48;
         PreviewInset.Width = PreviewActionsColumn.Width = new GridLength(inset);
         ProjectSidebarHost.Width = ProjectPanelWidth;
-        if (panelAnimation == null || previewFullscreen)
-            ProjectSpacer.Width = !previewFullscreen && projectPanelOpen ? ProjectPanelWidth : 0;
+        ProjectSpacer.Width = !previewFullscreen && projectPanelOpen ? ProjectPanelWidth : 0;
         ProjectActions.Visibility = previewFullscreen ? Visibility.Collapsed : Visibility.Visible;
         ProjectSidebar.Visibility = !previewFullscreen && (projectPanelOpen || panelClosing) ? Visibility.Visible : Visibility.Collapsed;
         ApplySettingsLayout();
         UpdateTimelinePanelHeight();
+    }
+
+    private double MonitorWidth(double left, double right) => Math.Max(1,
+        MonitorRow.ActualWidth - MonitorRow.Padding.Left - MonitorRow.Padding.Right -
+        PreviewInset.Width.Value - PreviewActionsColumn.Width.Value - left - right);
+
+    private void AnimateSidebar(bool project, bool show)
+    {
+        var oldLeft = ProjectSpacer.Width;
+        var oldWidth = MonitorWidth(oldLeft, SettingsSpacer.Width);
+        var displayedLeft = oldLeft + ViewportLayoutMotion.TranslateX;
+        var displayedWidth = oldWidth * ViewportLayoutMotion.ScaleX;
+        var sidebar = project ? ProjectSidebar : SettingsSidebar;
+        var slide = project ? ProjectSlide : SettingsSlide;
+        double hiddenX = project ? -ProjectPanelWidth : SettingsPanelWidth;
+        double from = sidebar.Visibility == Visibility.Visible ? slide.X : hiddenX;
+
+        (project ? panelAnimation : settingsAnimation)?.Stop();
+        monitorLayoutAnimation?.Stop();
+        monitorLayoutAnimation = null;
+        bool animate = !Motion.IsReduced && !previewFullscreen;
+        if (project) panelClosing = animate && !show;
+        else settingsClosing = animate && !show;
+        ApplyLayout();
+
+        if (!animate)
+        {
+            slide.X = 0;
+            return;
+        }
+
+        var sidebarAnimation = new Storyboard();
+        if (project) panelAnimation = sidebarAnimation;
+        else settingsAnimation = sidebarAnimation;
+        double duration = show ? Motion.Medium : Motion.Short;
+        slide.X = from;
+        sidebarAnimation.Children.Add(Motion.Spline(slide, "X", show ? 0 : hiddenX, duration, from: from));
+        sidebarAnimation.Completed += (_, _) =>
+        {
+            if (!ReferenceEquals(sidebarAnimation, project ? panelAnimation : settingsAnimation)) return;
+            if (project) { panelAnimation = null; panelClosing = false; }
+            else { settingsAnimation = null; settingsClosing = false; }
+            sidebarAnimation.Stop();
+            slide.X = 0;
+            ApplyLayout();
+        };
+
+        // Commit the column widths once. The compositor animates the old bounds to the new bounds.
+        double width = MonitorWidth(ProjectSpacer.Width, SettingsSpacer.Width);
+        var layoutAnimation = new Storyboard();
+        monitorLayoutAnimation = layoutAnimation;
+        foreach (var transform in new[] { ViewportLayoutMotion, TransportLayoutMotion })
+        {
+            layoutAnimation.Children.Add(Motion.Spline(transform, "TranslateX", 0, duration, from: displayedLeft - ProjectSpacer.Width));
+            layoutAnimation.Children.Add(Motion.Spline(transform, "ScaleX", 1, duration, from: displayedWidth / width));
+        }
+        layoutAnimation.Completed += (_, _) =>
+        {
+            if (!ReferenceEquals(monitorLayoutAnimation, layoutAnimation)) return;
+            monitorLayoutAnimation = null;
+            layoutAnimation.Stop();
+        };
+        Motion.BeginExact(layoutAnimation);
+        Motion.BeginExact(sidebarAnimation);
     }
 
     private double MaximumTimelineHeight => Math.Max(110, Root.ActualHeight - 200);
@@ -92,6 +159,8 @@ public sealed partial class ClipEditorWindow
 
     private void TogglePreviewFullscreen()
     {
+        monitorLayoutAnimation?.Stop();
+        monitorLayoutAnimation = null;
         previewFullscreen = !previewFullscreen;
         var visibility = previewFullscreen ? Visibility.Collapsed : Visibility.Visible;
         TitleStrip.Visibility = TimelinePanel.Visibility = TimelineDivider.Visibility = PreviewActions.Visibility = visibility;

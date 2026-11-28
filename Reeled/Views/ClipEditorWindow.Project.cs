@@ -5,7 +5,6 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
-using Microsoft.UI.Xaml.Media.Animation;
 using Reeled.Helpers;
 using Reeled.Models.Editing;
 using Reeled.Services.Editing;
@@ -22,16 +21,17 @@ public sealed partial class ClipEditorWindow
     private EditSequence? cleanSequence;
     private string? projectPath;
     private int activeProjectTab = 2;
-    private bool panelClosing;
-    private Storyboard? panelAnimation;
     private Guid? selectedElement;
     private bool projectPanelOpen, closeApproved, projectDialogOpen;
+    private (EditSequence Sequence, int Tab, int Selection, int? Audio, Guid? Element, bool Linked)? shownProjectPanel;
     private static readonly string[] AudioExtensions = [".mp3", ".wav", ".m4a", ".aac", ".flac", ".ogg", ".opus", ".wma", ".aiff"];
     private static readonly string[] ImageExtensions = [".png", ".jpg", ".jpeg", ".webp", ".bmp"];
 
     private void LocalizeProjectPanel()
     {
         Describe(PanelToggle, ShortcutTip("ProjectPanel", "Ctrl+B"));
+        shownProjectPanel = null;
+        shownSettingsPage = -1;
         BuildProjectTabs();
         BuildSettingsTabs();
         UpdateProjectTitle();
@@ -78,46 +78,26 @@ public sealed partial class ClipEditorWindow
     {
         if (show && settingsOpen && Root.ActualWidth < 900) ShowSettingsPanel(false, settingsPage);
         if (projectPanelOpen == show) return;
-        double width = ProjectPanelWidth;
-        double fromSidebar = ProjectSidebar.Visibility == Visibility.Visible ? ProjectSlide.X : -width;
-        double fromWidth = ProjectSpacer.Width;
-        panelAnimation?.Stop();
-        panelAnimation = null;
         projectPanelOpen = show;
+        AnimateSidebar(project: true, show);
         if (show) RefreshProjectPanel();
-        if (Motion.IsReduced || previewFullscreen)
-        {
-            panelClosing = false;
-            ProjectSlide.X = 0;
-            ApplyLayout();
-            return;
-        }
-        var animation = new Storyboard();
-        panelAnimation = animation;
-        panelClosing = !show;
-        ProjectSpacer.Width = fromWidth;
-        ProjectSlide.X = fromSidebar;
-        ApplyLayout();
-        var duration = show ? Motion.Medium : Motion.Short;
-        animation.Children.Add(Motion.Spline(ProjectSlide, "X", show ? 0 : -width, duration, from: fromSidebar));
-        animation.Children.Add(Motion.Spline(ProjectSpacer, "Width", show ? width : 0, duration, from: fromWidth, dependent: true));
-        animation.Completed += (_, _) =>
-        {
-            if (!ReferenceEquals(panelAnimation, animation)) return;
-            panelAnimation = null;
-            panelClosing = false;
-            animation.Stop();
-            ProjectSlide.X = 0;
-            ApplyLayout();
-        };
-        Motion.BeginExact(animation);
     }
 
     private void SelectProjectTab(int index)
     {
         if (index == activeProjectTab) return;
         activeProjectTab = index;
-        BuildProjectTabs();
+        for (int i = 0; i < ProjectTabs.Children.Count; i++)
+        {
+            var tab = (Button)ProjectTabs.Children[i];
+            var content = (StackPanel)tab.Content;
+            var caption = (TextBlock)content.Children[0];
+            var underline = (Border)content.Children[1];
+            bool selected = i == index;
+            caption.FontWeight = selected ? Microsoft.UI.Text.FontWeights.SemiBold : Microsoft.UI.Text.FontWeights.Normal;
+            caption.Foreground = Brush(selected ? "TextFillColorPrimaryBrush" : "TextFillColorSecondaryBrush");
+            underline.Opacity = selected ? 1 : 0;
+        }
         ProjectScroll.ChangeView(null, 0, null, true);
         RefreshProjectPanel();
     }
@@ -125,6 +105,9 @@ public sealed partial class ClipEditorWindow
     private void RefreshProjectPanel()
     {
         if (!projectPanelOpen || ProjectContent == null) return;
+        var state = (document.Sequence, activeProjectTab, document.Selection, selectedAudio, selectedElement, linkedSelection);
+        if (shownProjectPanel == state) return;
+        shownProjectPanel = state;
         ProjectContent.Children.Clear();
         switch (activeProjectTab)
         {

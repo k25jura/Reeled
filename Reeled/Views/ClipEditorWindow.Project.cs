@@ -126,7 +126,7 @@ public sealed partial class ClipEditorWindow
 
     private void BuildLibraryPanel()
     {
-        if (document.Sequence.Segments.IsEmpty)
+        if (document.Sequence.Segments.IsEmpty && document.Sequence.Elements.IsEmpty)
         {
             ProjectContent.Children.Add(new TextBlock { Text = L("LibraryEmpty"), TextWrapping = TextWrapping.Wrap,
                 Foreground = Brush("TextFillColorSecondaryBrush") });
@@ -152,7 +152,7 @@ public sealed partial class ClipEditorWindow
                 }));
         }
         AddElements("AddedAudioTrack", ElementKind.Audio);
-        AddElements("OverlayTrack", ElementKind.Text, ElementKind.Image);
+        AddElements("OverlayTrack", ElementKind.Text, ElementKind.Image, ElementKind.Video);
 
         void AddElements(string group, params ElementKind[] kinds)
         {
@@ -162,7 +162,7 @@ public sealed partial class ClipEditorWindow
             foreach (var item in entries)
                 ProjectContent.Children.Add(LibraryRow(item.Kind switch
                 {
-                    ElementKind.Audio => "\uE189", ElementKind.Image => "\uEB9F", _ => "\uE8D2"
+                    ElementKind.Audio => "\uE189", ElementKind.Image => "\uEB9F", ElementKind.Video => "\uE8B2", _ => "\uE8D2"
                 }, ElementTitle(item), TimeLabel(item.Start), selectedElement == item.Id, () => SelectElement(item)));
         }
     }
@@ -191,7 +191,10 @@ public sealed partial class ClipEditorWindow
         return button;
     }
 
-    private string ElementLabel(ElementKind kind) => kind == ElementKind.Text ? "Text" : kind == ElementKind.Image ? "Image" : "Audio";
+    private string ElementLabel(ElementKind kind) => kind switch
+    {
+        ElementKind.Text => "Text", ElementKind.Image => "Image", ElementKind.Video => "VideoOverlay", _ => "Audio"
+    };
 
     private string ElementTitle(EditElement item) => item.Kind == ElementKind.Text
         ? item.Value.Split('\n')[0].Trim() : Path.GetFileName(item.Value);
@@ -210,16 +213,14 @@ public sealed partial class ClipEditorWindow
         projectDialogOpen = true;
         try
         {
-            bool hasVideo = !document.Sequence.Segments.IsEmpty;
             var choices = new Grid { ColumnSpacing = 8, RowSpacing = 8 };
             for (int i = 0; i < 2; i++)
             {
                 choices.ColumnDefinitions.Add(new ColumnDefinition());
                 choices.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             }
+            choices.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             var content = new StackPanel { Spacing = 10, Children = { choices } };
-            if (!hasVideo) content.Children.Add(new TextBlock { Text = L("AddVideoFirst"), TextWrapping = TextWrapping.Wrap,
-                Foreground = Brush("TextFillColorSecondaryBrush") });
             var dialog = new ContentDialog { XamlRoot = Root.XamlRoot, RequestedTheme = Root.ActualTheme,
                 Title = L("AddMedia"), Content = content, CloseButtonText = loc["Common_Cancel"] };
             Func<Task>? chosen = null;
@@ -240,13 +241,14 @@ public sealed partial class ClipEditorWindow
             }
             AddChoice(0, "VideoTrack", "\uE714", true,
                 async () => await AppendFiles(await ProjectPicker(PathUtil.VideoExtensions).PickMultipleFilesAsync()));
-            AddChoice(1, "Audio", "\uE189", hasVideo, () => AddElementFilesAsync(ElementKind.Audio));
-            AddChoice(2, "Image", "\uEB9F", hasVideo, () => AddElementFilesAsync(ElementKind.Image));
-            AddChoice(3, "Text", "\uE8D2", hasVideo, () =>
+            AddChoice(1, "Audio", "\uE189", true, () => AddElementFilesAsync(ElementKind.Audio));
+            AddChoice(2, "Image", "\uEB9F", true, () => AddElementFilesAsync(ElementKind.Image));
+            AddChoice(3, "Text", "\uE8D2", true, () =>
             {
                 AddElement(ElementKind.Text, L("DefaultText"), TimeSpan.FromSeconds(4));
                 return Task.CompletedTask;
             });
+            AddChoice(4, "VideoOverlay", "\uE8B2", true, () => AddElementFilesAsync(ElementKind.Video));
             await dialog.ShowSafeAsync();
             if (chosen != null && !closed) await chosen();
         }
@@ -258,26 +260,32 @@ public sealed partial class ClipEditorWindow
     {
         try
         {
-            var files = await ProjectPicker(kind == ElementKind.Audio ? AudioExtensions : ImageExtensions).PickMultipleFilesAsync();
+            var extensions = kind switch
+            {
+                ElementKind.Audio => AudioExtensions,
+                ElementKind.Video => [.. PathUtil.VideoExtensions, ".gif"],
+                _ => ImageExtensions
+            };
+            var files = await ProjectPicker(extensions).PickMultipleFilesAsync();
             foreach (var file in files)
             {
                 if (closed) return;
+                var media = kind == ElementKind.Video ? await renderer.ProbeAsync(file.Path, lifetime.Token) : null;
                 var duration = kind == ElementKind.Audio ? await renderer.ProbeAudioDurationAsync(file.Path, lifetime.Token)
-                    : TimeSpan.FromSeconds(4);
-                if (!closed) AddElement(kind, file.Path, duration);
+                    : media?.Duration ?? TimeSpan.FromSeconds(4);
+                if (!closed) AddElement(kind, file.Path, duration, media);
             }
         }
         catch (Exception ex) { if (!closed) Status.Text = ex.Message; }
     }
 
-    private void AddElement(ElementKind kind, string value, TimeSpan duration)
+    private void AddElement(ElementKind kind, string value, TimeSpan duration, SourceMedia? media = null)
     {
-        if (document.Sequence.Duration <= TimeSpan.Zero) return;
-        var start = document.Position >= document.Sequence.Duration ? TimeSpan.Zero : document.Position;
-        var length = duration > document.Sequence.Duration - start ? document.Sequence.Duration - start : duration;
-        var item = new EditElement(Guid.NewGuid(), kind, value, start, length, Size: kind == ElementKind.Text ? .065 : .25)
+        var start = document.Sequence.TimelineLength is { } fixedLength && document.Position >= fixedLength ? TimeSpan.Zero : document.Position;
+        var item = new EditElement(Guid.NewGuid(), kind, value, start, duration, Size: kind == ElementKind.Text ? .065 : .25)
         {
-            AudioSourceDuration = kind == ElementKind.Audio ? duration : null
+            AudioSourceDuration = kind == ElementKind.Audio ? duration : null,
+            VisualMedia = media
         };
         document.PutElement(item);
         SelectElement(item);
@@ -344,7 +352,7 @@ public sealed partial class ClipEditorWindow
     }
 
     private bool HasUnsavedProject => !ReferenceEquals(document.Sequence, cleanSequence) &&
-        (!document.Sequence.Segments.IsEmpty || cleanSequence != null);
+        (document.Duration > TimeSpan.Zero || cleanSequence != null);
 
     private async Task<bool> ConfirmDiscardAsync()
     {
@@ -453,7 +461,10 @@ public sealed partial class ClipEditorWindow
             var project = JsonSerializer.Deserialize<ProjectFile>(await File.ReadAllTextAsync(path, lifetime.Token));
             if (project is not { Version: 1, Sequence: { } sequence } || !Enum.IsDefined(sequence.OutputFormat))
                 throw new InvalidDataException(L("InvalidProject"));
-            if (!sequence.Segments.IsEmpty) EditRenderer.ValidateProject(sequence);
+            if (sequence.Duration > TimeSpan.Zero) EditRenderer.ValidateProject(sequence);
+            var frame = sequence.Canvas;
+            if (!frame.CustomResolution && frame.Width * 9 == frame.Height * 16 && PresetHeights.Contains(frame.Height))
+                sequence = sequence with { Canvas = frame with { Width = 0 } };
             sequence = sequence with { Segments = [.. sequence.Segments.Select(MigrateClipEffects)] };
             var library = App.GetService<HomeViewModel>();
             foreach (var part in sequence.Segments)

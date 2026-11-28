@@ -47,7 +47,7 @@ internal sealed class ClipEditorDocument
             end += Sequence.Segments[i].Duration;
             if (time < end) return i;
         }
-        return Sequence.Segments.Length - 1;
+        return time == Duration && time == end ? Sequence.Segments.Length - 1 : -1;
     }
 
     public void Select(int index)
@@ -80,6 +80,19 @@ internal sealed class ClipEditorDocument
             Commit(Sequence with { Canvas = canvas, OutputFormat = format }, Selection, Position);
     }
 
+    public void SetTimelineLength(TimeSpan? length)
+    {
+        if (Sequence.TimelineLength != length)
+            Commit(Sequence with { TimelineLength = length }, Selection, Position);
+    }
+
+    public void SetPlayback(double speed, bool interpolate, bool preservePitch)
+    {
+        if (Selected is not { } segment) return;
+        var updated = segment with { PlaybackRate = speed, InterpolateFrames = interpolate, PreservePitch = preservePitch };
+        if (updated != segment) Commit(Sequence.Segments.SetItem(Selection, updated), Selection, Position);
+    }
+
     public void SetVideoEffects(ImmutableArray<ClipEffect> effects)
     {
         if (Selected is { } segment && !segment.VideoEffects.SequenceEqual(effects))
@@ -106,6 +119,18 @@ internal sealed class ClipEditorDocument
         if (old != null) Commit(Sequence with { Elements = Sequence.Elements.Remove(old) }, Selection, Position);
     }
 
+    public void MoveVisualLayer(Guid id, bool toFront)
+    {
+        var layers = Sequence.Elements;
+        var item = layers.FirstOrDefault(layer => layer.Id == id && layer.Kind != ElementKind.Audio);
+        if (item == null) return;
+        int current = layers.IndexOf(item);
+        var target = toFront ? layers.Last(layer => layer.Kind != ElementKind.Audio) : layers.First(layer => layer.Kind != ElementKind.Audio);
+        var updated = item with { BehindVideo = !toFront };
+        if (updated != item || item != target)
+            Commit(Sequence with { Elements = layers.RemoveAt(current).Insert(layers.IndexOf(target), updated) }, Selection, Position);
+    }
+
     public EditElement EmbeddedAudio(int segmentIndex, int trackIndex)
     {
         var segment = Sequence.Segments[segmentIndex];
@@ -115,6 +140,9 @@ internal sealed class ClipEditorDocument
             Gain: mix.Gain)
         {
             AudioMuted = !audible,
+            LayerEffects = mix.AudioEffects,
+            PlaybackRate = segment.PlaybackRate,
+            PreservePitch = segment.PreservePitch,
             SourceOffset = segment.In,
             AudioStreamIndex = mix.StreamIndex,
             AudioSourceDuration = segment.Source.Duration
@@ -141,7 +169,7 @@ internal sealed class ClipEditorDocument
     {
         var added = incoming.ToImmutableArray();
         if (!added.IsEmpty)
-            Commit(Sequence.Segments.AddRange(added), Sequence.Segments.Length, Sequence.Duration);
+            Commit(Sequence.Segments.AddRange(added), Sequence.Segments.Length, Sequence.VideoDuration);
     }
 
     public bool Split()
@@ -149,7 +177,7 @@ internal sealed class ClipEditorDocument
         int i = At(Position);
         if (i < 0) return false;
         var segment = Sequence.Segments[i];
-        var cut = segment.In + Position - StartOf(i);
+        var cut = segment.SourceAt(Position - StartOf(i));
         if (cut <= segment.In || cut >= segment.Out) return false;
         var segments = Sequence.Segments.SetItem(i, segment with { Out = cut })
             .Insert(i + 1, segment with { In = cut });
@@ -162,9 +190,11 @@ internal sealed class ClipEditorDocument
         if (Selected is not { } s || start < TimeSpan.Zero || end > s.Source.Duration || end <= start ||
             (s.In == start && s.Out == end)) return false;
         var offset = StartOf(Selection);
-        var position = Position >= offset + s.Duration ? Position + end - start - s.Duration :
-            Position < offset ? Position : offset + TimeSpan.FromTicks(Math.Clamp((Position - offset + s.In - start).Ticks, 0, (end - start).Ticks));
-        Commit(Sequence.Segments.SetItem(Selection, s with { In = start, Out = end }), Selection, position);
+        var updated = s with { In = start, Out = end };
+        var position = Position >= offset + s.Duration ? Position + updated.Duration - s.Duration :
+            Position < offset ? Position : offset + TimeSpan.FromTicks(Math.Clamp(
+                ((s.SourceAt(Position - offset) - start) / s.PlaybackRate).Ticks, 0, updated.Duration.Ticks));
+        Commit(Sequence.Segments.SetItem(Selection, updated), Selection, position);
         return true;
     }
 
@@ -173,6 +203,23 @@ internal sealed class ClipEditorDocument
         if (Selected == null) return;
         var segments = Sequence.Segments.RemoveAt(Selection);
         Commit(segments, Math.Min(Selection, segments.Length - 1), StartOf(Selection));
+    }
+
+    public void RemoveMediaPart(int? audioTrack)
+    {
+        if (Selected is not { } segment) return;
+        if (audioTrack is int track)
+        {
+            var mix = segment.Tracks[track];
+            var tracks = segment.Tracks.SetItem(track, mix with { IsDetached = true, Solo = false });
+            if (mix.Solo && !tracks.Any(item => !item.IsDetached && item.Solo))
+                tracks = [.. tracks.Select(item => item with { Muted = true })];
+            segment = segment with { Tracks = tracks };
+        }
+        else segment = segment with { VideoRemoved = true };
+
+        if (segment.VideoRemoved && segment.Tracks.All(track => track.IsDetached)) Remove();
+        else Commit(Sequence.Segments.SetItem(Selection, segment), Selection, Position);
     }
 
     public void Move(int delta)
@@ -219,7 +266,8 @@ internal sealed class ClipEditorDocument
                 var end = bm.IsRange && bm.EndTimestamp is { } until ? until : bm.Timestamp;
                 if (end > segment.Out) end = segment.Out;
                 if (bm.IsRange ? end <= start : bm.Timestamp < segment.In || bm.Timestamp >= segment.Out) continue;
-                yield return (bm, offset + start - segment.In, offset + end - segment.In);
+                yield return (bm, offset + (start - segment.In) / segment.PlaybackRate,
+                    offset + (end - segment.In) / segment.PlaybackRate);
             }
             offset += segment.Duration;
         }

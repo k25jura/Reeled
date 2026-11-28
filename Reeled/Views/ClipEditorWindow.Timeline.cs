@@ -64,6 +64,7 @@ public sealed partial class ClipEditorWindow
     {
         ElementKind.Audio => addedAudioTrack,
         ElementKind.Image => imageTrack,
+        ElementKind.Video => videoTrack,
         _ => textTrack
     };
 
@@ -90,7 +91,7 @@ public sealed partial class ClipEditorWindow
     private void BuildTrackHeaders()
     {
         TrackHeaders.Children.Clear();
-        if (document.Sequence.Segments.IsEmpty) return;
+        if (document.Duration <= TimeSpan.Zero) return;
         TrackHeaders.Children.Add(new Border { Height = FilmTop });
         AddTrackLabel(L("VideoTrack"), FilmHeight, videoTrack);
         var segment = document.Selected;
@@ -103,7 +104,7 @@ public sealed partial class ClipEditorWindow
                 AddTrackLabel(TrackName(withTrack, withTrack.Tracks[index].StreamIndex), AudioHeight, sourceAudioTrack);
             }
         }
-        foreach (var item in document.Sequence.Elements)
+        foreach (var item in TimelineElements())
             AddTrackLabel(L(item.Kind == ElementKind.Audio ? "AddedAudioTrack" : ElementLabel(item.Kind)), AudioHeight, AppearanceFor(item));
 
         void AddTrackLabel(string text, double height, TrackAppearance appearance)
@@ -122,9 +123,16 @@ public sealed partial class ClipEditorWindow
         audioLaneIndices = document.Sequence.Segments.SelectMany(segment => Enumerable.Range(0, segment.Tracks.Length)
             .Where(index => HasAudioTrack(segment, index))).Distinct().Order().ToArray();
         elementLanes.Clear();
-        for (int i = 0; i < document.Sequence.Elements.Length; i++)
-            elementLanes[document.Sequence.Elements[i].Id] = i;
+        int i = 0;
+        foreach (var item in TimelineElements()) elementLanes[item.Id] = i++;
     }
+
+    private IEnumerable<EditElement> TimelineElements() => document.Sequence.Elements.Where(item => item.Kind != ElementKind.Audio)
+        .Reverse().Concat(document.Sequence.Elements.Where(item => item.Kind == ElementKind.Audio));
+
+    private FontIcon EffectsMark() => new() { Glyph = "\uE790", FontSize = 12,
+        Foreground = Brush("AccentFillColorDefaultBrush"), HorizontalAlignment = HorizontalAlignment.Right,
+        VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = false };
 
     private double ElementLaneTop(EditElement item) => AdditionLaneTop + elementLanes[item.Id] * AudioHeight;
 
@@ -354,7 +362,7 @@ public sealed partial class ClipEditorWindow
 
     private void LaneTapped(object sender, TappedRoutedEventArgs e)
     {
-        if (document.Sequence.Segments.IsEmpty) return;
+        if (document.Duration <= TimeSpan.Zero) return;
         Play.Focus(FocusState.Pointer);
         var p = e.GetPosition(Lanes);
         SelectLane(p.X, p.Y);
@@ -366,7 +374,7 @@ public sealed partial class ClipEditorWindow
         int index = document.At(rawTime);
         int lane = (int)Math.Floor((y - FilmTop - FilmHeight) / AudioHeight);
         bool within = x >= 0 && x < document.Duration.TotalSeconds * scale;
-        bool video = within && y >= FilmTop && y < FilmTop + FilmHeight;
+        bool video = within && index >= 0 && !document.Sequence.Segments[index].VideoRemoved && y >= FilmTop && y < FilmTop + FilmHeight;
         int? audio = within && index >= 0 && lane >= 0 && lane < audioLaneIndices.Length &&
             HasAudioTrack(document.Sequence.Segments[index], audioLaneIndices[lane]) ? audioLaneIndices[lane] : null;
         if (video || audio.HasValue)
@@ -470,7 +478,7 @@ public sealed partial class ClipEditorWindow
         lastViewportWidth = viewport;
         double duration = document.Duration.TotalSeconds;
         fitScale = viewport / Math.Max(.001, duration);
-        if ((!hasTimelineScale || fitTimeline) && !sequence.Segments.IsEmpty)
+        if ((!hasTimelineScale || fitTimeline) && duration > 0)
         {
             scale = fitScale;
             hasTimelineScale = fitTimeline = true;
@@ -478,10 +486,10 @@ public sealed partial class ClipEditorWindow
         UpdateTimelineExtent();
         UpdateTimelinePlayhead();
         var width = Lanes.Width;
-        ZoomOut.IsEnabled = scale > fitScale / 8 && !sequence.Segments.IsEmpty;
-        Fit.IsEnabled = !sequence.Segments.IsEmpty;
-        ZoomIn.IsEnabled = scale < fitScale * 128 && !sequence.Segments.IsEmpty;
-        if (sequence.Segments.IsEmpty)
+        ZoomOut.IsEnabled = scale > fitScale / 8 && duration > 0;
+        Fit.IsEnabled = duration > 0;
+        ZoomIn.IsEnabled = scale < fitScale * 128 && duration > 0;
+        if (duration <= 0)
         {
             drawing = null; request.Dispose(); return;
         }
@@ -519,8 +527,8 @@ public sealed partial class ClipEditorWindow
                     document.Select(index);
                     selectedAudio = null;
                     var part = document.Sequence.Segments[index];
-                    var origin = part.In - document.StartOf(index);
-                    if (document.Trim(origin + moment.Start, origin + moment.End)) RefreshEdit();
+                    var origin = document.StartOf(index);
+                    if (document.Trim(part.SourceAt(moment.Start - origin), part.SourceAt(moment.End - origin))) RefreshEdit();
                 };
                 menu.Items.Add(useRange);
                 mark.ContextFlyout = menu;
@@ -575,7 +583,7 @@ public sealed partial class ClipEditorWindow
 
     private void DrawElementLanes(EditSequence sequence, double left, double right, List<Func<Task>> jobs, CancellationToken ct)
     {
-        foreach (var item in sequence.Elements)
+        foreach (var item in TimelineElements())
         {
             var appearance = AppearanceFor(item);
             double y = ElementLaneTop(item);
@@ -592,16 +600,26 @@ public sealed partial class ClipEditorWindow
                 BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(3), Padding = new Thickness(4, 0, 4, 0),
                 Child = end - start >= 52 ? TrackCaption(name, appearance) : Label(name, 11)
             };
-            if (item.Kind == ElementKind.Image && end - start >= 60)
+            if (item.Kind is ElementKind.Image or ElementKind.Video && end - start >= 60)
             {
-                if (!overlayThumbnails.TryGetValue(item.Value, out var bitmap))
-                {
-                    if (overlayThumbnails.Count >= 96) overlayThumbnails.Remove(overlayThumbnails.Keys.First());
-                    overlayThumbnails[item.Value] = bitmap = new BitmapImage { DecodePixelWidth = 64 };
-                    _ = LoadViewportImageAsync(item.Value, bitmap, refreshViewport: false);
-                }
-                var picture = new Image { Source = bitmap, Width = 26, Height = 23, Stretch = Stretch.UniformToFill,
+                var picture = new Image { Width = 26, Height = 23, Stretch = Stretch.UniformToFill,
                     VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = false };
+                if (item.VisualMedia is { } media)
+                {
+                    var key = new ThumbnailKey(media.Path, media.VideoStreamIndex, item.SourceOffset.Ticks);
+                    if (thumbnails.TryGetValue(key, out var bitmap)) picture.Source = bitmap;
+                    else jobs.Add(() => LoadThumbnail(picture, media, item.SourceOffset, ct));
+                }
+                else
+                {
+                    if (!overlayThumbnails.TryGetValue(item.Value, out var bitmap))
+                    {
+                        if (overlayThumbnails.Count >= 96) overlayThumbnails.Remove(overlayThumbnails.Keys.First());
+                        overlayThumbnails[item.Value] = bitmap = new BitmapImage { DecodePixelWidth = 64 };
+                        _ = LoadViewportImageAsync(item.Value, bitmap, refreshViewport: false);
+                    }
+                    picture.Source = bitmap;
+                }
                 var caption = Label(name, 11);
                 caption.VerticalAlignment = VerticalAlignment.Center;
                 caption.TextTrimming = TextTrimming.CharacterEllipsis;
@@ -615,8 +633,8 @@ public sealed partial class ClipEditorWindow
             {
                 var waveform = new Polyline { Stroke = appearance.Stroke, StrokeThickness = 1, IsHitTestVisible = false,
                     Opacity = item.AudioMuted || (sequence.HasSoloedAddedAudio && !item.AudioSolo) ? .15 : .38 };
-                double firstSecond = item.SourceOffset.TotalSeconds + (start - item.Start.TotalSeconds * scale) / scale;
-                double secondsPerPixel = 1 / scale;
+                double secondsPerPixel = item.PlaybackRate / scale;
+                double firstSecond = item.SourceOffset.TotalSeconds + (start - item.Start.TotalSeconds * scale) * secondsPerPixel;
                 if (waveforms.TryGetValue((item.Value, item.AudioStreamIndex), out var cached))
                     SetWavePoints(waveform, cached, firstSecond, secondsPerPixel, end - start);
                 else
@@ -630,6 +648,13 @@ public sealed partial class ClipEditorWindow
                 var caption = (UIElement)tile.Child;
                 tile.Child = null;
                 tile.Child = new Grid { Children = { waveform, caption } };
+            }
+            if (item.LayerEffects.Any(effect => effect.Enabled))
+            {
+                var caption = (FrameworkElement)tile.Child;
+                caption.Margin = new Thickness(0, 0, 16, 0);
+                tile.Child = null;
+                tile.Child = new Grid { Children = { caption, EffectsMark() } };
             }
             Describe(tile, name);
             BindTimelineItem(tile, () => item, y, selected,
@@ -649,6 +674,15 @@ public sealed partial class ClipEditorWindow
                     RefreshEdit();
                 };
                 menu.Items.Add(properties);
+                if (item.Kind != ElementKind.Audio)
+                {
+                    foreach (bool front in new[] { true, false })
+                    {
+                        var order = new MenuFlyoutItem { Text = L(front ? "BringToFront" : "SendToBack") };
+                        order.Click += (_, _) => MoveVisualLayer(item.Id, front);
+                        menu.Items.Add(order);
+                    }
+                }
                 menu.Items.Add(remove);
                 menu.ShowAt(tile);
                 e.Handled = true;
@@ -799,68 +833,73 @@ public sealed partial class ClipEditorWindow
         bool selected = selectedElement == null && index == document.Selection;
         bool selectedVideo = selected && (selectedAudio is null || linkedSelection);
         var borderBrush = selectedVideo ? Brush("AccentFillColorDefaultBrush") : videoTrack.Stroke;
-        var film = new Border
+        if (!segment.VideoRemoved)
         {
-            Width = visibleWidth, Height = FilmHeight - 2, BorderBrush = borderBrush,
-            BorderThickness = new Thickness(selectedVideo ? 2 : 1), Background = videoTrack.Clip,
-            CornerRadius = new CornerRadius(3), IsHitTestVisible = false
-        };
-        Place(film, visibleLeft, FilmTop);
-        const double tile = 86;
-        double sampleInterval = Math.Pow(2, Math.Clamp(Math.Floor(Math.Log2(tile / scale)), -2, 12));
-        for (double local = Math.Floor((visibleLeft - x) / tile) * tile; local < visibleRight - x; local += tile)
-        {
-            double start = Math.Max(visibleLeft, x + local);
-            double end = Math.Min(visibleRight, x + local + tile);
-            if (end - start < 4) continue;
-            var image = new Image { Width = end - start - 2, Height = FilmHeight - 8, Stretch = Stretch.UniformToFill, IsHitTestVisible = false };
-            Place(image, start + 1, FilmTop + 3);
-            double localTime = Math.Clamp((local + tile * .5) / scale, 0, segment.Duration.TotalSeconds * .999);
-            double sourceTime = segment.In.TotalSeconds + localTime;
-            var t = SampleAt(sampleInterval);
-            var key = new ThumbnailKey(segment.Source.Path, segment.Source.VideoStreamIndex, t.Ticks);
-            if (thumbnails.TryGetValue(key, out var cached)) image.Source = cached;
-            else
+            var film = new Border
             {
-                // Reuse an already decoded sample from a nearby zoom level until this tile loads.
-                if (thumbnails.TryGetValue(key with { Time = SampleAt(sampleInterval / 2).Ticks }, out var nearby) ||
-                    thumbnails.TryGetValue(key with { Time = SampleAt(sampleInterval * 2).Ticks }, out nearby))
-                    image.Source = nearby;
-                jobs.Add(() => LoadThumbnail(image, segment.Source, t, ct));
+                Width = visibleWidth, Height = FilmHeight - 2, BorderBrush = borderBrush,
+                BorderThickness = new Thickness(selectedVideo ? 2 : 1), Background = videoTrack.Clip,
+                CornerRadius = new CornerRadius(3), IsHitTestVisible = false
+            };
+            Place(film, visibleLeft, FilmTop);
+            const double tile = 86;
+            double sampleInterval = Math.Pow(2, Math.Clamp(Math.Floor(Math.Log2(tile / scale)), -2, 12));
+            for (double local = Math.Floor((visibleLeft - x) / tile) * tile; local < visibleRight - x; local += tile)
+            {
+                double start = Math.Max(visibleLeft, x + local);
+                double end = Math.Min(visibleRight, x + local + tile);
+                if (end - start < 4) continue;
+                var image = new Image { Width = end - start - 2, Height = FilmHeight - 8, Stretch = Stretch.UniformToFill, IsHitTestVisible = false };
+                Place(image, start + 1, FilmTop + 3);
+                double localTime = Math.Clamp((local + tile * .5) / scale, 0, segment.Duration.TotalSeconds * .999);
+                double sourceTime = segment.In.TotalSeconds + localTime * segment.PlaybackRate;
+                var t = SampleAt(sampleInterval);
+                var key = new ThumbnailKey(segment.Source.Path, segment.Source.VideoStreamIndex, t.Ticks);
+                if (thumbnails.TryGetValue(key, out var cached)) image.Source = cached;
+                else
+                {
+                    // Reuse an already decoded sample from a nearby zoom level until this tile loads.
+                    if (thumbnails.TryGetValue(key with { Time = SampleAt(sampleInterval / 2).Ticks }, out var nearby) ||
+                        thumbnails.TryGetValue(key with { Time = SampleAt(sampleInterval * 2).Ticks }, out nearby))
+                        image.Source = nearby;
+                    jobs.Add(() => LoadThumbnail(image, segment.Source, t, ct));
+                }
+
+                TimeSpan SampleAt(double interval) => TimeSpan.FromSeconds(Math.Max(segment.In.TotalSeconds,
+                    Math.Floor(sourceTime / interval) * interval));
             }
 
-            TimeSpan SampleAt(double interval) => TimeSpan.FromSeconds(Math.Max(segment.In.TotalSeconds,
-                Math.Floor(sourceTime / interval) * interval));
-        }
-
-        if (visibleWidth > 52)
-        {
-            var title = new Border
+            if (visibleWidth > 52)
             {
-                Background = Brush("LayerFillColorDefaultBrush"), Padding = new Thickness(4,0,4,0),
-                MaxWidth = visibleWidth - 12, Child = TrackCaption(System.IO.Path.GetFileName(segment.Source.Path), videoTrack),
-                IsHitTestVisible = false
+                var title = new Border
+                {
+                    Background = Brush("LayerFillColorDefaultBrush"), Padding = new Thickness(4,0,4,0),
+                    MaxWidth = visibleWidth - 12, Child = TrackCaption(System.IO.Path.GetFileName(segment.Source.Path), videoTrack),
+                    IsHitTestVisible = false
+                };
+                Place(title, visibleLeft + 6, FilmTop + FilmHeight - 20);
+            }
+            var dragSurface = new Border { Width = visibleWidth, Height = FilmHeight - 2,
+                Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent), CanDrag = true };
+            dragSurface.DragStarting += (_, e) =>
+            {
+                draggedSegment = index;
+                e.Data.SetText("Reeled segment");
+                e.AllowedOperations = Windows.ApplicationModel.DataTransfer.DataPackageOperation.Move;
             };
-            Place(title, visibleLeft + 6, FilmTop + FilmHeight - 20);
-        }
-        var dragSurface = new Border { Width = visibleWidth, Height = FilmHeight - 2,
-            Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent), CanDrag = true };
-        dragSurface.DragStarting += (_, e) =>
-        {
-            draggedSegment = index;
-            e.Data.SetText("Reeled segment");
-            e.AllowedOperations = Windows.ApplicationModel.DataTransfer.DataPackageOperation.Move;
-        };
-        dragSurface.DropCompleted += (_, _) =>
-        {
-            draggedSegment = -1;
-            DragPreview.Visibility = Visibility.Collapsed;
-        };
-        Place(dragSurface, visibleLeft, FilmTop);
-        if (selected && (selectedAudio is null || linkedSelection) && width >= 24)
-        {
-            if (x >= left) TrimHandle(segment, true, x);
-            if (x + width <= right) TrimHandle(segment, false, x + width - 8);
+            dragSurface.DropCompleted += (_, _) =>
+            {
+                draggedSegment = -1;
+                DragPreview.Visibility = Visibility.Collapsed;
+            };
+            Place(dragSurface, visibleLeft, FilmTop);
+            if (segment.VideoEffects.Any(effect => effect.Enabled) && visibleWidth >= 16)
+                Place(EffectsMark(), visibleLeft + visibleWidth - 17, FilmTop + 4);
+            if (selected && (selectedAudio is null || linkedSelection) && width >= 24)
+            {
+                if (x >= left) TrimHandle(segment, true, x);
+                if (x + width <= right) TrimHandle(segment, false, x + width - 8);
+            }
         }
 
         for (int lane = 0; lane < audioLaneIndices.Length; lane++)
@@ -881,8 +920,10 @@ public sealed partial class ClipEditorWindow
                 BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(3), Background = sourceAudioTrack.Clip,
                 IsHitTestVisible = false }, visibleLeft, y);
             Place(waveform, visibleLeft, y);
-            double sourceStart = segment.In.TotalSeconds + (visibleLeft - x) / scale;
-            double secondsPerPixel = 1 / scale;
+            if (mix.AudioEffects.Any(effect => effect.Enabled) && visibleWidth >= 16)
+                Place(EffectsMark(), visibleLeft + visibleWidth - 17, y + 5);
+            double sourceStart = segment.In.TotalSeconds + (visibleLeft - x) / scale * segment.PlaybackRate;
+            double secondsPerPixel = segment.PlaybackRate / scale;
             if (waveforms.TryGetValue((segment.Source.Path, mix.StreamIndex), out var cached))
                 SetWavePoints(waveform, cached, sourceStart, secondsPerPixel, visibleWidth);
             else
@@ -921,13 +962,13 @@ public sealed partial class ClipEditorWindow
         handle.DragDelta += (_, e) =>
         {
             delta += e.HorizontalChange;
-            var frame = Math.Min(s.Duration.TotalSeconds, 1 / Math.Max(1, s.Source.FrameRate));
-            var seconds = delta / originalScale;
+            var frame = Math.Min(s.SourceDuration.TotalSeconds, 1 / Math.Max(1, s.Source.FrameRate));
+            var seconds = delta / originalScale * s.PlaybackRate;
             var input = start ? TimeSpan.FromSeconds(Math.Clamp(s.In.TotalSeconds + seconds, 0, Math.Max(0, s.Out.TotalSeconds - frame))) : s.In;
             var output = start ? s.Out : TimeSpan.FromSeconds(Math.Clamp(s.Out.TotalSeconds + seconds, Math.Min(s.Source.Duration.TotalSeconds, s.In.TotalSeconds + frame), s.Source.Duration.TotalSeconds));
             proposed = (input, output);
-            ShowDragPreview(start ? Math.Max(0, originalX + (input - s.In).TotalSeconds * originalScale) : originalX,
-                (output - input).TotalSeconds * originalScale, AudioLaneCount);
+            ShowDragPreview(start ? Math.Max(0, originalX + (input - s.In).TotalSeconds * originalScale / s.PlaybackRate) : originalX,
+                (output - input).TotalSeconds * originalScale / s.PlaybackRate, AudioLaneCount);
             Status.Text = TimeLabel(input) + " – " + TimeLabel(output);
         };
         handle.DragCompleted += (_, e) =>

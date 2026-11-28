@@ -11,7 +11,8 @@ namespace Reeled.Views;
 public sealed partial class ClipEditorWindow
 {
     private sealed record LivePicture(EditElement? Element, FrameworkElement Visual, Placement Original);
-    private sealed record LiveFrame(EditSequence Sequence, TimeSpan Position, EditSegment Video, BitmapImage Image);
+    private sealed record LiveFrame(EditSequence Sequence, TimeSpan Position, EditSegment? Video, BitmapImage? Image,
+        Dictionary<Guid, BitmapImage> OverlayFrames);
     private CancellationTokenSource? liveRequest;
     private LiveFrame? liveFrame;
     private readonly List<LivePicture> livePictures = new();
@@ -28,7 +29,8 @@ public sealed partial class ClipEditorWindow
         uint rgb = style.Rgb;
         return new TextBlock
         {
-            Text = item.Value, FontSize = fontSize, FontFamily = new FontFamily(style.Family),
+            Text = style.FormatText(item.Value), FontSize = fontSize, FontFamily = new FontFamily(style.Family),
+            CharacterSpacing = style.LetterSpacing, LineHeight = fontSize * style.LineSpacing / 100,
             FontWeight = style.Bold ? Microsoft.UI.Text.FontWeights.Bold : Microsoft.UI.Text.FontWeights.Normal,
             FontStyle = style.Italic ? Windows.UI.Text.FontStyle.Italic : Windows.UI.Text.FontStyle.Normal,
             Foreground = new SolidColorBrush(Windows.UI.Color.FromArgb(255, (byte)(rgb >> 16), (byte)(rgb >> 8), (byte)rgb)),
@@ -48,7 +50,7 @@ public sealed partial class ClipEditorWindow
 
     private void SelectViewportLayer(Point cursor)
     {
-        if (document.Sequence.Segments.IsEmpty || previewFullscreen) return;
+        if (document.Duration <= TimeSpan.Zero || previewFullscreen) return;
         player.Pause();
         playWhenReady = false;
         var frame = CurrentViewportFrame();
@@ -69,16 +71,28 @@ public sealed partial class ClipEditorWindow
 
     private EditElement? ViewportLayerAt(Point cursor, Rect frame)
     {
-        foreach (var item in VisibleViewportLayers().Reverse())
+        var layers = VisibleViewportLayers().ToArray();
+        foreach (var item in layers.Where(item => !item.BehindVideo).Reverse())
         {
-            var box = BoundsOf(frame, ElementSize(frame, item), PlacementOf(item));
-            double angle = item.Rotation * Math.PI / 180;
-            double dx = cursor.X - box.X - box.Width / 2, dy = cursor.Y - box.Y - box.Height / 2;
-            if (Math.Abs(dx * Math.Cos(angle) + dy * Math.Sin(angle)) > box.Width / 2 ||
-                Math.Abs(dy * Math.Cos(angle) - dx * Math.Sin(angle)) > box.Height / 2) continue;
-            return item;
+            if (Contains(ElementSize(frame, item), PlacementOf(item))) return item;
         }
-        return null;
+        int index = document.At(document.Position);
+        if (index >= 0 && document.Sequence.Segments[index] is { VideoRemoved: false } segment)
+        {
+            var fx = segment.Effects;
+            if (Contains(ElementSize(frame, null, segment), new(fx.X, fx.Y, fx.ScaleX, fx.ScaleY, fx.Rotation, fx.AspectLocked)))
+                return null;
+        }
+        return layers.Where(item => item.BehindVideo).Reverse().FirstOrDefault(item => Contains(ElementSize(frame, item), PlacementOf(item)));
+
+        bool Contains(Size size, Placement placement)
+        {
+            var box = BoundsOf(frame, size, placement);
+            double angle = placement.Angle * Math.PI / 180;
+            double dx = cursor.X - box.X - box.Width / 2, dy = cursor.Y - box.Y - box.Height / 2;
+            return Math.Abs(dx * Math.Cos(angle) + dy * Math.Sin(angle)) <= box.Width / 2 &&
+                Math.Abs(dy * Math.Cos(angle) - dx * Math.Sin(angle)) <= box.Height / 2;
+        }
     }
 
     private async void PrepareLiveSelection()
@@ -88,23 +102,31 @@ public sealed partial class ClipEditorWindow
         var position = document.Position;
         if (liveFrame?.Sequence == sequence && liveFrame.Position == position || liveRequest != null) return;
         var index = document.At(position);
-        if (index < 0) return;
-        foreach (var overlay in VisibleViewportLayers().Where(item => item.Kind == ElementKind.Image)) ViewportImage(overlay.Value);
-        var video = sequence.Segments[index];
-        var sourceTime = video.In + position - document.StartOf(index);
-        if (sourceTime >= video.Out) sourceTime = video.Out - TimeSpan.FromTicks(1);
+        var overlays = VisibleViewportLayers().ToArray();
+        foreach (var overlay in overlays.Where(item => item.Kind == ElementKind.Image)) ViewportImage(overlay.Value);
+        var video = index >= 0 && !sequence.Segments[index].VideoRemoved ? sequence.Segments[index] : null;
         using var request = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
         liveRequest = request;
         try
         {
-            var fx = video.Effects;
-            var image = fx.Brightness == 0 && fx.Saturation == 1 && fx.Contrast == 1 && !video.VideoEffects.Any(effect => effect.Enabled)
-                ? await MonitorFrameAsync(video.Source, sourceTime, request.Token)
-                : await DecodeAsync(await renderer.FrameAsync(video.Source, sourceTime, Math.Max(2, video.Source.Width / previewDivisor),
-                    Math.Max(2, video.Source.Height / previewDivisor), request.Token, fx, video.VideoEffects));
+            BitmapImage? image = null;
+            if (video != null)
+            {
+                var sourceTime = video.SourceAt(position - document.StartOf(index));
+                if (sourceTime >= video.Out) sourceTime = video.Out - TimeSpan.FromTicks(1);
+                var fx = video.Effects;
+                image = fx.Brightness == 0 && fx.Saturation == 1 && fx.Contrast == 1 && !video.VideoEffects.Any(effect => effect.Enabled)
+                    ? await MonitorFrameAsync(video.Source, sourceTime, request.Token)
+                    : await DecodeAsync(await renderer.FrameAsync(video.Source, sourceTime, Math.Max(2, video.Source.Width / previewDivisor),
+                        Math.Max(2, video.Source.Height / previewDivisor), request.Token, fx, video.VideoEffects));
+            }
+            var overlayFrames = new Dictionary<Guid, BitmapImage>();
+            foreach (var overlay in overlays.Where(item => item.VisualMedia != null))
+                overlayFrames[overlay.Id] = await MonitorFrameAsync(overlay.VisualMedia!,
+                    overlay.SourceOffset + (position - overlay.Start) * overlay.PlaybackRate, request.Token);
             if (request.IsCancellationRequested || document.Position != position ||
                 document.Sequence != sequence && !keepLiveUntilRendered) return;
-            liveFrame = new(sequence, position, video, image);
+            liveFrame = new(sequence, position, video, image, overlayFrames);
             if (livePlacement is { } pending) ShowLivePreview(pending);
         }
         catch (OperationCanceledException) when (request.IsCancellationRequested) { }
@@ -119,8 +141,8 @@ public sealed partial class ClipEditorWindow
             frame.Sequence != document.Sequence && !keepLiveUntilRendered) return;
         if (LiveViewport.Visibility == Visibility.Visible && !heldLivePicture)
         {
-            var picture = livePictures.First(picture => picture.Element?.Id == liveElement);
-            ApplyLivePlacement(picture, placement);
+            var picture = livePictures.FirstOrDefault(picture => picture.Element?.Id == liveElement);
+            if (picture != null) ApplyLivePlacement(picture, placement);
             return;
         }
         else
@@ -129,19 +151,29 @@ public sealed partial class ClipEditorWindow
             LiveScene.Children.Clear();
             livePictures.Clear();
             liveElement = selectedElement;
-            var fx = frame.Video.Effects;
-            AddPicture(null, new Image { Source = frame.Image, Stretch = Stretch.Fill },
-                new(fx.X, fx.Y, fx.ScaleX, fx.ScaleY, fx.Rotation, fx.AspectLocked));
-            foreach (var item in VisibleViewportLayers())
+            var layers = VisibleViewportLayers().ToArray();
+            foreach (var item in layers.Where(item => item.BehindVideo)) AddLayer(item);
+            if (frame.Video is { } video)
             {
-                FrameworkElement view = item.Kind == ElementKind.Image
-                    ? new Image { Source = ViewportImage(item.Value), Stretch = Stretch.Fill }
-                    : new Viewbox { Stretch = Stretch.Fill, Child = ViewportCaption(item, 40) };
-                AddPicture(item, view, PlacementOf(item));
+                var fx = video.Effects;
+                AddPicture(null, new Image { Source = frame.Image, Stretch = Stretch.Fill },
+                    new(fx.X, fx.Y, fx.ScaleX, fx.ScaleY, fx.Rotation, fx.AspectLocked));
             }
+            foreach (var item in layers.Where(item => !item.BehindVideo)) AddLayer(item);
             LiveViewport.Visibility = Visibility.Visible;
         }
         PositionLiveScene();
+
+        void AddLayer(EditElement item)
+        {
+            FrameworkElement view = item.Kind switch
+            {
+                ElementKind.Image => new Image { Source = ViewportImage(item.Value), Stretch = Stretch.Fill },
+                ElementKind.Video => new Image { Source = frame.OverlayFrames.GetValueOrDefault(item.Id), Stretch = Stretch.Fill },
+                _ => new Viewbox { Stretch = Stretch.Fill, Child = ViewportCaption(item, 40) }
+            };
+            AddPicture(item, view, PlacementOf(item));
+        }
 
         void AddPicture(EditElement? item, FrameworkElement view, Placement original)
         {

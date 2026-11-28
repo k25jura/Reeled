@@ -29,7 +29,7 @@ public sealed partial class ClipEditorWindow
             return item.Kind != ElementKind.Audio && item.Start <= document.Position && document.Position < item.End
                 ? new(item.X, item.Y, item.ScaleX, item.ScaleY, item.Rotation, item.AspectLocked) : null;
         if (transformSegment is not int index || index != document.Selection || index != document.At(document.Position) ||
-            document.Selected is not { } segment || selectedAudio != null) return null;
+            document.Selected is not { VideoRemoved: false } segment || selectedAudio != null) return null;
         var fx = segment.Effects;
         return new(fx.X, fx.Y, fx.ScaleX, fx.ScaleY, fx.Rotation, fx.AspectLocked);
     }
@@ -43,7 +43,7 @@ public sealed partial class ClipEditorWindow
     private void UpdateViewportTransform()
     {
         if (closed || transformGesture != null) return;
-        bool hasVideo = !document.Sequence.Segments.IsEmpty;
+        bool hasVideo = document.Duration > TimeSpan.Zero;
         bool currentPicture = OpenedBlockContainsPosition() || LiveViewport.Visibility == Visibility.Visible && !heldLivePicture ||
             Still.Visibility == Visibility.Visible && Still.Source != null && !HasVisualEditsAtPlayhead();
         ViewportTransformSurface.IsHitTestVisible = hasVideo && !previewFullscreen && currentPicture && !scrubbing;
@@ -74,9 +74,10 @@ public sealed partial class ClipEditorWindow
     private Rect CurrentViewportFrame()
     {
         var picture = document.Sequence.Canvas;
-        var source = document.Sequence.Segments[0].Source;
+        var source = document.Sequence.PrimarySource;
         double width = ViewportHost.ActualWidth, height = ViewportHost.ActualHeight;
-        double aspect = picture.Width > 0 && picture.Height > 0 ? (double)picture.Width / picture.Height : (double)source.Width / source.Height;
+        var (frameWidth, frameHeight, _) = EffectiveFrame(picture, source);
+        double aspect = frameWidth / (double)frameHeight;
         double fittedWidth = Math.Min(width, height * aspect);
         double fittedHeight = fittedWidth / aspect;
         return new Rect((width - fittedWidth) / 2, (height - fittedHeight) / 2, fittedWidth, fittedHeight);
@@ -86,6 +87,11 @@ public sealed partial class ClipEditorWindow
     {
         if (item != null)
         {
+            if (item.VisualMedia is { } media)
+            {
+                double width = frame.Width * item.Size;
+                return new Size(width, width * media.Height / media.Width);
+            }
             if (item.Kind == ElementKind.Image)
             {
                 double width = frame.Width * item.Size;

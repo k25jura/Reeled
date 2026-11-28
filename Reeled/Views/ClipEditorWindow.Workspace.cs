@@ -247,7 +247,7 @@ public sealed partial class ClipEditorWindow
     private void TimelineWheel(object sender, PointerRoutedEventArgs e)
     {
         var point = e.GetCurrentPoint(TimelineScroll);
-        if (document.Sequence.Segments.IsEmpty) return;
+        if (document.Duration <= TimeSpan.Zero) return;
         bool zoom = (e.KeyModifiers & Windows.System.VirtualKeyModifiers.Control) != 0;
         e.Handled = true;
         if (timelineItemPointer.HasValue) return;
@@ -270,7 +270,7 @@ public sealed partial class ClipEditorWindow
 
     private void ScrubPressed(object sender, PointerRoutedEventArgs e)
     {
-        if (document.Sequence.Segments.IsEmpty || !e.GetCurrentPoint(RulerInput).Properties.IsLeftButtonPressed ||
+        if (document.Duration <= TimeSpan.Zero || !e.GetCurrentPoint(RulerInput).Properties.IsLeftButtonPressed ||
             !RulerInput.CapturePointer(e.Pointer)) return;
         scrubPointer = e.Pointer.PointerId;
         BeginScrub();
@@ -323,8 +323,15 @@ public sealed partial class ClipEditorWindow
         if (selectedAudio is null || linkedSelection)
         {
             AddItem("Split", "\uE8C6", "C", () => SplitClick(this, new RoutedEventArgs()));
-            AddItem("Remove", "\uE74D", "Del", () => RemoveClick(this, new RoutedEventArgs()));
         }
+        AddItem(selectedAudio.HasValue ? "RemoveAudio" : "Remove", "\uE74D", "Del", () => RemoveClick(this, new RoutedEventArgs()));
+        if (!selectedAudio.HasValue && linkedSelection)
+            AddItem("RemoveVideoOnly", "\uE714", "", () =>
+            {
+                document.RemoveMediaPart(null);
+                transformSegment = null;
+                RefreshEdit();
+            });
         if (selectedAudio is int track && document.Selected is { } segment)
             AddItem(segment.Tracks[track].Muted ? "Unmute" : "Mute", "\uE74F", "M", ToggleSelectedMute);
         if (selectedAudio is null && document.Selected != null)

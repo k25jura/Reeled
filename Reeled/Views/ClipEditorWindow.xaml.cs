@@ -367,7 +367,7 @@ public sealed partial class ClipEditorWindow : Window
         Add.IsEnabled = !loading;
         Undo.IsEnabled = !loading && document.CanUndo;
         Redo.IsEnabled = !loading && document.CanRedo;
-        bool hasMedia = !document.Sequence.Segments.IsEmpty;
+        bool hasMedia = document.Duration > TimeSpan.Zero;
         Export.IsEnabled = Play.IsEnabled = Seek.IsHitTestVisible = !loading && hasMedia;
         Remove.IsEnabled = !loading && (selected != null || selectedElement.HasValue);
         bool editVideo = !loading && selected != null && (linkedSelection || selectedAudio is null);
@@ -418,10 +418,12 @@ public sealed partial class ClipEditorWindow : Window
             RefreshEdit();
             return;
         }
-        if (!linkedSelection && selectedAudio is int track && document.Selected is { } segment)
+        if (selectedAudio is int || !linkedSelection)
         {
-            CommitMix(track, segment.Tracks[track] with { Muted = true, Solo = false });
-            BuildTrackHeaders();
+            document.RemoveMediaPart(selectedAudio);
+            selectedAudio = null;
+            transformSegment = null;
+            RefreshEdit();
             return;
         }
         document.Remove();
@@ -488,9 +490,8 @@ public sealed partial class ClipEditorWindow : Window
 
     private void Frame(int direction)
     {
-        int index = document.At(document.Position);
-        if (index < 0) return;
-        double fps = document.Sequence.Segments[index].Source.FrameRate;
+        if (document.Duration <= TimeSpan.Zero) return;
+        double fps = EffectiveFrame(document.Sequence.Canvas, document.Sequence.Segments.FirstOrDefault()?.Source).FrameRate;
         player.Pause();
         playWhenReady = false;
         SeekTo(document.Position + TimeSpan.FromSeconds(direction / Math.Max(1, fps)));
@@ -587,7 +588,8 @@ public sealed partial class ClipEditorWindow : Window
     private bool HasVisualEditsAtPlayhead()
     {
         int index = document.At(document.Position);
-        return index >= 0 && (document.Sequence.Segments[index].Effects with { AspectLocked = true } != VideoAdjustment.Default ||
+        return index < 0 || (document.Sequence.Segments[index].VideoRemoved ||
+            document.Sequence.Segments[index].Effects with { AspectLocked = true } != VideoAdjustment.Default ||
             document.Sequence.Segments[index].VideoEffects.Any(effect => effect.Enabled) ||
             document.Sequence.Elements.Any(item => item.Kind != ElementKind.Audio &&
                 item.Start <= document.Position && item.End > document.Position));
@@ -601,12 +603,13 @@ public sealed partial class ClipEditorWindow : Window
     {
         var sequence = document.Sequence;
         return stream.Divisor == previewDivisor && stream.Sequence.Segments == sequence.Segments &&
-            stream.Sequence.Elements == sequence.Elements && stream.Sequence.Canvas == sequence.Canvas;
+            stream.Sequence.Elements == sequence.Elements && stream.Sequence.Canvas == sequence.Canvas &&
+            stream.Sequence.TimelineLength == sequence.TimelineLength;
     }
 
     private void PlayClick(object sender, RoutedEventArgs e)
     {
-        if (closed || document.Sequence.Segments.IsEmpty) return;
+        if (closed || document.Duration <= TimeSpan.Zero) return;
         CancelStill();
         if (playWhenReady)
         {
@@ -627,7 +630,7 @@ public sealed partial class ClipEditorWindow : Window
     private void RefreshPreview(bool prewarm = true)
     {
         mixAwaitingPlayback = false;
-        bool hasMedia = !document.Sequence.Segments.IsEmpty;
+        bool hasMedia = document.Duration > TimeSpan.Zero;
         if (hasMedia && previewStream is { } current && PreviewMatches(current) && current.IsReadyAt(document.Position))
         {
             if (proxyOpened)
@@ -712,7 +715,7 @@ public sealed partial class ClipEditorWindow : Window
         int index = document.At(document.Position);
         if (index < 0) { Still.Source = null; return; }
         var s = document.Sequence.Segments[index];
-        var t = s.In + document.Position - document.StartOf(index);
+        var t = s.SourceAt(document.Position - document.StartOf(index));
         if (t >= s.Out) t = s.Out - TimeSpan.FromTicks(Math.Min(s.Duration.Ticks,
             TimeSpan.FromSeconds(1 / s.Source.FrameRate).Ticks));
         using var request = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);

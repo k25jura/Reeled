@@ -41,6 +41,10 @@ public sealed partial class EditRenderer
                 ClipEffectKind.Color => ColorFilter(effect.Amount, effect.Contrast, effect.Saturation),
                 ClipEffectKind.Monochrome => ColorFilter(0, 1, 1 - effect.Amount),
                 ClipEffectKind.Blur when effect.Amount > 0 => $",gblur=sigma={Number(effect.Amount)}",
+                ClipEffectKind.Mirror => ",hflip",
+                ClipEffectKind.Invert => ",negate=negate_alpha=0",
+                ClipEffectKind.Pixelate => $",pixelize=w={(int)effect.Amount}:h={(int)effect.Amount}",
+                ClipEffectKind.RgbSplit => $",rgbashift=rh={(int)effect.Amount}:bh={-(int)effect.Amount}",
                 _ => ""
             });
         }

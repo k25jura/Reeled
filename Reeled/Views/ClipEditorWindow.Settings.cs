@@ -8,6 +8,7 @@ using Reeled.Helpers;
 using Reeled.Models;
 using Reeled.Models.Editing;
 using Reeled.Services;
+using Reeled.Services.Editing;
 using Reeled.ViewModels;
 using Windows.Foundation;
 
@@ -15,11 +16,14 @@ namespace Reeled.Views;
 
 public sealed partial class ClipEditorWindow
 {
+    private static readonly int[] PresetHeights = [0, 720, 1080, 1440, 2160];
     private bool settingsOpen;
     private int settingsPage;
     private EditCanvas? shownCanvas;
     private ExportContainer? shownFormat;
     private bool shownHasMedia;
+    private TimeSpan shownTimelineDuration;
+    private TimeSpan? shownTimelineLength;
     private int shownSettingsPage = -1;
     private SourceMedia? shownSettingsSource;
     private CancellationTokenSource? localExport;
@@ -90,14 +94,17 @@ public sealed partial class ClipEditorWindow
     {
         if (!settingsOpen || exportDialogOpen) return;
         var sequence = document.Sequence;
-        bool hasMedia = !sequence.Segments.IsEmpty;
-        var source = sequence.Segments.FirstOrDefault()?.Source;
+        bool hasMedia = sequence.Duration > TimeSpan.Zero;
+        var source = sequence.PrimarySource;
         if (!force && shownSettingsPage == settingsPage && shownCanvas == sequence.Canvas && shownFormat == sequence.OutputFormat &&
-            shownHasMedia == hasMedia && shownSettingsSource == source) return;
+            shownHasMedia == hasMedia && shownSettingsSource == source &&
+            shownTimelineDuration == sequence.Duration && shownTimelineLength == sequence.TimelineLength) return;
         shownSettingsPage = settingsPage;
         shownCanvas = sequence.Canvas;
         shownFormat = sequence.OutputFormat;
         shownHasMedia = hasMedia;
+        shownTimelineDuration = sequence.Duration;
+        shownTimelineLength = sequence.TimelineLength;
         shownSettingsSource = source;
         encoderProbe++;
         SettingsContent.Children.Clear();
@@ -115,12 +122,12 @@ public sealed partial class ClipEditorWindow
         var viewport = InspectorSection(SettingsContent, L("Canvas"), "\uE7F4", key: "project-frame");
         var fields = viewport.Fields;
         var canvas = sequence.Canvas;
-        var source = sequence.Segments.FirstOrDefault()?.Source;
+        var source = sequence.PrimarySource;
         var (effectiveWidth, effectiveHeight, effectiveFps) = EffectiveFrame(canvas, source);
-        int[] heights = [0, 720, 1080, 1440, 2160];
+        var heights = PresetHeights;
         int preset = Array.IndexOf(heights, canvas.Height);
         var resolution = SettingsChoice(loc["Share_CustomSameAsClip"], "720p", "1080p", "1440p", "2160p", L("CustomFrame"));
-        resolution.SelectedIndex = !canvas.CustomResolution && preset >= 0 && canvas.Width * 9 == canvas.Height * 16
+        resolution.SelectedIndex = !canvas.CustomResolution && preset >= 0 && (canvas.Width == 0 || canvas.Width * 9 == canvas.Height * 16)
             ? preset : heights.Length;
         AddParameter(fields, loc["Share_CustomResolution"], resolution, 124);
         bool custom = resolution.SelectedIndex == heights.Length;
@@ -158,11 +165,14 @@ public sealed partial class ClipEditorWindow
                 Motion.Reveal(dimensions, show);
             }
             frameInfo.Visibility = show ? Visibility.Collapsed : Visibility.Visible;
+            var frame = document.Sequence.Canvas with { Width = show ? customWidth : 0,
+                Height = show ? customHeight : heights[index], CustomResolution = show };
             if (!show)
-                frameInfo.Text = index == 0 ? $"{source?.Width ?? 1920} × {source?.Height ?? 1080}" :
-                    $"{heights[index] * 16 / 9} × {heights[index]}";
-            Apply(document.Sequence.Canvas with { Width = show ? customWidth : heights[index] * 16 / 9,
-                Height = show ? customHeight : heights[index], CustomResolution = show }, document.Sequence.OutputFormat);
+            {
+                var (width, height, _) = EffectiveFrame(frame, source);
+                frameInfo.Text = $"{width} × {height}";
+            }
+            Apply(frame, document.Sequence.OutputFormat);
         };
         var frameRate = Parameter(fields, "CanvasFps", effectiveFps, 1, 240, value =>
         {
@@ -182,6 +192,24 @@ public sealed partial class ClipEditorWindow
         {
             if (format.SelectedIndex >= 0) Apply(document.Sequence.Canvas, (ExportContainer)format.SelectedIndex);
         };
+
+        var time = InspectorSection(SettingsContent, L("TimelineLength"), "\uE823", key: "timeline-length");
+        var length = Parameter(time.Fields, "TimelineSeconds", sequence.Duration.TotalSeconds, .1, TimeSpan.MaxValue.TotalSeconds - 1, value =>
+        {
+            document.SetTimelineLength(TimeSpan.FromSeconds(value));
+            shownTimelineDuration = document.Duration;
+            shownTimelineLength = document.Sequence.TimelineLength;
+            RefreshEdit();
+            return document.Duration.TotalSeconds;
+        });
+        time.Actions.Children.Add(InspectorButton("AutoTimelineLength", "\uE72B", () =>
+        {
+            document.SetTimelineLength(null);
+            shownTimelineDuration = document.Duration;
+            shownTimelineLength = null;
+            length.Set(document.Duration.TotalSeconds);
+            RefreshEdit();
+        }));
 
         var preview = InspectorSection(SettingsContent, L("PreviewResolution"), "\uE7F4", key: "project-preview");
         int[] divisors = [1, 2, 4, 8];
@@ -211,8 +239,7 @@ public sealed partial class ClipEditorWindow
     private static bool EvenDimension(double value) => value % 2 == 0;
 
     private static (int Width, int Height, double FrameRate) EffectiveFrame(EditCanvas canvas, SourceMedia? source) =>
-        (canvas.Width > 0 ? canvas.Width : source?.Width ?? 1920, canvas.Height > 0 ? canvas.Height : source?.Height ?? 1080,
-            canvas.FrameRate > 0 ? canvas.FrameRate : source?.FrameRate ?? 30);
+        EditRenderer.FrameSize(source, canvas.Width, canvas.Height, canvas.FrameRate);
 
     private sealed class EditorExportDraft
     {
@@ -234,7 +261,8 @@ public sealed partial class ClipEditorWindow
 
     private void BuildExportSettings(EditSequence sequence)
     {
-        var (width, height, fps) = EffectiveFrame(sequence.Canvas, sequence.Segments[0].Source);
+        string? firstSource = sequence.Segments.FirstOrDefault()?.Source.Path;
+        var (width, height, fps) = EffectiveFrame(sequence.Canvas, sequence.PrimarySource);
         var prefs = LayoutStorage.CurrentSettings.Share ?? new SharePreferences();
         var output = InspectorSection(SettingsContent, loc["Export_Output"], "\uE72D", key: "export-output").Fields;
         var format = SettingsChoice(ExportFormats);
@@ -299,11 +327,15 @@ public sealed partial class ClipEditorWindow
             .1, 100000, value => exportDraft.TargetSize = value);
         var audio = Parameter(encoding, "ExportAudioBitrate", exportDraft.AudioBitrate ?? 160, 8, 512,
             value => exportDraft.AudioBitrate = Math.Round(value));
+        Hint(rateRows[0], "QualityHint");
+        Hint(rateRows[1], "BitrateHint");
+        Hint(rateRows[2], "SizeHint");
+        Hint(encoding, "AudioBitrateHint");
         mode.SelectionChanged += (_, _) => UpdateRate();
         UpdateRate();
 
         var besideSource = new CheckBox { Content = new TextBlock { Text = loc["Export_BesideSource"], TextWrapping = TextWrapping.Wrap },
-            IsChecked = exportDraft.BesideSource };
+            IsChecked = firstSource != null && exportDraft.BesideSource, IsEnabled = firstSource != null };
         besideSource.Click += (_, _) => exportDraft.BesideSource = besideSource.IsChecked == true;
         SettingsContent.Children.Add(besideSource);
 
@@ -314,7 +346,8 @@ public sealed partial class ClipEditorWindow
         AutomationProperties.SetLiveSetting(status, AutomationLiveSetting.Polite);
         var save = new Button { Content = L("ExportClip"), HorizontalAlignment = HorizontalAlignment.Stretch,
             Style = (Style)Application.Current.Resources["AccentButtonStyle"] };
-        var share = new Button { Content = loc["Share_Button"], HorizontalAlignment = HorizontalAlignment.Stretch };
+        var share = new Button { Content = loc["Share_Button"], HorizontalAlignment = HorizontalAlignment.Stretch,
+            IsEnabled = firstSource != null };
         var cancel = ActionButton(loc["Common_Cancel"], () => localExport?.Cancel());
         cancel.HorizontalAlignment = HorizontalAlignment.Stretch;
         cancel.Visibility = Visibility.Collapsed;
@@ -332,6 +365,14 @@ public sealed partial class ClipEditorWindow
             exportDraft.RateMode = mode.SelectedIndex;
             for (int i = 0; i < rateRows.Length; i++)
                 rateRows[i].Visibility = mode.SelectedIndex == i ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        void Hint(StackPanel panel, string key)
+        {
+            var hint = Label(L(key), 12);
+            hint.TextWrapping = TextWrapping.Wrap;
+            hint.Foreground = Brush("TextFillColorSecondaryBrush");
+            panel.Children.Add(hint);
         }
 
         void ShowEncoders(VideoEncoder[] available, VideoEncoder selected)
@@ -376,8 +417,8 @@ public sealed partial class ClipEditorWindow
                 return;
             }
             var current = document.Sequence;
-            if (current.Segments.IsEmpty) return;
-            string sourcePath = current.Segments[0].Source.Path;
+            if (current.Duration <= TimeSpan.Zero) return;
+            string? sourcePath = current.Segments.FirstOrDefault()?.Source.Path;
             var options = new ExportOptions
             {
                 Container = (ExportContainer)format.SelectedIndex, Encoder = encoders[encoder.SelectedIndex],
@@ -397,7 +438,7 @@ public sealed partial class ClipEditorWindow
             string? reservation = null;
             try
             {
-                if (shareToDestination)
+                if (shareToDestination && sourcePath != null)
                 {
                     var clip = sources.TryGetValue(sourcePath, out var sourceClip) ? sourceClip :
                         App.GetService<HomeViewModel>().ResolveOrCreateClip(new FileInfo(sourcePath));
@@ -407,11 +448,12 @@ public sealed partial class ClipEditorWindow
                 }
                 string extension = options.Container == ExportContainer.Mp4 ? ".mp4" : ".webm";
                 string? path;
-                if (exportDraft.BesideSource)
+                if (exportDraft.BesideSource && sourcePath != null)
                     path = reservation = EditorExportUi.ReserveBesideSource(sourcePath, extension);
                 else
                 {
-                    var picker = new FileSavePicker(AppWindow.Id) { SuggestedFileName = Path.GetFileNameWithoutExtension(sourcePath) + "-edited",
+                    var picker = new FileSavePicker(AppWindow.Id) { SuggestedFileName = sourcePath == null
+                            ? Path.GetFileNameWithoutExtension(projectPath) ?? L("UntitledProject") : Path.GetFileNameWithoutExtension(sourcePath) + "-edited",
                         DefaultFileExtension = extension };
                     picker.FileTypeChoices.Add(extension[1..].ToUpperInvariant(), [extension]);
                     path = (await picker.PickSaveFileAsync())?.Path;
@@ -443,7 +485,8 @@ public sealed partial class ClipEditorWindow
                 exportDialogOpen = false;
                 progress.Visibility = cancel.Visibility = Visibility.Collapsed;
                 save.Visibility = share.Visibility = Visibility.Visible;
-                save.IsEnabled = share.IsEnabled = SettingsContent.IsHitTestVisible = true;
+                save.IsEnabled = SettingsContent.IsHitTestVisible = true;
+                share.IsEnabled = firstSource != null;
                 if (reservation != null)
                 {
                     try { if (new FileInfo(reservation) is { Exists: true, Length: 0 }) File.Delete(reservation); }

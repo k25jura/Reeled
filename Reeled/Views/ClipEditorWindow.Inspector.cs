@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Collections.Immutable;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
@@ -110,7 +111,16 @@ public sealed partial class ClipEditorWindow
     {
         private double committed = initial;
         private string formatted = input.Text;
+        private bool applying;
         private static string Format(double value) => value.ToString("0.#####", CultureInfo.CurrentCulture);
+        public double Value => committed;
+
+        public double ShowDragValue(double value, double increment)
+        {
+            value = Math.Clamp(value, min, max);
+            input.Text = Format(increment > 0 ? Math.Clamp(Math.Round(value / increment) * increment, min, max) : value);
+            return value;
+        }
 
         public void Set(double value)
         {
@@ -127,12 +137,15 @@ public sealed partial class ClipEditorWindow
         public bool TryCommit(out double value)
         {
             value = committed;
-            if (input.Text == formatted) return true;
+            if (input.Text == formatted || applying) return true;
             if (!(double.TryParse(input.Text, NumberStyles.Float, CultureInfo.CurrentCulture, out var entered) ||
                 double.TryParse(input.Text, NumberStyles.Float, CultureInfo.InvariantCulture, out entered)) ||
                 !double.IsFinite(entered) || entered < min || entered > max)
                 return false;
-            var next = apply == null ? entered : apply(entered);
+            double? next;
+            applying = true;
+            try { next = apply == null ? entered : apply(entered); }
+            finally { applying = false; }
             if (next is not double applied) return false;
             value = applied;
             Set(applied);
@@ -155,7 +168,9 @@ public sealed partial class ClipEditorWindow
         group.ColumnDefinitions.Add(new ColumnDefinition());
         group.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         Grid.SetColumn(actions, 1);
-        group.Children.Add(input);
+        var dragSurface = new Border { Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent) };
+        var number = new Grid { Children = { input, dragSurface } };
+        group.Children.Add(number);
         group.Children.Add(actions);
         AddParameter(fields, L(key), group, subValue: subValue);
         field.Reset();
@@ -173,6 +188,8 @@ public sealed partial class ClipEditorWindow
             if (e.Key == VirtualKey.Enter) { Commit(); input.SelectAll(); e.Handled = true; }
             else if (e.Key == VirtualKey.Escape) { field.Reset(); e.Handled = true; }
         };
+        double step = key is "CanvasWidth" or "CanvasHeight" ? 2 : Math.Min(1, (max - min) / 200);
+        BindNumericDrag(input, dragSurface, field, step, key is "CanvasWidth" or "CanvasHeight" ? 2 : 0, Commit);
         return field;
 
         void Commit()
@@ -225,10 +242,10 @@ public sealed partial class ClipEditorWindow
         else
         {
             var source = segment.Source.Duration.TotalSeconds;
-            var duration = Parameter(timing.Fields, "ElementLength", segment.Duration.TotalSeconds, .001, source, value =>
+            var duration = Parameter(timing.Fields, "ElementLength", segment.Duration.TotalSeconds, .001, source / segment.PlaybackRate, value =>
             {
                 if (Current() is not { } current) return null;
-                var length = TimeSpan.FromSeconds(value);
+                var length = TimeSpan.FromSeconds(value) * current.PlaybackRate;
                 if (current.In + length > current.Source.Duration) return null;
                 if (document.Trim(current.In, current.In + length)) RefreshEdit(refreshInspector: false);
                 return Current()?.Duration.TotalSeconds;
@@ -243,8 +260,28 @@ public sealed partial class ClipEditorWindow
                 return Current()!.In.TotalSeconds;
             });
         }
-        if (!selectedAudio.HasValue)
+        if (!selectedAudio.HasValue && !segment.VideoRemoved)
         {
+            var speed = InspectorSection(ProjectContent, L("PlaybackSpeed"), "\uE916", expanded: false, key: "video-speed");
+            Parameter(speed.Fields, "SpeedPercent", segment.PlaybackRate * 100, 25, 400, value =>
+            {
+                if (Current() is not { } clip) return null;
+                document.SetPlayback(value / 100, clip.InterpolateFrames, clip.PreservePitch);
+                RefreshEdit();
+                return value;
+            });
+            var interpolate = new CheckBox { Content = L("FrameInterpolation"), IsChecked = segment.InterpolateFrames };
+            var preserve = new CheckBox { Content = L("PreservePitch"), IsChecked = segment.PreservePitch };
+            speed.Fields.Children.Add(interpolate);
+            speed.Fields.Children.Add(preserve);
+            interpolate.Click += (_, _) => UpdateSpeed();
+            preserve.Click += (_, _) => UpdateSpeed();
+            void UpdateSpeed()
+            {
+                if (Current() is not { } clip) return;
+                document.SetPlayback(clip.PlaybackRate, interpolate.IsChecked == true, preserve.IsChecked == true);
+                RefreshEdit(refreshInspector: false);
+            }
             var motion = InspectorSection(ProjectContent, L("Transform"), "\uE740");
             BuildTransformFields(motion.Fields, segment.Effects, CurrentEffects, SetEffects, 10, 300);
 
@@ -333,25 +370,33 @@ public sealed partial class ClipEditorWindow
             text.Fields.Children.Add(value);
             value.Tag = (Action)CommitText;
             value.LostFocus += (_, _) => CommitText();
-            var fonts = Enum.GetValues<CaptionFont>();
-            var family = SettingsChoice(fonts.Select(font => new CaptionStyle(font).Family).ToArray());
-            family.SelectedIndex = Math.Max(0, Array.IndexOf(fonts, style.Font));
-            AddParameter(text.Fields, L("FontFamily"), family, 124);
-            family.SelectionChanged += (_, _) =>
+            AddParameter(text.Fields, L("FontFamily"), FontPicker(style.Family,
+                family => Style(current => current with { SystemFamily = family })), 148);
+            var color = new Reeled.Controls.ColorChooser
             {
-                if (family.SelectedIndex >= 0) Style(current => current with { Font = fonts[family.SelectedIndex] });
+                FlyoutPlacement = FlyoutPlacementMode.Left,
+                SelectedValue = $"#{style.Rgb:X6}"
             };
-            var colors = Enum.GetValues<CaptionColor>();
-            var color = SettingsChoice(colors.Select(color => L("Caption" + color)).ToArray());
-            color.SelectedIndex = Math.Max(0, Array.IndexOf(colors, style.Color));
-            AddParameter(text.Fields, L("CaptionColor"), color, 124);
-            color.SelectionChanged += (_, _) =>
+            AutomationProperties.SetName(color, L("CaptionColor"));
+            AddParameter(text.Fields, L("CaptionColor"), color, 132);
+            color.ColorCommitted += (_, e) => Style(current => current with
             {
-                if (color.SelectedIndex >= 0) Style(current => current with { Color = colors[color.SelectedIndex] });
-            };
+                CustomRgb = (uint)(e.Color.R << 16 | e.Color.G << 8 | e.Color.B)
+            });
             var styles = InspectorHeading(text.Fields, L("FontStyle"));
             InspectorToggle(styles, "Bold", "\uE8DD", style.Bold, on => Style(current => current with { Bold = on }));
             InspectorToggle(styles, "Italic", "\uE8DB", style.Italic, on => Style(current => current with { Italic = on }));
+            InspectorToggle(styles, "Uppercase", "\uE8D2", style.Uppercase, on => Style(current => current with { Uppercase = on }));
+            Parameter(text.Fields, "LetterSpacing", style.LetterSpacing / 10d, 0, 75, spacing =>
+            {
+                Style(current => current with { LetterSpacing = (int)Math.Round(spacing * 10) });
+                return spacing;
+            });
+            Parameter(text.Fields, "LineSpacing", style.LineSpacing, 70, 250, spacing =>
+            {
+                Style(current => current with { LineSpacing = (int)Math.Round(spacing) });
+                return Math.Round(spacing);
+            });
 
             void Style(Func<CaptionStyle, CaptionStyle> change) =>
                 Update(current => current with { TextStyle = change(current.TextStyle ?? CaptionStyle.Default) });
@@ -363,10 +408,32 @@ public sealed partial class ClipEditorWindow
         }
 
         var motion = InspectorSection(ProjectContent, L("Transform"), "\uE740", key: "layer-transform");
+        motion.Actions.Children.Add(InspectorButton("BringToFront", "\uE74A", () => MoveVisualLayer(item.Id, true)));
+        motion.Actions.Children.Add(InspectorButton("SendToBack", "\uE74B", () => MoveVisualLayer(item.Id, false)));
         BuildTransformFields(motion.Fields, TransformOf(item), () => Current() is { } selected ? TransformOf(selected) : null,
             adjustment => Update(current => current with { X = adjustment.X, Y = adjustment.Y, Size = adjustment.Scale,
                 ScaleX = adjustment.ScaleX, ScaleY = adjustment.ScaleY, Rotation = adjustment.Rotation, AspectLocked = adjustment.AspectLocked }),
             1, 100);
+        if (item.Kind == ElementKind.Video)
+        {
+            var speed = InspectorSection(ProjectContent, L("PlaybackSpeed"), "\uE916", expanded: false, key: "overlay-speed");
+            Parameter(speed.Fields, "SpeedPercent", item.PlaybackRate * 100, 25, 400, value =>
+            {
+                Update(current => current with { PlaybackRate = value / 100, Length = current.Length * (current.PlaybackRate / (value / 100)) });
+                RefreshProjectPanel();
+                return value;
+            });
+            var interpolate = new CheckBox { Content = L("FrameInterpolation"), IsChecked = item.InterpolateFrames };
+            interpolate.Click += (_, _) => Update(current => current with { InterpolateFrames = interpolate.IsChecked == true });
+            speed.Fields.Children.Add(interpolate);
+        }
+    }
+
+    private void MoveVisualLayer(Guid id, bool front)
+    {
+        document.MoveVisualLayer(id, front);
+        RefreshEdit();
+        if (SelectedElement() is { } item && item.Id == id) ScrollElementIntoView(item);
     }
 
     private static TrackMix MixOf(EditElement item) => new(item.AudioStreamIndex ?? 0, item.Gain, item.AudioMuted, item.AudioSolo);
@@ -427,17 +494,19 @@ public sealed partial class ClipEditorWindow
 
     private void BuildEffectsPanel()
     {
-        if (document.Selected is not { } segment || selectedAudio.HasValue || selectedElement.HasValue)
+        var item = SelectedElement();
+        int selection = document.Selection;
+        int? track = selectedAudio;
+        bool audio = item?.Kind == ElementKind.Audio || track.HasValue;
+        if (Current() is not { } stack)
         {
-            ProjectContent.Children.Add(Label(L("SelectVideo")));
+            ProjectContent.Children.Add(Label(L("SelectTimelineItem")));
             return;
         }
-        int selection = document.Selection;
-        var stack = segment.VideoEffects;
         var add = new DropDownButton { Content = L("AddEffect"), HorizontalAlignment = HorizontalAlignment.Stretch };
         var menu = new MenuFlyout();
-        foreach (var kind in Enum.GetValues<ClipEffectKind>()) AddChoice(EffectName(kind), DefaultEffect(kind));
-        AddChoice(L("Vivid"), new ClipEffect(ClipEffectKind.Color, .02, 1.16, 1.35));
+        foreach (var effect in Enum.GetValues<ClipEffectKind>().Select(DefaultEffect).Where(effect => effect.IsAudio == audio))
+            AddChoice(EffectName(effect.Kind), effect);
         add.Flyout = menu;
         ProjectContent.Children.Add(add);
         if (stack.IsEmpty) ProjectContent.Children.Add(Label(L("NoEffects")));
@@ -455,32 +524,59 @@ public sealed partial class ClipEditorWindow
                 for (int i = position; i + 1 < effects.Length; i++)
                     inspectorExpansion[EffectKey(i)] = inspectorExpansion.GetValueOrDefault(EffectKey(i + 1), true);
                 inspectorExpansion.Remove(EffectKey(effects.Length - 1));
-                document.SetVideoEffects(effects.RemoveAt(position));
+                Save(effects.RemoveAt(position));
                 RefreshEdit();
             }));
 
             if (effect.Kind == ClipEffectKind.Color)
             {
+                var presets = new DropDownButton { Content = L("ColorPresets"), HorizontalAlignment = HorizontalAlignment.Stretch };
+                var choices = new MenuFlyout();
+                AddPreset("Neutral", 0, 1, 1);
+                AddPreset("Vivid", .02, 1.16, 1.35);
+                AddPreset("MutedColor", .05, .9, .65);
+                AddPreset("Punchy", -.03, 1.35, 1.1);
+                presets.Flyout = choices;
+                group.Fields.Children.Add(presets);
                 Parameter(group.Fields, "Brightness", effect.Amount * 100, -100, 100,
                     value => Modify(current => current with { Amount = value / 100 }) ? value : null);
                 Parameter(group.Fields, "Contrast", effect.Contrast * 100, 0, 200,
                     value => Modify(current => current with { Contrast = value / 100 }) ? value : null);
                 Parameter(group.Fields, "Saturation", effect.Saturation * 100, 0, 200,
                     value => Modify(current => current with { Saturation = value / 100 }) ? value : null);
+
+                void AddPreset(string name, double brightness, double contrast, double saturation)
+                {
+                    var option = new MenuFlyoutItem { Text = L(name) };
+                    option.Click += (_, _) =>
+                    {
+                        Modify(current => current with { Amount = brightness, Contrast = contrast, Saturation = saturation });
+                        RefreshProjectPanel();
+                    };
+                    choices.Items.Add(option);
+                }
             }
-            else if (effect.Kind == ClipEffectKind.Blur)
-                Parameter(group.Fields, "BlurRadius", effect.Amount, 0, 30,
-                    value => Modify(current => current with { Amount = value }) ? value : null);
-            else
-                Parameter(group.Fields, "EffectAmount", effect.Amount * 100, 0, 100,
-                    value => Modify(current => current with { Amount = value / 100 }) ? value : null);
+            else if (effect.Kind is not (ClipEffectKind.Mirror or ClipEffectKind.Invert))
+            {
+                var (label, min, max, scale) = effect.Kind switch
+                {
+                    ClipEffectKind.Blur => ("BlurRadius", 0d, 30d, 1d),
+                    ClipEffectKind.Pixelate => ("BlockSize", 2d, 80d, 1d),
+                    ClipEffectKind.RgbSplit => ("ChannelOffset", 0d, 24d, 1d),
+                    ClipEffectKind.Pitch => ("Semitones", -12d, 12d, 1d),
+                    ClipEffectKind.LowPass => ("CutoffFrequency", 100d, 16000d, 1d),
+                    _ => ("EffectAmount", 0d, 100d, 100d)
+                };
+                Parameter(group.Fields, label, effect.Amount * scale, min, max,
+                    value => Modify(current => current with { Amount = value / scale }) ? value : null);
+            }
 
             bool Modify(Func<ClipEffect, ClipEffect> change)
             {
                 if (Current() is not { } effects || position >= effects.Length) return false;
                 var next = change(effects[position]);
                 if (next == effects[position]) return true;
-                document.SetVideoEffects(effects.SetItem(position, next));
+                Save(effects.SetItem(position, next));
                 RefreshEdit(refreshInspector: false);
                 return true;
             }
@@ -493,13 +589,28 @@ public sealed partial class ClipEditorWindow
                 var open = inspectorExpansion.GetValueOrDefault(EffectKey(position), true);
                 inspectorExpansion[EffectKey(position)] = inspectorExpansion.GetValueOrDefault(EffectKey(target), true);
                 inspectorExpansion[EffectKey(target)] = open;
-                document.SetVideoEffects(effects.RemoveAt(position).Insert(target, effects[position]));
+                Save(effects.RemoveAt(position).Insert(target, effects[position]));
                 RefreshEdit();
             }
         }
 
-        System.Collections.Immutable.ImmutableArray<ClipEffect>? Current() =>
-            document.Selection == selection && selectedElement == null && !selectedAudio.HasValue ? document.Selected?.VideoEffects : null;
+        ImmutableArray<ClipEffect>? Current()
+        {
+            if (item != null) return SelectedElement() is { } active && active.Id == item.Id ? active.LayerEffects : null;
+            if (document.Selection != selection || selectedElement.HasValue || selectedAudio != track || document.Selected is not { } clip)
+                return null;
+            if (track is int index) return clip.Tracks[index].IsDetached ? null : clip.Tracks[index].AudioEffects;
+            return clip.VideoRemoved ? null : clip.VideoEffects;
+        }
+
+        void Save(ImmutableArray<ClipEffect> effects)
+        {
+            if (SelectedElement() is { } active)
+                document.PutElement(active with { LayerEffects = effects });
+            else if (track is int index && document.Selected is { } clip)
+                document.Mix(index, clip.Tracks[index] with { AudioEffects = effects });
+            else document.SetVideoEffects(effects);
+        }
 
         void AddChoice(string name, ClipEffect effect)
         {
@@ -508,7 +619,7 @@ public sealed partial class ClipEditorWindow
             {
                 if (Current() is not { } effects) return;
                 inspectorExpansion.Remove(EffectKey(effects.Length));
-                document.SetVideoEffects(effects.Add(effect));
+                Save(effects.Add(effect));
                 RefreshEdit();
                 DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
                     ProjectScroll.ChangeView(null, ProjectScroll.ScrollableHeight, null, true));
@@ -523,7 +634,8 @@ public sealed partial class ClipEditorWindow
     {
         ClipEffectKind.Color => "ColorCorrection",
         ClipEffectKind.Blur => "GaussianBlur",
-        _ => "Monochrome"
+        ClipEffectKind.Monochrome => "Monochrome",
+        _ => "Effect" + kind
     });
 
     private static string EffectGlyph(ClipEffectKind kind) => kind switch
@@ -534,5 +646,10 @@ public sealed partial class ClipEditorWindow
     };
 
     private static ClipEffect DefaultEffect(ClipEffectKind kind) =>
-        new(kind, kind switch { ClipEffectKind.Color => 0, ClipEffectKind.Blur => 4, _ => 1 });
+        new(kind, kind switch
+        {
+            ClipEffectKind.Color => 0, ClipEffectKind.Blur => 4, ClipEffectKind.Pixelate => 12,
+            ClipEffectKind.RgbSplit => 5, ClipEffectKind.Pitch => 5, ClipEffectKind.LowPass => 1200,
+            ClipEffectKind.Echo or ClipEffectKind.Reverb => .6, _ => 1
+        });
 }

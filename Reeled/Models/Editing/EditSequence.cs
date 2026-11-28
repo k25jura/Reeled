@@ -11,6 +11,7 @@ public sealed record SourceMedia(string Path, TimeSpan Duration, int Width, int 
 public sealed record TrackMix(int StreamIndex, double Gain = 1, bool Muted = false, bool Solo = false)
 {
     public bool IsDetached { get; init; }
+    public ImmutableArray<ClipEffect> AudioEffects { get; init; } = [];
 }
 
 public sealed record VideoAdjustment(double Brightness = 0, double Contrast = 1, double Saturation = 1,
@@ -23,7 +24,7 @@ public sealed record VideoAdjustment(double Brightness = 0, double Contrast = 1,
     public bool AspectLocked { get; init; } = true;
 }
 
-public enum ElementKind { Audio, Image, Text }
+public enum ElementKind { Audio, Image, Text, Video }
 public enum CaptionFont { SegoeUI, Arial, Georgia, Consolas }
 public enum CaptionColor { White, Yellow, Cyan, Black }
 
@@ -31,21 +32,27 @@ public sealed record CaptionStyle(CaptionFont Font = CaptionFont.SegoeUI, bool B
     CaptionColor Color = CaptionColor.White)
 {
     public static CaptionStyle Default { get; } = new();
-    internal string Family => Font switch
+    public string? SystemFamily { get; init; }
+    public uint? CustomRgb { get; init; }
+    public bool Uppercase { get; init; }
+    public int LetterSpacing { get; init; }
+    public int LineSpacing { get; init; } = 110;
+    internal string FormatText(string text) => Uppercase ? text.ToUpperInvariant() : text;
+    internal string Family => SystemFamily ?? (Font switch
     {
         CaptionFont.Arial => "Arial",
         CaptionFont.Georgia => "Georgia",
         CaptionFont.Consolas => "Consolas",
         _ => "Segoe UI"
-    };
+    });
 
-    internal uint Rgb => Color switch
+    internal uint Rgb => CustomRgb ?? (Color switch
     {
         CaptionColor.Yellow => 0xFDE047,
         CaptionColor.Cyan => 0x67E8F9,
         CaptionColor.Black => 0x000000,
         _ => 0xFFFFFF
-    };
+    });
 
     internal string FileName => Font switch
     {
@@ -66,6 +73,12 @@ public sealed record EditElement(Guid Id, ElementKind Kind, string Value, TimeSp
     public TimeSpan? AudioSourceDuration { get; init; }
     public bool AudioMuted { get; init; }
     public bool AudioSolo { get; init; }
+    public ImmutableArray<ClipEffect> LayerEffects { get; init; } = [];
+    public bool BehindVideo { get; init; }
+    public SourceMedia? VisualMedia { get; init; }
+    public double PlaybackRate { get; init; } = 1;
+    public bool InterpolateFrames { get; init; }
+    public bool PreservePitch { get; init; } = true;
     public CaptionStyle? TextStyle { get; init; }
     public double ScaleX { get; init; } = 1;
     public double ScaleY { get; init; } = 1;
@@ -86,16 +99,19 @@ public sealed record EditElement(Guid Id, ElementKind Kind, string Value, TimeSp
         if (edge == TimelineEditEdge.Start)
         {
             var end = End < duration ? End : duration;
-            var earliest = Kind == ElementKind.Audio && SourceOffset < Start ? Start - SourceOffset : TimeSpan.Zero;
+            bool timed = Kind is ElementKind.Audio or ElementKind.Video;
+            var available = timed ? SourceOffset / PlaybackRate : TimeSpan.Zero;
+            var earliest = timed && available < Start ? Start - available : TimeSpan.Zero;
             var start = Clamp(target, earliest, end - minimum);
             return this with { Start = start, Length = end - start,
-                SourceOffset = Kind == ElementKind.Audio ? SourceOffset + start - Start : SourceOffset };
+                SourceOffset = timed ? SourceOffset + (start - Start) * PlaybackRate : SourceOffset };
         }
 
         var latest = duration;
-        if (Kind == ElementKind.Audio)
+        if (Kind is ElementKind.Audio or ElementKind.Video)
         {
-            var sourceEnd = Start + (AudioSourceDuration ?? (SourceOffset + Length)) - SourceOffset;
+            var sourceDuration = AudioSourceDuration ?? VisualMedia?.Duration ?? (SourceOffset + Length * PlaybackRate);
+            var sourceEnd = Start + (sourceDuration - SourceOffset) / PlaybackRate;
             if (sourceEnd < latest) latest = sourceEnd;
         }
         return this with { Length = Clamp(target, Start + minimum, latest) - Start };
@@ -111,16 +127,25 @@ public sealed record EditCanvas(int Width = 0, int Height = 0, double FrameRate 
     public bool CustomResolution { get; init; }
 }
 
-public enum ClipEffectKind { Color, Monochrome, Blur }
+public enum ClipEffectKind { Color, Monochrome, Blur, Mirror, Invert, Pixelate, RgbSplit, Echo, Reverb, Pitch, LowPass }
 
 public sealed record ClipEffect(ClipEffectKind Kind, double Amount = 1, double Contrast = 1,
-    double Saturation = 1, bool Enabled = true);
+    double Saturation = 1, bool Enabled = true)
+{
+    internal bool IsAudio => Kind is ClipEffectKind.Echo or ClipEffectKind.Reverb or ClipEffectKind.Pitch or ClipEffectKind.LowPass;
+}
 
 public sealed record EditSegment(SourceMedia Source, TimeSpan In, TimeSpan Out, ImmutableArray<TrackMix> Tracks)
 {
     public VideoAdjustment Effects { get; init; } = VideoAdjustment.Default;
     public ImmutableArray<ClipEffect> VideoEffects { get; init; } = [];
-    public TimeSpan Duration => Out - In;
+    public bool VideoRemoved { get; init; }
+    public double PlaybackRate { get; init; } = 1;
+    public bool InterpolateFrames { get; init; }
+    public bool PreservePitch { get; init; } = true;
+    internal TimeSpan SourceDuration => Out - In;
+    public TimeSpan Duration => PlaybackRate > 0 && double.IsFinite(PlaybackRate) ? SourceDuration / PlaybackRate : TimeSpan.Zero;
+    internal TimeSpan SourceAt(TimeSpan timelineOffset) => In + timelineOffset * PlaybackRate;
     public static EditSegment FromSource(SourceMedia source) => new(source, TimeSpan.Zero, source.Duration,
         source.AudioStreams.Select(track => new TrackMix(track.StreamIndex)).ToImmutableArray());
 }
@@ -130,7 +155,13 @@ public sealed record EditSequence(ImmutableArray<EditSegment> Segments)
     public ImmutableArray<EditElement> Elements { get; init; } = [];
     public EditCanvas Canvas { get; init; } = EditCanvas.Source;
     public ExportContainer OutputFormat { get; init; } = ExportContainer.Mp4;
-    public TimeSpan Duration => TimeSpan.FromTicks(Segments.Sum(segment => segment.Duration.Ticks));
+    public TimeSpan? TimelineLength { get; init; }
+    internal TimeSpan VideoDuration => TimeSpan.FromTicks(Segments.Sum(segment => segment.Duration.Ticks));
+    internal SourceMedia? PrimarySource => Segments.FirstOrDefault()?.Source ?? Elements.FirstOrDefault(item => item.VisualMedia != null)?.VisualMedia;
+    internal TimeSpan PreviewPreroll { get; init; }
+    internal TimeSpan ContentDuration => TimeSpan.FromTicks(Math.Max(VideoDuration.Ticks,
+        Elements.IsEmpty ? 0 : Elements.Max(item => item.End.Ticks)));
+    public TimeSpan Duration => TimelineLength ?? ContentDuration;
     internal bool SoloAddedAudio { get; init; }
     internal bool HasSoloedAddedAudio
     {

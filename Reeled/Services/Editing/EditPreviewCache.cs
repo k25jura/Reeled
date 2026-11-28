@@ -26,26 +26,30 @@ internal sealed class EditPreviewCache(EditRenderer renderer) : IAsyncDisposable
         {
             bool solo = segment.Tracks.Any(t => !t.IsDetached && t.Solo);
             var audible = segment.Tracks.Where(t => !soloAddedAudio && !t.IsDetached && !t.Muted && (!solo || t.Solo) && t.Gain > 0)
-                .OrderBy(t => t.StreamIndex).Select(t => new TrackMix(t.StreamIndex, t.Gain)).ToImmutableArray();
+                .OrderBy(t => t.StreamIndex).Select(t => new TrackMix(t.StreamIndex, t.Gain)
+                    { AudioEffects = [.. t.AudioEffects.Where(effect => effect.Enabled)] }).ToImmutableArray();
             var normalized = segment with { Tracks = audible, Effects = segment.Effects with { AspectLocked = true },
                 VideoEffects = [.. segment.VideoEffects.Where(effect => effect.Enabled)] };
             if (pieces.Count > 0 && pieces[^1] is { } previous && previous.Source.Path == segment.Source.Path &&
-                previous.Out == segment.In && previous.Effects == normalized.Effects && previous.Tracks.SequenceEqual(audible) &&
+                previous.Out == segment.In && previous.Effects == normalized.Effects && SameMix(previous.Tracks, audible) &&
+                previous.VideoRemoved == normalized.VideoRemoved && previous.PlaybackRate == normalized.PlaybackRate &&
+                previous.PreservePitch == normalized.PreservePitch && previous.InterpolateFrames == normalized.InterpolateFrames &&
                 previous.VideoEffects.SequenceEqual(normalized.VideoEffects))
                 pieces[^1] = previous with { Out = segment.Out };
             else pieces.Add(normalized);
         }
 
         var key = new StringBuilder();
-        key.AppendLine($"{options.Width}:{options.Height}:{Number(options.FrameRate)}");
+        key.AppendLine($"{options.Width}:{options.Height}:{Number(options.FrameRate)}:{sequence.Duration.Ticks}:{sequence.PreviewPreroll.Ticks}");
         foreach (var piece in pieces)
         {
             var source = piece.Source;
-            var mix = string.Join(",", piece.Tracks.Select(track => $"{track.StreamIndex}={Number(track.Gain)}"));
+            var mix = string.Join(",", piece.Tracks.Select(track =>
+                $"{track.StreamIndex}={Number(track.Gain)}:{EffectSignature(track.AudioEffects)}"));
             key.AppendLine($"{Revision(source.Path)}:{source.VideoStreamIndex}:{source.Width}:{source.Height}:" +
-                $"{piece.In.Ticks}:{piece.Out.Ticks}:{piece.Effects}:{mix}");
-            foreach (var effect in piece.VideoEffects)
-                key.AppendLine($"{effect.Kind}:{Number(effect.Amount)}:{Number(effect.Contrast)}:{Number(effect.Saturation)}");
+                $"{piece.In.Ticks}:{piece.Out.Ticks}:{piece.VideoRemoved}:{Number(piece.PlaybackRate)}:" +
+                $"{piece.PreservePitch}:{piece.InterpolateFrames}:{piece.Effects}:{mix}");
+            key.AppendLine(EffectSignature(piece.VideoEffects));
         }
         var elements = sequence.Elements.Where(item => item.Kind != ElementKind.Audio ||
             (!item.AudioMuted && (!soloAddedAudio || item.AudioSolo) && item.Gain > 0)).ToImmutableArray();
@@ -54,12 +58,21 @@ internal sealed class EditPreviewCache(EditRenderer renderer) : IAsyncDisposable
             var asset = item.Kind == ElementKind.Text ? item.Value : Revision(item.Value);
             key.AppendLine($"{item.Kind}:{item.Start.Ticks}:{item.Length.Ticks}:{item.SourceOffset.Ticks}:{item.AudioStreamIndex}:" +
                 $"{Number(item.X)}:{Number(item.Y)}:{Number(item.Size)}:{Number(item.Gain)}:" +
-                $"{Number(item.ScaleX)}:{Number(item.ScaleY)}:{Number(item.Rotation)}:{item.TextStyle ?? CaptionStyle.Default}:{asset.Length}:{asset}");
+                $"{Number(item.ScaleX)}:{Number(item.ScaleY)}:{Number(item.Rotation)}:{item.TextStyle ?? CaptionStyle.Default}:" +
+                $"{item.VisualMedia?.VideoStreamIndex}:{Number(item.PlaybackRate)}:{item.InterpolateFrames}:{item.PreservePitch}:{item.BehindVideo}:" +
+                $"{EffectSignature(item.LayerEffects)}:{asset.Length}:{asset}");
         }
         var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(key.ToString())));
         return new(hash, options, sequence with { Segments = pieces.ToImmutable(), Elements = elements,
             SoloAddedAudio = soloAddedAudio });
     }
+
+    private static bool SameMix(ImmutableArray<TrackMix> left, ImmutableArray<TrackMix> right) => left.Length == right.Length &&
+        left.Zip(right).All(pair => pair.First.StreamIndex == pair.Second.StreamIndex && pair.First.Gain == pair.Second.Gain &&
+            pair.First.AudioEffects.SequenceEqual(pair.Second.AudioEffects));
+
+    private static string EffectSignature(IEnumerable<ClipEffect> effects) => string.Join(";", effects.Where(effect => effect.Enabled)
+        .Select(effect => $"{effect.Kind}:{Number(effect.Amount)}:{Number(effect.Contrast)}:{Number(effect.Saturation)}"));
 
     private static string Revision(string path)
     {
@@ -90,7 +103,7 @@ internal sealed class EditPreviewCache(EditRenderer renderer) : IAsyncDisposable
         finally { renderGate.Release(); }
 
         async Task<PreviewSamples> ReadAsync(string path) =>
-            new(await File.ReadAllBytesAsync(path, token).ConfigureAwait(false), plan.Sequence.Duration);
+            new(await File.ReadAllBytesAsync(path, token).ConfigureAwait(false), plan.Sequence.Duration - plan.Sequence.PreviewPreroll);
     }
 
     private string? Find(string key)

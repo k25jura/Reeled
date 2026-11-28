@@ -2,7 +2,7 @@
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="Reeled/Assets/light-banner.svg">
     <source media="(prefers-color-scheme: light)" srcset="Reeled/Assets/dark-banner.svg">
-    <img alt="Reeled" src="Reeled/Assets/dark-banner.svg" width="420">
+    <img alt="ReelEd" src="Reeled/Assets/dark-banner.svg" width="420">
   </picture>
 </p>
 

@@ -288,6 +288,11 @@ public sealed partial class SettingsPage : Page
         {
             UpdateLogoSvg.UriSource = uri;
         }
+        var author = new System.Uri(isLight ? "ms-appx:///Assets/author-dark.png" : "ms-appx:///Assets/author-light.png");
+        if (AboutAuthorLogo != null && AboutAuthorLogo.UriSource != author)
+        {
+            AboutAuthorLogo.UriSource = author;
+        }
     }
 
     private void OnDefaultSpeedSelectionChanged(object sender, SelectionChangedEventArgs e)

@@ -2640,14 +2640,17 @@
                                     </StackPanel>
 
                                     <!-- Author Attribution (No background pill, clean and centered) -->
-                                    <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Center" Margin="0,2,0,0">
-                                        <FontIcon Glyph="&#xEB51;" FontSize="12" Foreground="{ThemeResource SystemFillColorCriticalBrush}" VerticalAlignment="Center" />
+                                    <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Center" Margin="0,4,0,0">
                                         <TextBlock x:Name="AboutCreatedByText"
-                                                   Text="Created by k25jura" 
+                                                   Text="Created by"
                                                    FontSize="12.5" 
-                                                   FontWeight="SemiBold" 
                                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                                    VerticalAlignment="Center" />
+                                        <Image Height="25" Stretch="Uniform" VerticalAlignment="Center" AutomationProperties.Name="k25jura">
+                                            <Image.Source>
+                                                <BitmapImage x:Name="AboutAuthorLogo" UriSource="ms-appx:///Assets/author-light.png" />
+                                            </Image.Source>
+                                        </Image>
                                     </StackPanel>
                                 </StackPanel>
 

@@ -437,7 +437,7 @@
   "About_Version": "Version {0}",
   "About_Framework": "Built with WinUI 3, Windows App SDK & LibVLC",
   "About_Developer": "Everything in one app for me and others to use",
-  "About_CreatedBy": "Created by k25jura",
+  "About_CreatedBy": "Created by",
   "About_TechStackTitle": "Built With & Technologies",
   "About_DiagnosticsTitle": "System & Debug Diagnostics",
   "About_DiagnosticsSubtitle": "Live runtime environment and library metrics",

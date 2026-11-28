@@ -7,6 +7,9 @@ namespace Reeled.Installer.Services;
 
 public class SystemIntegrationService
 {
+    private const string ProjectExtension = ".reeledproject";
+    private const string ProjectProgId = "Reeled.Project";
+
     /// <summary>
     /// The signed-in user's registry hive. Registry.CurrentUser is not safe here: an uninstaller started
     /// from Windows Settings is relaunched through WMI (to escape Settings' job object), and processes WMI
@@ -120,9 +123,10 @@ public class SystemIntegrationService
                 capKey.SetValue("ApplicationDescription", "The modern high-performance gaming clips library and player.");
                 capKey.SetValue("ApplicationIcon", $"{exePath},0");
 
+                using var fileAssoc = capKey.CreateSubKey("FileAssociations");
+                fileAssoc.SetValue(ProjectExtension, ProjectProgId);
                 if (registerAsVideoPlayer)
                 {
-                    using var fileAssoc = capKey.CreateSubKey("FileAssociations");
                     foreach (var ext in VideoExtensions)
                     {
                         fileAssoc.SetValue(ext, "Reeled.Video");
@@ -143,6 +147,19 @@ public class SystemIntegrationService
                 shellOpen.SetValue("", $"\"{exePath}\" \"%1\"");
             }
 
+            using (var project = UserHive.CreateSubKey($@"Software\Classes\{ProjectProgId}"))
+            {
+                project.SetValue("", "Reeled Project");
+                var projectIcon = Path.Combine(installDir, "Assets", "ProjectIcon.ico");
+                using var icon = project.CreateSubKey("DefaultIcon");
+                icon.SetValue("", $"\"{(File.Exists(projectIcon) ? projectIcon : exePath)}\",0");
+                using var open = project.CreateSubKey(@"shell\open\command");
+                open.SetValue("", $"\"{exePath}\" \"%1\"");
+            }
+
+            using (var projectOpenWith = UserHive.CreateSubKey($@"Software\Classes\{ProjectExtension}\OpenWithProgids"))
+                projectOpenWith.SetValue(ProjectProgId, "");
+
             // 4. Register in Applications for Explorer and "Open with"
             using (var appKey = UserHive.CreateSubKey(@"Software\Classes\Applications\Reeled.exe"))
             {
@@ -155,6 +172,7 @@ public class SystemIntegrationService
                 cmd.SetValue("", $"\"{exePath}\" \"%1\"");
 
                 using var supportedTypes = appKey.CreateSubKey("SupportedTypes");
+                supportedTypes.SetValue(ProjectExtension, "");
                 foreach (var ext in VideoExtensions)
                 {
                     supportedTypes.SetValue(ext, "");
@@ -255,6 +273,12 @@ public class SystemIntegrationService
         });
         Step("Capabilities", () => UserHive.DeleteSubKeyTree(@"Software\Reeled", throwOnMissingSubKey: false));
         Step("ProgId", () => UserHive.DeleteSubKeyTree(@"Software\Classes\Reeled.Video", throwOnMissingSubKey: false));
+        Step("ProjectProgId", () => UserHive.DeleteSubKeyTree($@"Software\Classes\{ProjectProgId}", throwOnMissingSubKey: false));
+        Step("ProjectOpenWith", () =>
+        {
+            using var project = UserHive.OpenSubKey($@"Software\Classes\{ProjectExtension}\OpenWithProgids", writable: true);
+            project?.DeleteValue(ProjectProgId, throwOnMissingValue: false);
+        });
         Step("Applications", () => UserHive.DeleteSubKeyTree(@"Software\Classes\Applications\Reeled.exe", throwOnMissingSubKey: false));
         Step("SystemFileAssociations", () => UserHive.DeleteSubKeyTree(@"Software\Classes\SystemFileAssociations\video\OpenWithList\Reeled.exe", throwOnMissingSubKey: false));
 

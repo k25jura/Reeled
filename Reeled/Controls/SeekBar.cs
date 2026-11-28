@@ -19,6 +19,7 @@ public sealed class SeekBar : Grid
     private const double TrackHeight = 4;
     private const double HoverTrackScale = 1.6;
     private const double ThumbSize = 14;
+    private const double TrackInset = ThumbSize * 1.2;
 
     private readonly Grid _trackHost = new() { Height = TrackHeight * HoverTrackScale + 6, VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = false };
     private readonly Border _track = new() { Height = TrackHeight, CornerRadius = new CornerRadius(TrackHeight / 2), VerticalAlignment = VerticalAlignment.Center };
@@ -44,13 +45,15 @@ public sealed class SeekBar : Grid
         IsHitTestVisible = false,
         Opacity = 0
     };
-    private readonly TextBlock _bubbleText = new() { FontSize = 12, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold };
+    private readonly TextBlock _bubbleText = new() { FontSize = 12, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+        TextTrimming = TextTrimming.CharacterEllipsis };
     private readonly TranslateTransform _bubbleTranslate = new() { Y = -26 };
 
     private bool _isHovered;
     private bool _isDragging;
     private double _value;
     private double _hoverX;
+    private double TrackWidth => Math.Max(0, ActualWidth - 2 * TrackInset);
 
     /// <summary>Moment markers are drawn here, aligned with the track.</summary>
     public Canvas MarkersCanvas { get; } = new() { Height = 8, VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = false };
@@ -77,7 +80,7 @@ public sealed class SeekBar : Grid
 
     public SeekBar()
     {
-        Height = 32;
+        Height = Math.Ceiling(2 * TrackInset);
         Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
 
         _track.Background = new SolidColorBrush(Windows.UI.Color.FromArgb(64, 255, 255, 255));
@@ -98,6 +101,7 @@ public sealed class SeekBar : Grid
         _trackHost.Children.Add(_track);
         _trackHost.Children.Add(_hoverFill);
         _trackHost.Children.Add(_fill);
+        _trackHost.Margin = MarkersCanvas.Margin = new Thickness(TrackInset, 0, TrackInset, 0);
         Children.Add(_trackHost);
         Children.Add(MarkersCanvas);
 
@@ -128,39 +132,38 @@ public sealed class SeekBar : Grid
         PointerCaptureLost += OnPointerCaptureLost;
         SizeChanged += (s, e) =>
         {
-            Clip = null;
+            _fill.Width = _hoverFill.Width = TrackWidth;
+            _bubble.MaxWidth = ActualWidth;
             SetVisualValue(_value);
-            UpdateHover(_hoverX);
+            if (_isHovered || _isDragging) UpdateHover(_hoverX);
         };
     }
 
     private void SetVisualValue(double value)
     {
         _value = Math.Clamp(double.IsFinite(value) ? value : 0, 0, 100);
-        double width = ActualWidth;
+        double width = TrackWidth;
         if (width <= 0) return;
         double fraction = _value / 100.0;
-        _fill.Width = width;
-        _hoverFill.Width = width;
         _fillScale.ScaleX = fraction;
-        _thumbTranslate.X = fraction * width - _thumbHost.Width / 2;
+        _thumbTranslate.X = fraction * width;
     }
 
-    private double ValueAt(double x) => ActualWidth <= 0 ? 0 : Math.Clamp(x / ActualWidth * 100.0, 0, 100);
+    private double ValueAt(double x) => TrackWidth <= 0 ? 0 : Math.Clamp((x - TrackInset) / TrackWidth * 100.0, 0, 100);
 
     private void UpdateHover(double x)
     {
         _hoverX = x;
-        double width = ActualWidth;
-        if (width <= 0) return;
-        double fraction = Math.Clamp(x / width, 0, 1);
+        if (TrackWidth <= 0) return;
+        double value = ValueAt(x);
+        double fraction = value / 100;
         _hoverFillScale.ScaleX = fraction;
 
-        string text = FormatPreview?.Invoke(fraction * 100.0) ?? string.Empty;
-        _bubbleText.Text = text;
-        _bubble.Measure(new Windows.Foundation.Size(double.PositiveInfinity, double.PositiveInfinity));
+        string text = FormatPreview?.Invoke(value) ?? string.Empty;
+        if (_bubbleText.Text != text) _bubbleText.Text = text;
+        _bubble.Measure(new Windows.Foundation.Size(ActualWidth, double.PositiveInfinity));
         double bw = _bubble.DesiredSize.Width;
-        _bubbleTranslate.X = Math.Clamp(fraction * width - bw / 2, -8, width - bw + 8);
+        _bubbleTranslate.X = Math.Clamp(TrackInset + fraction * TrackWidth - bw / 2, 0, Math.Max(0, ActualWidth - bw));
     }
 
     private void OnPointerEntered(object sender, PointerRoutedEventArgs e)

@@ -272,7 +272,8 @@ public sealed partial class HomePage
             AddHorizontalTab("", loc["Nav_SavedMoments"], ViewModel.SavedMomentsCount, () => ViewModel.IsSavedMomentsSelected,
                 () => OnSavedMomentsTabClick(this, new RoutedEventArgs()), NavigationSection.SavedMoments);
         }
-        var editor = CreateHorizontalItemButton("\uE70F", loc["Nav_ClipEditor"], 0, out _, out _);
+        var editor = CreateHorizontalItemButton("\uE70F", loc["Nav_ClipEditor"], 0, out var editorLabel, out var editorIcon);
+        _hNavEntries.Add((editor, () => false, editorLabel, editorIcon));
         editor.Click += OnOpenEditorClick;
         HorizontalNavItems.Children.Add(editor);
         if (IsNavSectionShown(NavigationSection.Shared))

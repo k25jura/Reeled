@@ -1,0 +1,315 @@
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Imaging;
+using Reeled.Models.Editing;
+using Windows.Foundation;
+
+namespace Reeled.Views;
+
+public sealed partial class ClipEditorWindow
+{
+    private sealed record Placement(double X, double Y, double Width, double Height, double Angle, bool Locked);
+    private sealed record Grip(int X = 0, int Y = 0, bool Rotate = false);
+    private sealed record TransformGesture(uint Pointer, Grip Grip, Point Origin, Rect Frame, Rect Box, Placement Start);
+    private TransformGesture? transformGesture;
+    private Placement? displayedPlacement;
+    private Rect displayedBox;
+    private int? transformSegment;
+    private Canvas? transformBox;
+    private readonly Button AspectLock = new();
+    private readonly FontIcon aspectLockIcon = new() { FontSize = 13, IsHitTestVisible = false };
+    private readonly Dictionary<string, BitmapImage> viewportImages = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<(string Text, double FontSize, CaptionStyle? Style), Size> captionSizes = new();
+
+    private Placement? CurrentPlacement()
+    {
+        if (SelectedElement() is { } item)
+            return item.Kind != ElementKind.Audio && item.Start <= document.Position && document.Position < item.End
+                ? new(item.X, item.Y, item.ScaleX, item.ScaleY, item.Rotation, item.AspectLocked) : null;
+        if (transformSegment is not int index || index != document.Selection || index != document.At(document.Position) ||
+            document.Selected is not { } segment || selectedAudio != null) return null;
+        var fx = segment.Effects;
+        return new(fx.X, fx.Y, fx.ScaleX, fx.ScaleY, fx.Rotation, fx.AspectLocked);
+    }
+
+    private void TransformViewportResized(object sender, SizeChangedEventArgs e)
+    {
+        UpdateViewportTransform();
+        if (LiveViewport.Visibility == Visibility.Visible) PositionLiveScene();
+    }
+
+    private void UpdateViewportTransform()
+    {
+        if (closed || transformGesture != null) return;
+        bool hasVideo = !document.Sequence.Segments.IsEmpty;
+        bool currentPicture = OpenedBlockContainsPosition() || LiveViewport.Visibility == Visibility.Visible && !heldLivePicture ||
+            Still.Visibility == Visibility.Visible && Still.Source != null && !HasVisualEditsAtPlayhead();
+        ViewportTransformSurface.IsHitTestVisible = hasVideo && !previewFullscreen && currentPicture && !scrubbing;
+        VideoMat.Visibility = hasVideo ? Visibility.Visible : Visibility.Collapsed;
+        if (hasVideo) SizeVideoMat(CurrentViewportFrame());
+        var placement = CurrentPlacement();
+        bool show = ViewportTransformSurface.IsHitTestVisible && placement != null;
+        if (transformBox != null) transformBox.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+        if (!show || placement is null) return;
+        aspectLockIcon.Glyph = placement.Locked ? "\uE72E" : "\uE785";
+        if (displayedPlacement?.Locked != placement.Locked || ToolTipService.GetToolTip(AspectLock) == null)
+            Describe(AspectLock, L(placement.Locked ? "UnlockAspect" : "LockAspect"));
+        var frame = CurrentViewportFrame();
+        if (frame.Width > 1 && frame.Height > 1)
+            DrawTransformBox(placement, frame, ElementSize(frame, SelectedElement()));
+    }
+
+    private void SizeVideoMat(Rect frame)
+    {
+        if (frame.Width <= 0 || frame.Height <= 0 || VideoMat.Width == frame.Width && VideoMat.Height == frame.Height &&
+            Canvas.GetLeft(VideoMat) == frame.X && Canvas.GetTop(VideoMat) == frame.Y) return;
+        Canvas.SetLeft(VideoMat, frame.X);
+        Canvas.SetTop(VideoMat, frame.Y);
+        VideoMat.Width = Monitor.Width = Still.Width = frame.Width;
+        VideoMat.Height = Monitor.Height = Still.Height = frame.Height;
+    }
+
+    private Rect CurrentViewportFrame()
+    {
+        var picture = document.Sequence.Canvas;
+        var source = document.Sequence.Segments[0].Source;
+        double width = ViewportHost.ActualWidth, height = ViewportHost.ActualHeight;
+        double aspect = picture.Width > 0 && picture.Height > 0 ? (double)picture.Width / picture.Height : (double)source.Width / source.Height;
+        double fittedWidth = Math.Min(width, height * aspect);
+        double fittedHeight = fittedWidth / aspect;
+        return new Rect((width - fittedWidth) / 2, (height - fittedHeight) / 2, fittedWidth, fittedHeight);
+    }
+
+    private Size ElementSize(Rect frame, EditElement? item, EditSegment? video = null)
+    {
+        if (item != null)
+        {
+            if (item.Kind == ElementKind.Image)
+            {
+                double width = frame.Width * item.Size;
+                return new Size(width, ViewportImage(item.Value) is { PixelWidth: > 0, PixelHeight: > 0 } imageSource
+                    ? width * imageSource.PixelHeight / imageSource.PixelWidth : width);
+            }
+            double fontSize = Math.Max(2, frame.Height * item.Size);
+            var key = (item.Value, fontSize, item.TextStyle);
+            if (!captionSizes.TryGetValue(key, out var size))
+            {
+                var caption = ViewportCaption(item, fontSize);
+                caption.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+                if (captionSizes.Count >= 64) captionSizes.Clear();
+                captionSizes[key] = size = caption.DesiredSize;
+            }
+            return size;
+        }
+        var segment = video ?? document.Selected!;
+        double fit = Math.Min(frame.Width / segment.Source.Width, frame.Height / segment.Source.Height) * segment.Effects.Scale;
+        return new Size(segment.Source.Width * fit, segment.Source.Height * fit);
+    }
+
+    private BitmapImage ViewportImage(string path)
+    {
+        if (viewportImages.TryGetValue(path, out var bitmap)) return bitmap;
+        if (viewportImages.Count >= 24) viewportImages.Remove(viewportImages.Keys.First());
+        viewportImages[path] = bitmap = new BitmapImage { DecodePixelWidth = 1024 };
+        _ = LoadViewportImageAsync(path, bitmap);
+        return bitmap;
+    }
+
+    private async Task LoadViewportImageAsync(string path, BitmapImage bitmap)
+    {
+        try
+        {
+            var file = await Windows.Storage.StorageFile.GetFileFromPathAsync(path);
+            using var stream = await file.OpenReadAsync();
+            await bitmap.SetSourceAsync(stream);
+            if (!closed)
+            {
+                UpdateViewportTransform();
+                if (LiveViewport.Visibility == Visibility.Visible) PositionLiveScene();
+            }
+        }
+        catch (Exception ex) { Helpers.Log.Error("Editor image dimensions", ex); }
+    }
+
+    private void DrawTransformBox(Placement placement, Rect frame, Size baseSize)
+    {
+        double width = Math.Max(16, baseSize.Width * placement.Width), height = Math.Max(16, baseSize.Height * placement.Height);
+        var box = new Rect(frame.X + (0.5 + placement.X) * frame.Width - width / 2,
+            frame.Y + (0.5 + placement.Y) * frame.Height - height / 2, width, height);
+        if (displayedPlacement == placement && displayedBox == box) return;
+        displayedPlacement = placement;
+        displayedBox = box;
+        if (transformBox == null) CreateTransformBox();
+        const double gripPadding = 48;
+        transformBox!.Width = width + gripPadding * 2;
+        transformBox.Height = height + gripPadding * 2;
+        Canvas.SetLeft(transformBox, box.X - gripPadding);
+        Canvas.SetTop(transformBox, box.Y - gripPadding);
+        ((RotateTransform)transformBox.RenderTransform).Angle = placement.Angle;
+        var outline = (Border)transformBox.Children[0];
+        outline.Width = width;
+        outline.Height = height;
+        Canvas.SetLeft(outline, gripPadding);
+        Canvas.SetTop(outline, gripPadding);
+        foreach (var grip in transformBox.Children.Skip(1).OfType<FrameworkElement>())
+        {
+            var handle = grip.Tag as Grip ?? new Grip(Rotate: true);
+            double rotateOffset = box.Y < 34 ? 27 : -27;
+            double offsetX = ReferenceEquals(grip, AspectLock) ? 27 : 0;
+            Canvas.SetLeft(grip, gripPadding + width * (1 + handle.X) / 2 - grip.Width / 2 + offsetX);
+            Canvas.SetTop(grip, gripPadding + (handle.Rotate ? rotateOffset : height * (1 + handle.Y) / 2) - grip.Height / 2);
+            if (handle.Rotate && grip.RenderTransform is RotateTransform upright) upright.Angle = -placement.Angle;
+        }
+    }
+
+    private void CreateTransformBox()
+    {
+        var accent = Brush("AccentFillColorDefaultBrush");
+        transformBox = new Canvas { RenderTransformOrigin = new Point(.5, .5), RenderTransform = new RotateTransform() };
+        transformBox.Children.Add(new Border { Tag = new Grip(), BorderThickness = new Thickness(1.5), BorderBrush = accent,
+            Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent) });
+        for (int y = -1; y <= 1; y++)
+            for (int x = -1; x <= 1; x++)
+                if (x != 0 || y != 0) AddHandle(new Grip(x, y), L("ResizeTransform"));
+        var horizontalRotate = new Border { Tag = new Grip(Rotate: true), Width = 24, Height = 24,
+            CornerRadius = new CornerRadius(4), Background = Brush("SolidBackgroundFillColorSecondaryBrush"),
+            BorderBrush = accent, BorderThickness = new Thickness(1), RenderTransformOrigin = new Point(.5, .5),
+            RenderTransform = new RotateTransform(), Child = new FontIcon { Glyph = "\uE7AD", FontSize = 13, IsHitTestVisible = false } };
+        Describe(horizontalRotate, L("RotateTransform"));
+        transformBox.Children.Add(horizontalRotate);
+        AspectLock.Width = AspectLock.Height = 24;
+        AspectLock.MinHeight = AspectLock.MinWidth = 0;
+        AspectLock.Padding = new Thickness(0);
+        AspectLock.Background = Brush("SolidBackgroundFillColorBaseBrush");
+        AspectLock.BorderBrush = Brush("ControlStrongStrokeColorDefaultBrush");
+        AspectLock.BorderThickness = new Thickness(1);
+        AspectLock.Content = aspectLockIcon;
+        AspectLock.RenderTransformOrigin = new Point(.5, .5);
+        AspectLock.RenderTransform = new RotateTransform();
+        AspectLock.Click += ToggleTransformAspect;
+        transformBox.Children.Add(AspectLock);
+        ViewportTransformSurface.Children.Add(transformBox);
+
+        void AddHandle(Grip grip, string label)
+        {
+            var marker = new Border { Width = 9, Height = 9, Background = Brush("SolidBackgroundFillColorBaseBrush"),
+                BorderBrush = accent, BorderThickness = new Thickness(2), CornerRadius = new CornerRadius(grip.Rotate ? 5 : 1),
+                HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = false };
+            var target = new Grid { Tag = grip, Width = 16, Height = 16,
+                Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent), Children = { marker } };
+            Describe(target, label);
+            transformBox.Children.Add(target);
+        }
+    }
+
+    private void StartViewportTransform(object sender, PointerRoutedEventArgs e)
+    {
+        var p = e.GetCurrentPoint(ViewportTransformSurface);
+        if (!p.Properties.IsLeftButtonPressed || transformGesture != null || e.Handled) return;
+        var target = e.OriginalSource as FrameworkElement;
+        if (target == ViewportTransformSurface)
+        {
+            SelectViewportLayer(p.Position);
+            return;
+        }
+        if (target?.Tag is not Grip handle || CurrentPlacement() is not { } placement) return;
+        var frame = CurrentViewportFrame();
+        if (handle is { X: 0, Y: 0, Rotate: false } && ViewportLayerAt(p.Position, frame) is { } layer && layer.Id != selectedElement)
+        {
+            SelectViewportLayer(p.Position);
+            return;
+        }
+        if (!ViewportTransformSurface.CapturePointer(e.Pointer)) return;
+        player.Pause();
+        playWhenReady = false;
+        Play.Focus(FocusState.Pointer);
+        transformGesture = new(e.Pointer.PointerId, handle, p.Position, frame, displayedBox, placement);
+        PrepareLiveSelection();
+        e.Handled = true;
+    }
+
+    private void MoveViewportTransform(object sender, PointerRoutedEventArgs e)
+    {
+        if (transformGesture is not { } gesture || e.Pointer.PointerId != gesture.Pointer) return;
+        var value = TransformAt(gesture, e.GetCurrentPoint(ViewportTransformSurface).Position);
+        var baseSize = new Size(gesture.Box.Width / gesture.Start.Width, gesture.Box.Height / gesture.Start.Height);
+        DrawTransformBox(value, gesture.Frame, baseSize);
+        ShowLivePreview(value);
+        e.Handled = true;
+    }
+
+    private static Placement TransformAt(TransformGesture gesture, Point point)
+    {
+        var start = gesture.Start;
+        var grip = gesture.Grip;
+        double dx = point.X - gesture.Origin.X, dy = point.Y - gesture.Origin.Y;
+        if (grip.Rotate)
+        {
+            double cx = gesture.Box.X + gesture.Box.Width / 2, cy = gesture.Box.Y + gesture.Box.Height / 2;
+            double change = Math.Atan2(point.Y - cy, point.X - cx) - Math.Atan2(gesture.Origin.Y - cy, gesture.Origin.X - cx);
+            return start with { Angle = Math.IEEERemainder(start.Angle + change * 180 / Math.PI, 360) };
+        }
+        if (grip.X == 0 && grip.Y == 0)
+            return start with { X = Math.Clamp(start.X + dx / gesture.Frame.Width, -1, 1),
+                Y = Math.Clamp(start.Y + dy / gesture.Frame.Height, -1, 1) };
+
+        double angle = start.Angle * Math.PI / 180;
+        double localX = dx * Math.Cos(angle) + dy * Math.Sin(angle);
+        double localY = dy * Math.Cos(angle) - dx * Math.Sin(angle);
+        double width = 1 + 2 * grip.X * localX / gesture.Box.Width;
+        double height = 1 + 2 * grip.Y * localY / gesture.Box.Height;
+        if (start.Locked)
+        {
+            double factor = Math.Abs(width - 1) >= Math.Abs(height - 1) ? width : height;
+            width = height = Math.Clamp(factor, .1 / Math.Min(start.Width, start.Height), 3 / Math.Max(start.Width, start.Height));
+        }
+        return start with { Width = Math.Clamp(start.Width * width, .1, 3), Height = Math.Clamp(start.Height * height, .1, 3) };
+    }
+
+    private void EndViewportTransform(object sender, PointerRoutedEventArgs e)
+    {
+        if (transformGesture is not { } gesture || e.Pointer.PointerId != gesture.Pointer) return;
+        var placement = TransformAt(gesture, e.GetCurrentPoint(ViewportTransformSurface).Position);
+        transformGesture = null;
+        ViewportTransformSurface.ReleasePointerCapture(e.Pointer);
+        if (placement != gesture.Start)
+        {
+            ShowLivePreview(placement);
+            HoldLivePreview();
+            CommitTransform(placement);
+        }
+        else
+        {
+            ClearLivePreview();
+            UpdateViewportTransform();
+        }
+        e.Handled = true;
+    }
+
+    private void CancelViewportTransform(object sender, PointerRoutedEventArgs e)
+    {
+        if (transformGesture?.Pointer != e.Pointer.PointerId) return;
+        transformGesture = null;
+        ClearLivePreview();
+        UpdateViewportTransform();
+    }
+
+    private void ToggleTransformAspect(object sender, RoutedEventArgs e)
+    {
+        if (CurrentPlacement() is { } placement) CommitTransform(placement with { Locked = !placement.Locked });
+    }
+
+    private void CommitTransform(Placement placement)
+    {
+        if (SelectedElement() is { } item)
+            document.PutElement(item with { X = placement.X, Y = placement.Y, ScaleX = placement.Width,
+                ScaleY = placement.Height, Rotation = placement.Angle, AspectLocked = placement.Locked });
+        else if (document.Selected is { } segment)
+            document.SetEffects(segment.Effects with { X = placement.X, Y = placement.Y, ScaleX = placement.Width,
+                ScaleY = placement.Height, Rotation = placement.Angle, AspectLocked = placement.Locked });
+        if (keepLiveUntilRendered) committedLiveSequence = document.Sequence;
+        RefreshEdit();
+    }
+}

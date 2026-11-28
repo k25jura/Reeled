@@ -2040,12 +2040,8 @@ public sealed partial class PlayerPage : Page
         if (canvas == null) return;
         canvas.Children.Clear();
         if (ViewModel.CurrentClip == null || ViewModel.TotalTime <= TimeSpan.Zero) return;
-        double sliderWidth = TimelineSeekBar.ActualWidth;
-        if (sliderWidth <= 24) return;
-
-        const double trackPadding = 0.0;
-        double usableTrackWidth = sliderWidth - (trackPadding * 2.0);
-        if (usableTrackWidth <= 0) return;
+        double usableTrackWidth = canvas.ActualWidth;
+        if (usableTrackWidth <= 24) return;
 
         double totalSecs = ViewModel.TotalTime.TotalSeconds;
         foreach (var bm in ViewModel.Bookmarks)
@@ -2055,13 +2051,9 @@ public sealed partial class PlayerPage : Page
             {
                 double startFrac = Math.Clamp(bm.Timestamp.TotalSeconds / totalSecs, 0.0, 1.0);
                 double endFrac = Math.Clamp(bm.EndTimestamp.Value.TotalSeconds / totalSecs, 0.0, 1.0);
-                double startX = trackPadding + (startFrac * usableTrackWidth);
-                double endX = trackPadding + (endFrac * usableTrackWidth);
-                double rangeWidth = Math.Max(6.0, endX - startX);
-                if (startX + rangeWidth > sliderWidth - trackPadding)
-                {
-                    rangeWidth = Math.Max(6.0, (sliderWidth - trackPadding) - startX);
-                }
+                double startX = Math.Min(startFrac * usableTrackWidth, usableTrackWidth - 6);
+                double endX = endFrac * usableTrackWidth;
+                double rangeWidth = Math.Max(6, endX - startX);
 
                 var rangePill = new Border
                 {
@@ -2081,7 +2073,7 @@ public sealed partial class PlayerPage : Page
             else
             {
                 double fraction = Math.Clamp(bm.Timestamp.TotalSeconds / totalSecs, 0.0, 1.0);
-                double markerX = trackPadding + (fraction * usableTrackWidth) - 3.0;
+                double markerX = fraction * usableTrackWidth - 3;
                 double markerY = 0.0;
 
                 var marker = new Border

@@ -6,15 +6,45 @@ namespace Reeled.Services.Editing;
 
 public sealed partial class EditRenderer
 {
-    public async Task<byte[]> ThumbnailAsync(SourceMedia source, TimeSpan time, CancellationToken ct = default)
+    public Task<byte[]> ThumbnailAsync(SourceMedia source, TimeSpan time, CancellationToken ct = default) =>
+        FrameAsync(source, time, 240, 135, ct);
+
+    public async Task<byte[]> FrameAsync(SourceMedia source, TimeSpan time, int width, int height, CancellationToken ct = default,
+        VideoAdjustment? color = null, IReadOnlyList<ClipEffect>? effects = null)
     {
         double seconds = Math.Clamp(time.TotalSeconds, 0, Math.Max(0, source.Duration.TotalSeconds - 1 / source.FrameRate));
-        async Task<byte[]> Read(double position) => await CaptureAsync(Ffmpeg, ["-nostdin", "-v", "error", "-ss",
-            Number(position), "-i", source.Path, "-map", $"0:{source.VideoStreamIndex}", "-frames:v", "1",
-            "-vf", "scale=240:135:force_original_aspect_ratio=decrease", "-c:v", "mjpeg", "-f", "image2pipe", "pipe:1"], ct).ConfigureAwait(false);
+        string filter = $"scale=w='min(iw,{width})':h='min(ih,{height})':force_original_aspect_ratio=decrease";
+        if (color != null || effects != null) filter += VideoFilters(color ?? VideoAdjustment.Default, effects);
+        // The MJPEG encoder requires full-range YUV, even if a source or effect outputs limited range.
+        filter += ",scale=out_range=pc,format=yuvj420p";
+        async Task<byte[]> Read(double position) => await CaptureAsync(Ffmpeg, ["-nostdin", "-v", "error", "-filter_threads", "1", "-ss",
+            Number(position), "-threads", "2", "-i", source.Path, "-map", $"0:{source.VideoStreamIndex}", "-frames:v", "1",
+            "-vf", filter, "-q:v", "3",
+            "-c:v", "mjpeg", "-color_range", "pc", "-threads", "1", "-f", "image2pipe", "pipe:1"], ct).ConfigureAwait(false);
         var jpeg = await Read(seconds).ConfigureAwait(false);
         if (jpeg.Length == 0 && seconds > 0) jpeg = await Read(0).ConfigureAwait(false);
         return jpeg.Length > 0 ? jpeg : throw new InvalidDataException("The clip has no decodable thumbnail.");
+    }
+
+    private static string VideoFilters(VideoAdjustment legacy, IReadOnlyList<ClipEffect>? effects)
+    {
+        static string ColorFilter(double brightness, double contrast, double saturation) =>
+            brightness == 0 && contrast == 1 && saturation == 1 ? "" :
+            $",eq=brightness={Number(brightness)}:contrast={Number(contrast)}:saturation={Number(saturation)}";
+        var filters = new System.Text.StringBuilder(ColorFilter(legacy.Brightness, legacy.Contrast, legacy.Saturation));
+        if (effects == null) return filters.ToString();
+        foreach (var effect in effects)
+        {
+            if (!effect.Enabled) continue;
+            filters.Append(effect.Kind switch
+            {
+                ClipEffectKind.Color => ColorFilter(effect.Amount, effect.Contrast, effect.Saturation),
+                ClipEffectKind.Monochrome => ColorFilter(0, 1, 1 - effect.Amount),
+                ClipEffectKind.Blur when effect.Amount > 0 => $",gblur=sigma={Number(effect.Amount)}",
+                _ => ""
+            });
+        }
+        return filters.ToString();
     }
 
     /// <summary>Returns absolute peak amplitude in equal time bins for one unmixed source stream.</summary>

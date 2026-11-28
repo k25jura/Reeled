@@ -3602,7 +3602,10 @@ public sealed partial class HomePage : Page
         await ViewModel.AddDirectoryAsync(App.WindowHandle);
     }
 
-    private void OnOpenEditorClick(object sender, RoutedEventArgs e) => Helpers.EditorLauncher.Open();
+    private void OnOpenEditorClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement anchor) Helpers.EditorLauncher.ShowProjects(anchor);
+    }
 
     private async void OnOpenVideoFileClick(object sender, RoutedEventArgs e)
     {

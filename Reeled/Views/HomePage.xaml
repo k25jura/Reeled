@@ -688,8 +688,9 @@
                         <Button x:Name="EditorNavButton" Click="OnOpenEditorClick"
                                 Style="{StaticResource NavTabButtonStyle}" PointerPressed="OnItemPointerPressed">
                             <StackPanel Orientation="Horizontal" Height="38" Padding="14,0,12,0" Spacing="12">
-                                <FontIcon Glyph="&#xE70F;" FontSize="16" />
-                                <TextBlock x:Name="EditorNavText" FontSize="13" VerticalAlignment="Center" />
+                                <FontIcon Glyph="&#xE70F;" FontSize="16" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                <TextBlock x:Name="EditorNavText" FontSize="13" VerticalAlignment="Center"
+                                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                             </StackPanel>
                         </Button>
                         <!-- Shared Tab -->

@@ -1,4 +1,3 @@
-using System.Collections.Immutable;
 using Reeled.Models.Editing;
 using static Reeled.Services.Editing.MediaProcess;
 
@@ -10,13 +9,18 @@ public sealed partial class EditRenderer
         CancellationToken ct = default)
     {
         if (sequence.Segments.IsDefaultOrEmpty) throw new ArgumentException("The timeline is empty.");
+        return RenderAsync(sequence, outputPath, PreviewOptions(sequence), progress, ct);
+    }
+
+    internal static ExportOptions PreviewOptions(EditSequence sequence, int divisor = 1)
+    {
         var source = sequence.Segments[0].Source;
-        double scale = Math.Min(1, 640d / Math.Max(source.Width, source.Height));
-        return RenderAsync(sequence, outputPath, new ExportOptions
+        var (width, height, fps) = FrameSize(source, sequence.Canvas.Width, sequence.Canvas.Height, sequence.Canvas.FrameRate);
+        return new ExportOptions
         {
-            Encoder = VideoEncoder.Software, Width = Even(source.Width * scale), Height = Even(source.Height * scale),
-            FrameRate = Math.Min(30, source.FrameRate), Quality = 28, AudioKbps = 96
-        }, progress, ct);
+            IsPreview = true, Encoder = VideoEncoder.Auto, Width = Even(width / (double)divisor),
+            Height = Even(height / (double)divisor), FrameRate = Math.Min(60, fps), Quality = 20, AudioKbps = 160
+        };
     }
 
     public async Task RenderAsync(EditSequence sequence, string outputPath, ExportOptions options,
@@ -33,14 +37,34 @@ public sealed partial class EditRenderer
             encoder = choices[0];
         }
         var temporary = Path.Combine(Path.GetDirectoryName(outputPath)!, $".reeled-{Guid.NewGuid():N}.tmp");
-        var graphFile = Path.Combine(Path.GetTempPath(), $"reeled-{Guid.NewGuid():N}.ffgraph");
+        var working = Path.Combine(Path.GetTempPath(), $"reeled-render-{Guid.NewGuid():N}");
+        var graphFile = Path.Combine(working, "graph.ffgraph");
         try
         {
+            Directory.CreateDirectory(working);
             var args = new List<string> { "-nostdin", "-hide_banner", "-v", "error", "-y", "-filter_complex_threads", "2" };
             foreach (var segment in sequence.Segments)
                 args.AddRange(["-ss", Number(segment.In.TotalSeconds), "-t", Number(segment.Duration.TotalSeconds),
                     "-threads", "2", "-i", Path.GetFullPath(segment.Source.Path)]);
-            await File.WriteAllTextAsync(graphFile, BuildGraph(sequence.Segments, options), ct).ConfigureAwait(false);
+            bool soloAddedAudio = sequence.HasSoloedAddedAudio;
+            var timelineDuration = sequence.Duration;
+            var elements = sequence.Elements.Where(item => item.Start < timelineDuration &&
+                (item.Kind != ElementKind.Audio || (!item.AudioMuted && (!soloAddedAudio || item.AudioSolo) && item.Gain > 0))).ToArray();
+            foreach (var (item, index) in elements.Select((item, index) => (item, index)))
+            {
+                if (item.Kind == ElementKind.Text)
+                {
+                    var fonts = Environment.GetFolderPath(Environment.SpecialFolder.Fonts);
+                    var font = Path.Combine(fonts, (item.TextStyle ?? CaptionStyle.Default).FileName);
+                    if (!File.Exists(font)) font = Path.Combine(fonts, CaptionStyle.Default.FileName);
+                    File.Copy(font, Path.Combine(working, $"font{index}.ttf"));
+                    await File.WriteAllTextAsync(Path.Combine(working, $"text{index}.txt"), item.Value, ct).ConfigureAwait(false);
+                }
+                else if (item.Kind == ElementKind.Audio)
+                    args.AddRange(["-ss", Number(item.SourceOffset.TotalSeconds), "-t", Number(item.Length.TotalSeconds), "-i", item.Value]);
+                else args.AddRange(["-i", item.Value]);
+            }
+            await File.WriteAllTextAsync(graphFile, BuildGraph(sequence, options, elements), ct).ConfigureAwait(false);
             args.AddRange(["-/filter_complex", graphFile, "-map", "[video]", "-map", "[audio]", "-map_metadata", "-1"]);
             double seconds = sequence.Duration.TotalSeconds;
             long budget = checked((long)(options.TargetSizeMb * 1048576d));
@@ -72,7 +96,7 @@ public sealed partial class EditRenderer
                             double fraction = Math.Clamp(Parse(line[12..]) / 1e6 / seconds, 0, 1);
                             Report(Math.Min(.99, budget > 0 ? 1 - Math.Pow(.2, attempt) * (1 - .8 * fraction) : fraction));
                         }
-                    }, ct).ConfigureAwait(false);
+                    }, ct, working).ConfigureAwait(false);
                 }
                 catch (InvalidDataException) when (encoder != VideoEncoder.Software && options.Encoder == VideoEncoder.Auto)
                 {
@@ -91,11 +115,18 @@ public sealed partial class EditRenderer
         finally
         {
             File.Delete(temporary);
-            File.Delete(graphFile);
+            if (Directory.Exists(working)) Directory.Delete(working, recursive: true);
         }
     }
 
     private static int Even(double value) => Math.Max(2, (int)Math.Round(value / 2) * 2);
+
+    private static (int Width, int Height, double Fps) FrameSize(SourceMedia source, int width, int height, double fps)
+    {
+        double aspect = (double)source.Width / source.Height;
+        int outputWidth = Even(width > 0 ? width : height > 0 ? height * aspect : source.Width);
+        return (outputWidth, Even(height > 0 ? height : outputWidth / aspect), fps > 0 ? fps : source.FrameRate);
+    }
 
     private static void Validate(EditSequence sequence, string outputPath, ExportOptions options)
     {
@@ -109,6 +140,19 @@ public sealed partial class EditRenderer
         {
             if (s.In < TimeSpan.Zero || s.Out > s.Source.Duration || s.Duration <= TimeSpan.Zero)
                 throw new ArgumentException("A clip has an invalid source range.");
+            if (s.Source.Width <= 0 || s.Source.Height <= 0 || !InRange(s.Source.FrameRate, .001, 1000) ||
+                !InRange(s.Effects.Brightness, -1, 1) || !InRange(s.Effects.Contrast, 0, 2) ||
+                !InRange(s.Effects.Saturation, 0, 2) || !InRange(s.Effects.Scale, .1, 3) ||
+                !InRange(s.Effects.X, -1, 1) || !InRange(s.Effects.Y, -1, 1) ||
+                !ValidTransform(s.Effects.ScaleX, s.Effects.ScaleY, s.Effects.Rotation))
+                throw new ArgumentException("A clip has invalid video properties.");
+            if (s.VideoEffects.Any(effect => effect.Kind switch
+                {
+                    ClipEffectKind.Color => !InRange(effect.Amount, -1, 1) || !InRange(effect.Contrast, 0, 2) || !InRange(effect.Saturation, 0, 2),
+                    ClipEffectKind.Monochrome => !InRange(effect.Amount, 0, 1),
+                    ClipEffectKind.Blur => !InRange(effect.Amount, 0, 30),
+                    _ => true
+                })) throw new ArgumentException("A clip has invalid effect settings.");
             if (string.Equals(outputPath, Path.GetFullPath(s.Source.Path), StringComparison.OrdinalIgnoreCase))
                 throw new IOException("Choose an export path different from the source clips.");
             if (s.Tracks.Any(t => !double.IsFinite(t.Gain) || t.Gain < 0 ||
@@ -116,15 +160,56 @@ public sealed partial class EditRenderer
                 s.Tracks.DistinctBy(t => t.StreamIndex).Count() != s.Tracks.Length)
                 throw new ArgumentException("A clip contains an invalid audio track setting.");
         }
+        foreach (var item in sequence.Elements)
+        {
+            if (!Enum.IsDefined(item.Kind) || item.Start < TimeSpan.Zero || item.Length <= TimeSpan.Zero ||
+                item.SourceOffset < TimeSpan.Zero || item.AudioStreamIndex is < 0 || !InRange(item.X, -1, 1) || !InRange(item.Y, -1, 1) ||
+                !InRange(item.Size, .01, 1) || !InRange(item.Gain, 0, item.AudioStreamIndex.HasValue ? double.MaxValue : 2) ||
+                !ValidTransform(item.ScaleX, item.ScaleY, item.Rotation))
+                throw new ArgumentException("An added element has invalid properties.");
+            if (item.Kind == ElementKind.Text)
+            {
+                if (item.Value.Length > 2000) throw new ArgumentException("A text layer is too long.");
+                continue;
+            }
+            if (!Path.IsPathFullyQualified(item.Value) || !File.Exists(item.Value))
+                throw new FileNotFoundException("An added media file is missing.", item.Value);
+            if (string.Equals(outputPath, Path.GetFullPath(item.Value), StringComparison.OrdinalIgnoreCase))
+                throw new IOException("Choose an export path different from the project assets.");
+        }
     }
 
-    private static string BuildGraph(ImmutableArray<EditSegment> segments, ExportOptions options)
+    private static bool InRange(double value, double min, double max) => double.IsFinite(value) && value >= min && value <= max;
+    private static bool ValidTransform(double x, double y, double angle) =>
+        InRange(x, .1, 3) && InRange(y, .1, 3) && InRange(angle, -180, 180);
+
+    private static string Rotate(double degrees)
     {
+        if (degrees == 0) return "";
+        var radians = Number(degrees * Math.PI / 180);
+        return $",format=rgba,rotate={radians}:ow=ceil(rotw({radians})/2)*2:oh=ceil(roth({radians})/2)*2:c=black@0";
+    }
+
+    internal static void ValidateProject(EditSequence sequence)
+    {
+        if (sequence.Canvas.Width is < 0 or > 7680 || sequence.Canvas.Height is < 0 or > 4320 ||
+            (sequence.Canvas.Width == 0) != (sequence.Canvas.Height == 0) || !InRange(sequence.Canvas.FrameRate, 0, 240))
+            throw new ArgumentException("The project frame is invalid.");
+        Validate(sequence, "", new ExportOptions());
+        foreach (var segment in sequence.Segments)
+        {
+            if (!Path.IsPathFullyQualified(segment.Source.Path) || !File.Exists(segment.Source.Path))
+                throw new FileNotFoundException("A project clip is missing.", segment.Source.Path);
+        }
+    }
+
+    private static string BuildGraph(EditSequence sequence, ExportOptions options, EditElement[] elements)
+    {
+        var segments = sequence.Segments;
+        bool soloAddedAudio = sequence.HasSoloedAddedAudio;
         var source = segments[0].Source;
-        double aspect = (double)source.Width / source.Height;
-        int width = Even(options.Width > 0 ? options.Width : options.Height > 0 ? options.Height * aspect : source.Width);
-        int height = Even(options.Height > 0 ? options.Height : width / aspect);
-        string fps = Number(options.FrameRate > 0 ? options.FrameRate : source.FrameRate);
+        var (width, height, frameRate) = FrameSize(source, options.Width, options.Height, options.FrameRate);
+        string fps = Number(frameRate);
         var graph = new List<string>();
         var inputs = new System.Text.StringBuilder();
         for (int i = 0; i < segments.Length; i++)
@@ -132,10 +217,23 @@ public sealed partial class EditRenderer
             var s = segments[i];
             string duration = Number(s.Duration.TotalSeconds);
             double scale = Math.Min((double)width / s.Source.Width, (double)height / s.Source.Height);
-            graph.Add($"[{i}:{s.Source.VideoStreamIndex}]setpts=PTS-STARTPTS,scale={Even(s.Source.Width * scale)}:{Even(s.Source.Height * scale)}," +
-                $"setsar=1,pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,format=yuv420p,fps={fps},tpad=stop_mode=clone:stop_duration={duration},trim=duration={duration},settb=AVTB[v{i}]");
-            bool solo = s.Tracks.Any(t => t.Solo);
-            var active = s.Tracks.Where(t => !t.Muted && (!solo || t.Solo) && t.Gain > 0).ToArray();
+            var fx = s.Effects;
+            string filters = VideoFilters(fx, s.VideoEffects);
+            string video = $"[{i}:{s.Source.VideoStreamIndex}]setpts=PTS-STARTPTS," +
+                $"scale={Even(s.Source.Width * scale * fx.Scale * fx.ScaleX)}:{Even(s.Source.Height * scale * fx.Scale * fx.ScaleY)}," +
+                $"setsar=1,format=yuv420p{filters},fps={fps}," +
+                $"tpad=stop_mode=clone:stop_duration={duration},trim=duration={duration},settb=AVTB";
+            if (fx.Scale == 1 && fx.X == 0 && fx.Y == 0 && fx.ScaleX == 1 && fx.ScaleY == 1 && fx.Rotation == 0)
+                graph.Add($"{video},pad={width}:{height}:(ow-iw)/2:(oh-ih)/2[v{i}]");
+            else
+            {
+                graph.Add($"{video}{Rotate(fx.Rotation)}[picture{i}]");
+                graph.Add($"color=c=black:s={width}x{height}:r={fps}:d={duration}[canvas{i}]");
+                graph.Add($"[canvas{i}][picture{i}]overlay=x=(W-w)/2+({Number(fx.X * width)}):y=(H-h)/2+({Number(fx.Y * height)}):shortest=1[v{i}]");
+            }
+            bool solo = s.Tracks.Any(t => !t.IsDetached && t.Solo);
+            var active = soloAddedAudio ? [] :
+                s.Tracks.Where(t => !t.IsDetached && !t.Muted && (!solo || t.Solo) && t.Gain > 0).ToArray();
             var tracks = new System.Text.StringBuilder();
             foreach (var t in active)
             {
@@ -148,7 +246,52 @@ public sealed partial class EditRenderer
             else graph.Add($"{tracks}amix=inputs={active.Length}:normalize=0[a{i}]");
             inputs.Append($"[v{i}][a{i}]");
         }
-        graph.Add($"{inputs}concat=n={segments.Length}:v=1:a=1[video][audio]");
+        graph.Add($"{inputs}concat=n={segments.Length}:v=1:a=1[basev][basea]");
+        string videoLabel = "[basev]";
+        var audioLabels = new List<string> { "[basea]" };
+        int input = segments.Length;
+        for (int i = 0; i < elements.Length; i++)
+        {
+            var item = elements[i];
+            string enable = $"enable='gte(t,{Number(item.Start.TotalSeconds)})*lt(t,{Number(item.End.TotalSeconds)})'";
+            if (item.Kind == ElementKind.Audio)
+            {
+                long milliseconds = (long)Math.Round(item.Start.TotalMilliseconds);
+                string label = $"[extra{i}]";
+                string stream = item.AudioStreamIndex is int embedded ? embedded.ToString(System.Globalization.CultureInfo.InvariantCulture) : "a:0";
+                graph.Add($"[{input++}:{stream}]asetpts=PTS-STARTPTS,aresample=48000,aformat=channel_layouts=stereo," +
+                    $"volume={Number(item.Gain)},adelay={milliseconds}:all=1{label}");
+                audioLabels.Add(label);
+                continue;
+            }
+            string next = $"[layer{i}]";
+            if (item.Kind == ElementKind.Text)
+            {
+                int fontSize = Math.Max(2, (int)Math.Round(height * item.Size));
+                uint color = (item.TextStyle ?? CaptionStyle.Default).Rgb;
+                string draw = $"drawtext=fontfile=font{i}.ttf:textfile=text{i}.txt:expansion=none:fontcolor=0x{color:X6}:" +
+                    $"fontsize={fontSize}:borderw={Math.Max(1, (int)Math.Round(height / 540d))}:bordercolor={(color == 0 ? "white" : "black")}";
+                if (item.ScaleX == 1 && item.ScaleY == 1 && item.Rotation == 0)
+                {
+                    graph.Add($"{videoLabel}{draw}:x=(w-tw)/2+({Number(item.X * width)}):" +
+                        $"y=(h-th)/2+({Number(item.Y * height)}):{enable}{next}");
+                    videoLabel = next;
+                    continue;
+                }
+                // Render the caption once, then reuse its transparent surface for every output frame.
+                graph.Add($"color=c=black@0:s={width}x{height}:r=1:d=1,format=rgba,{draw}:x=(w-tw)/2:y=(h-th)/2," +
+                    $"scale={Even(width * item.ScaleX)}:{Even(height * item.ScaleY)}{Rotate(item.Rotation)}[image{i}]");
+            }
+            else
+            {
+                string stretch = item.ScaleY == item.ScaleX ? "" : $",scale=iw:max(2\\,trunc(ih*{Number(item.ScaleY / item.ScaleX)}/2)*2)";
+                graph.Add($"[{input++}:v:0]scale={Even(width * item.Size * item.ScaleX)}:-2{stretch}{Rotate(item.Rotation)}[image{i}]");
+            }
+            graph.Add($"{videoLabel}[image{i}]overlay=x=(W-w)/2+({Number(item.X * width)}):y=(H-h)/2+({Number(item.Y * height)}):{enable}{next}");
+            videoLabel = next;
+        }
+        graph.Add($"{videoLabel}null[video]");
+        graph.Add($"{string.Concat(audioLabels)}amix=inputs={audioLabels.Count}:duration=first:normalize=0[audio]");
         return string.Join(";\n", graph);
     }
 
@@ -158,7 +301,7 @@ public sealed partial class EditRenderer
         if (o.Container == ExportContainer.WebM && encoder == VideoEncoder.Software)
             args.AddRange(["-row-mt", "1", "-cpu-used", "4"]);
         if (o.Container == ExportContainer.Mp4 && encoder == VideoEncoder.Software)
-            args.AddRange(["-preset", "veryfast"]);
+            args.AddRange(["-preset", o.IsPreview ? "ultrafast" : "veryfast"]);
         if (rate > 0) args.AddRange(["-b:v", $"{rate}k"]);
         else
         {

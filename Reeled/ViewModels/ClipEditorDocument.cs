@@ -10,19 +10,34 @@ internal sealed class ClipEditorDocument
     private readonly Stack<State> undo = new();
     private readonly Stack<State> redo = new();
     private State state = new(new EditSequence([]), -1, TimeSpan.Zero);
+    private EditSequence? durationSequence;
+    private TimeSpan duration;
 
     public EditSequence Sequence => state.Sequence;
     public int Selection => state.Selection;
     public TimeSpan Position => state.Position;
+    public TimeSpan Duration
+    {
+        get
+        {
+            if (!ReferenceEquals(durationSequence, Sequence))
+            {
+                durationSequence = Sequence;
+                duration = Sequence.Duration;
+            }
+            return duration;
+        }
+    }
     public bool CanUndo => undo.Count > 0;
     public bool CanRedo => redo.Count > 0;
     public EditSegment? Selected => Selection < 0 ? null : Sequence.Segments[Selection];
     public TimeSpan StartOf(int index) => TimeSpan.FromTicks(Sequence.Segments.Take(index).Sum(s => s.Duration.Ticks));
 
-    public void Seek(TimeSpan time) => state = state with
+    public void Seek(TimeSpan time)
     {
-        Position = TimeSpan.FromTicks(Math.Clamp(time.Ticks, 0, Sequence.Duration.Ticks))
-    };
+        var position = TimeSpan.FromTicks(Math.Clamp(time.Ticks, 0, Duration.Ticks));
+        if (state.Position != position) state = state with { Position = position };
+    }
 
     public int At(TimeSpan time)
     {
@@ -37,16 +52,89 @@ internal sealed class ClipEditorDocument
 
     public void Select(int index)
     {
-        if (index >= 0 && index < Sequence.Segments.Length)
+        if (index >= -1 && index < Sequence.Segments.Length && index != Selection)
             state = state with { Selection = index };
     }
 
-    private void Commit(ImmutableArray<EditSegment> segments, int selected, TimeSpan position)
+    private void Commit(ImmutableArray<EditSegment> segments, int selected, TimeSpan position) =>
+        Commit(Sequence with { Segments = segments }, selected, position);
+
+    private void Commit(EditSequence sequence, int selected, TimeSpan position)
     {
         undo.Push(state);
         redo.Clear();
-        state = new(new EditSequence(segments), selected, position);
+        state = new(sequence, selected, position);
         Seek(position);
+    }
+
+    public void Load(EditSequence sequence)
+    {
+        undo.Clear();
+        redo.Clear();
+        state = new(sequence, sequence.Segments.IsEmpty ? -1 : 0, TimeSpan.Zero);
+    }
+
+    public void SetProjectSettings(EditCanvas canvas, ExportContainer format)
+    {
+        if (Sequence.Canvas != canvas || Sequence.OutputFormat != format)
+            Commit(Sequence with { Canvas = canvas, OutputFormat = format }, Selection, Position);
+    }
+
+    public void SetVideoEffects(ImmutableArray<ClipEffect> effects)
+    {
+        if (Selected is { } segment && !segment.VideoEffects.SequenceEqual(effects))
+            Commit(Sequence.Segments.SetItem(Selection, segment with { VideoEffects = effects }), Selection, Position);
+    }
+
+    public void SetEffects(VideoAdjustment effects)
+    {
+        if (Selected is { } current && current.Effects != effects)
+            Commit(Sequence.Segments.SetItem(Selection, current with { Effects = effects }), Selection, Position);
+    }
+
+    public void PutElement(EditElement element)
+    {
+        var old = Sequence.Elements.FirstOrDefault(item => item.Id == element.Id);
+        if (old == element) return;
+        var items = old == null ? Sequence.Elements.Add(element) : Sequence.Elements.Replace(old, element);
+        Commit(Sequence with { Elements = items }, Selection, Position);
+    }
+
+    public void RemoveElement(Guid id)
+    {
+        var old = Sequence.Elements.FirstOrDefault(item => item.Id == id);
+        if (old != null) Commit(Sequence with { Elements = Sequence.Elements.Remove(old) }, Selection, Position);
+    }
+
+    public EditElement EmbeddedAudio(int segmentIndex, int trackIndex)
+    {
+        var segment = Sequence.Segments[segmentIndex];
+        var mix = segment.Tracks[trackIndex];
+        bool audible = !mix.Muted && (mix.Solo || !segment.Tracks.Any(track => !track.IsDetached && track.Solo));
+        return new(Guid.NewGuid(), ElementKind.Audio, segment.Source.Path, StartOf(segmentIndex), segment.Duration,
+            Gain: mix.Gain)
+        {
+            AudioMuted = !audible,
+            SourceOffset = segment.In,
+            AudioStreamIndex = mix.StreamIndex,
+            AudioSourceDuration = segment.Source.Duration
+        };
+    }
+
+    public bool DetachAudio(int segmentIndex, int trackIndex, EditElement edited)
+    {
+        var segment = Sequence.Segments[segmentIndex];
+        var mix = segment.Tracks[trackIndex];
+        if (mix.IsDetached || edited.Kind != ElementKind.Audio || edited.AudioStreamIndex != mix.StreamIndex ||
+            edited.Value != segment.Source.Path) return false;
+
+        var tracks = segment.Tracks.SetItem(trackIndex, mix with { IsDetached = true, Solo = false });
+        // Preserve the mix when the last soloed stream leaves the linked clip.
+        if (mix.Solo && !tracks.Any(track => !track.IsDetached && track.Solo))
+            tracks = tracks.Select(track => track with { Muted = true }).ToImmutableArray();
+        Commit(Sequence with { Segments = Sequence.Segments.SetItem(segmentIndex, segment with { Tracks = tracks }),
+            Elements = Sequence.Elements.Add(edited) }, -1, Position);
+        return true;
     }
 
     public void Append(IEnumerable<EditSegment> incoming)

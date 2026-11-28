@@ -1,0 +1,327 @@
+using System.Runtime.InteropServices;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
+using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media.Imaging;
+using Reeled.Models.Editing;
+using Reeled.Services;
+
+namespace Reeled.Views;
+
+public sealed partial class ClipEditorWindow
+{
+    private ILocalStorageService LayoutStorage => App.GetService<ILocalStorageService>();
+    private double timelineHeight;
+    private bool previewFullscreen;
+    private uint? scrubPointer;
+    private uint? timelineResizePointer;
+    private double resizeStartY, resizeStartHeight;
+    private int? selectedAudio;
+    private bool linkedSelection = true;
+
+    private void CenterEditorWindow()
+    {
+        var owner = App.Window is MainWindow main ? main.AppWindow.Id : AppWindow.Id;
+        var area = Microsoft.UI.Windowing.DisplayArea.GetFromWindowId(owner, Microsoft.UI.Windowing.DisplayAreaFallback.Nearest).WorkArea;
+        int width = Math.Min(1500, (int)(area.Width * .9));
+        int height = Math.Min(980, (int)(area.Height * .9));
+        AppWindow.MoveAndResize(new Windows.Graphics.RectInt32(area.X + (area.Width - width) / 2,
+            area.Y + (area.Height - height) / 2, width, height));
+    }
+
+    private void ConfigureChrome()
+    {
+        var settings = LayoutStorage.CurrentSettings;
+        snapTimeline = settings.EditorTimelineSnap;
+        previewDivisor = settings.EditorPreviewDivisor is 1 or 2 or 4 or 8 ? settings.EditorPreviewDivisor : 1;
+        timelineHeight = double.IsFinite(settings.EditorTimelineHeight) ? settings.EditorTimelineHeight : 250;
+        ExtendsContentIntoTitleBar = true;
+        SetTitleBar(EditorTitleBar);
+        AppWindow.TitleBar.ButtonBackgroundColor = Microsoft.UI.Colors.Transparent;
+        AppWindow.TitleBar.ButtonInactiveBackgroundColor = Microsoft.UI.Colors.Transparent;
+        Root.ActualThemeChanged += (_, _) => ApplyCaptionTheme();
+        ApplyCaptionTheme();
+        var icon = Path.Combine(AppContext.BaseDirectory, "Assets", "EditorIcon.ico");
+        if (File.Exists(icon))
+        {
+            EditorTitleIcon.Source = new BitmapImage(new Uri("ms-appx:///Assets/EditorIcon.ico"));
+            EditorTitleIcon.Visibility = Visibility.Visible;
+            EditorTitleGlyph.Visibility = Visibility.Collapsed;
+        }
+        else icon = Path.Combine(AppContext.BaseDirectory, "Assets", "AppIcon.ico");
+        if (File.Exists(icon)) AppWindow.SetIcon(icon);
+        SetEditorTaskbarIdentity(WinRT.Interop.WindowNative.GetWindowHandle(this));
+        Root.KeyboardAcceleratorPlacementMode = KeyboardAcceleratorPlacementMode.Hidden;
+        Undo.KeyboardAcceleratorPlacementMode = Redo.KeyboardAcceleratorPlacementMode = KeyboardAcceleratorPlacementMode.Hidden;
+        LaneGrid.PointerWheelChanged += TimelineWheel;
+        TrackHeaders.PointerWheelChanged += TimelineWheel;
+        Reeled.Helpers.CursorHelper.SetElementCursor(TimelineDivider,
+            Microsoft.UI.Input.InputSystemCursor.Create(Microsoft.UI.Input.InputSystemCursorShape.SizeNorthSouth));
+        Lanes.RightTapped += TimelineContextMenu;
+    }
+
+    private void ApplyCaptionTheme()
+    {
+        var color = Root.ActualTheme == ElementTheme.Light ? Microsoft.UI.Colors.Black : Microsoft.UI.Colors.White;
+        AppWindow.TitleBar.ButtonForegroundColor = color;
+        AppWindow.TitleBar.ButtonInactiveForegroundColor = color;
+    }
+
+    private void ApplyLayout()
+    {
+        var inset = previewFullscreen ? 0 : 48;
+        PreviewInset.Width = PreviewActionsColumn.Width = new GridLength(inset);
+        ProjectSidebarHost.Width = ProjectPanelWidth;
+        if (panelAnimation == null || previewFullscreen)
+            ProjectSpacer.Width = !previewFullscreen && projectPanelOpen ? ProjectPanelWidth : 0;
+        ProjectActions.Visibility = previewFullscreen ? Visibility.Collapsed : Visibility.Visible;
+        ProjectSidebar.Visibility = !previewFullscreen && (projectPanelOpen || panelClosing) ? Visibility.Visible : Visibility.Collapsed;
+        ApplySettingsLayout();
+        UpdateTimelinePanelHeight();
+    }
+
+    private double MaximumTimelineHeight => Math.Max(110, Root.ActualHeight - 200);
+
+    private void UpdateTimelinePanelHeight()
+    {
+        TimelineRow.Height = new GridLength(previewFullscreen ? 0 : Math.Clamp(timelineHeight, 110, MaximumTimelineHeight));
+    }
+
+    private void FullscreenClick(object sender, RoutedEventArgs e) => TogglePreviewFullscreen();
+
+    private void TogglePreviewFullscreen()
+    {
+        previewFullscreen = !previewFullscreen;
+        var visibility = previewFullscreen ? Visibility.Collapsed : Visibility.Visible;
+        TitleStrip.Visibility = TimelinePanel.Visibility = TimelineDivider.Visibility = PreviewActions.Visibility = visibility;
+        MonitorRow.Padding = previewFullscreen ? new Thickness(16, 12, 16, 12) : new Thickness(12, 8, 12, 0);
+        MonitorRow.RowSpacing = previewFullscreen ? 12 : 8;
+        SetTitleBar(previewFullscreen ? null : EditorTitleBar);
+        AppWindow.SetPresenter(previewFullscreen ? Microsoft.UI.Windowing.AppWindowPresenterKind.FullScreen :
+            Microsoft.UI.Windowing.AppWindowPresenterKind.Overlapped);
+        FullscreenIcon.Glyph = previewFullscreen ? "\uE73F" : "\uE740";
+        Describe(FullscreenButton, L(previewFullscreen ? "ExitFullscreen" : "Fullscreen"));
+        ApplyLayout();
+        UpdateViewportTransform();
+    }
+
+    private string PreviewResolutionLabel(int divisor) => divisor == 1 ? L("PreviewNative") : $"1/{divisor}";
+
+    private void ShowPreviewResolutions(object sender, RoutedEventArgs e)
+    {
+        var menu = new MenuFlyout { Placement = FlyoutPlacementMode.Top };
+        foreach (int divisor in new[] { 1, 2, 4, 8 })
+        {
+            var item = new RadioMenuFlyoutItem { GroupName = "EditorPreviewResolution", Text = PreviewResolutionLabel(divisor),
+                IsChecked = divisor == previewDivisor };
+            item.Click += async (_, _) =>
+            {
+                await ChangePreviewResolutionAsync(divisor);
+                if (settingsPage == 0) RefreshSettings(force: true);
+            };
+            menu.Items.Add(item);
+        }
+        menu.ShowAt(PreviewResolution);
+    }
+
+    private async Task ChangePreviewResolutionAsync(int divisor)
+    {
+        if (divisor == previewDivisor) return;
+        previewDivisor = divisor;
+        Describe(PreviewResolution, $"{L("PreviewResolution")} · {PreviewResolutionLabel(divisor)}");
+        RefreshPreview();
+        var storage = LayoutStorage;
+        storage.CurrentSettings.EditorPreviewDivisor = divisor;
+        await storage.SaveSettingsAsync(storage.CurrentSettings);
+    }
+
+    private void TimelineDividerEntered(object sender, PointerRoutedEventArgs e) =>
+        TimelineDividerHighlight.Opacity = timelineResizePointer.HasValue ? 1 : .6;
+
+    private void TimelineDividerExited(object sender, PointerRoutedEventArgs e)
+    {
+        if (!timelineResizePointer.HasValue) TimelineDividerHighlight.Opacity = 0;
+    }
+
+    private void TimelineDividerPressed(object sender, PointerRoutedEventArgs e)
+    {
+        if (timelineResizePointer.HasValue || !e.GetCurrentPoint(Root).Properties.IsLeftButtonPressed ||
+            !TimelineDivider.CapturePointer(e.Pointer)) return;
+        timelineResizePointer = e.Pointer.PointerId;
+        resizeStartY = e.GetCurrentPoint(Root).Position.Y;
+        resizeStartHeight = TimelineRow.ActualHeight;
+        TimelineDividerHighlight.Opacity = 1;
+        e.Handled = true;
+    }
+
+    private void TimelineDividerMoved(object sender, PointerRoutedEventArgs e)
+    {
+        if (e.Pointer.PointerId != timelineResizePointer) return;
+        timelineHeight = Math.Clamp(resizeStartHeight + resizeStartY - e.GetCurrentPoint(Root).Position.Y,
+            110, MaximumTimelineHeight);
+        UpdateTimelinePanelHeight();
+        e.Handled = true;
+    }
+
+    private async void TimelineDividerReleased(object sender, PointerRoutedEventArgs e)
+    {
+        if (e.Pointer.PointerId != timelineResizePointer) return;
+        timelineResizePointer = null;
+        TimelineDividerHighlight.Opacity = 0;
+        TimelineDivider.ReleasePointerCapture(e.Pointer);
+        var storage = LayoutStorage;
+        storage.CurrentSettings.EditorTimelineHeight = timelineHeight;
+        await storage.SaveSettingsAsync(storage.CurrentSettings);
+    }
+
+    private void TimelineWheel(object sender, PointerRoutedEventArgs e)
+    {
+        var point = e.GetCurrentPoint(TimelineScroll);
+        if (document.Sequence.Segments.IsEmpty) return;
+        bool zoom = (e.KeyModifiers & Windows.System.VirtualKeyModifiers.Control) != 0;
+        e.Handled = true;
+        if (timelineItemPointer.HasValue) return;
+
+        double offset = pendingTimelineOffset ?? TimelineScroll.HorizontalOffset;
+        int delta = point.Properties.MouseWheelDelta;
+        if (!zoom)
+        {
+            if ((e.KeyModifiers & Windows.System.VirtualKeyModifiers.Shift) != 0)
+                TimelineScroll.ChangeView(null, Math.Clamp(TimelineScroll.VerticalOffset - delta * .8, 0, TimelineScroll.ScrollableHeight), null, true);
+            else ScrollTimelineTo(offset + (point.Properties.IsHorizontalMouseWheel ? delta : -delta) * .8);
+            return;
+        }
+
+        double x = Math.Clamp(point.Position.X, 0, TimelineViewportWidth);
+        double anchor = (offset + x) / scale;
+        SetTimelineScale(scale + fitScale * delta / 480d);
+        ScrollTimelineTo(anchor * scale - x);
+    }
+
+    private void ScrubPressed(object sender, PointerRoutedEventArgs e)
+    {
+        if (document.Sequence.Segments.IsEmpty || !e.GetCurrentPoint(RulerInput).Properties.IsLeftButtonPressed ||
+            !RulerInput.CapturePointer(e.Pointer)) return;
+        scrubPointer = e.Pointer.PointerId;
+        BeginScrub();
+        ScrubMoved(sender, e);
+    }
+
+    private void ScrubMoved(object sender, PointerRoutedEventArgs e)
+    {
+        if (scrubPointer != e.Pointer.PointerId) return;
+        MoveScrub(TimelineTime(e.GetCurrentPoint(Lanes).Position.X,
+            (e.KeyModifiers & Windows.System.VirtualKeyModifiers.Menu) == 0));
+        e.Handled = true;
+    }
+
+    private void ScrubReleased(object sender, PointerRoutedEventArgs e)
+    {
+        ScrubMoved(sender, e);
+        RulerInput.ReleasePointerCapture(e.Pointer);
+        EndScrub();
+    }
+
+    private void ScrubLost(object sender, PointerRoutedEventArgs e)
+    {
+        scrubPointer = null;
+        EndScrub();
+    }
+
+    private void ToggleLinkedSelection()
+    {
+        linkedSelection = !linkedSelection;
+        RefreshControls();
+        ScheduleTimelineDraw();
+    }
+
+    private void TimelineContextMenu(object sender, RightTappedRoutedEventArgs e)
+    {
+        if (document.Sequence.Segments.IsEmpty) return;
+        var point = e.GetPosition(Lanes);
+        SelectLane(point.X, point.Y);
+        if (document.Selected == null) return;
+        var menu = new MenuFlyout();
+        void AddItem(string key, string glyph, string shortcut, Action action)
+        {
+            var item = new MenuFlyoutItem { Text = L(key), Icon = new FontIcon { Glyph = glyph },
+                KeyboardAcceleratorTextOverride = shortcut };
+            item.Click += (_, _) => action();
+            menu.Items.Add(item);
+        }
+        AddItem(linkedSelection ? "Unlink" : "Link", "\uE71B", "Ctrl+L", ToggleLinkedSelection);
+        if (selectedAudio is null || linkedSelection)
+        {
+            AddItem("Split", "\uE8C6", "C", () => SplitClick(this, new RoutedEventArgs()));
+            AddItem("Remove", "\uE74D", "Del", () => RemoveClick(this, new RoutedEventArgs()));
+        }
+        if (selectedAudio is int track && document.Selected is { } segment)
+            AddItem(segment.Tracks[track].Muted ? "Unmute" : "Mute", "\uE74F", "M", ToggleSelectedMute);
+        if (selectedAudio is null && document.Selected != null)
+            AddItem("ApplyTrim", "\uE78A", "Ctrl+T", ShowPreciseTrim);
+        menu.ShowAt(Lanes, new FlyoutShowOptions { Position = point });
+        e.Handled = true;
+    }
+
+    private string ShortcutTip(string key, string keys) => $"{L(key)} ({keys})";
+
+    private void ToggleSelectedMute()
+    {
+        if (SelectedElement() is { Kind: ElementKind.Audio } audio)
+        {
+            document.PutElement(audio with { AudioMuted = !audio.AudioMuted });
+            RefreshEdit();
+            return;
+        }
+        if (selectedAudio is not int track || document.Selected is not { } segment) return;
+        var mix = segment.Tracks[track];
+        CommitMix(track, mix with { Muted = !mix.Muted });
+        BuildTrackHeaders();
+        RefreshProjectPanel();
+    }
+
+    private void ShowPreciseTrim()
+    {
+        if (selectedAudio != null || selectedElement != null || document.Selected is not { } segment) return;
+        var fields = new StackPanel { Width = 290, Spacing = 8 };
+        AddTrimFields(segment, fields);
+        new Flyout { Content = fields }.ShowAt(TimelineCommands);
+    }
+
+    private static void SetEditorTaskbarIdentity(nint hwnd)
+    {
+        var iid = typeof(WindowPropertyStore).GUID;
+        if (SHGetPropertyStoreForWindow(hwnd, in iid, out var store) < 0) return;
+        var key = new WindowPropertyKey { Format = new Guid("9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3"), Id = 5 };
+        var value = new WindowPropertyValue { Type = 31, Text = Marshal.StringToCoTaskMemUni("Reeled.ClipEditor") };
+        try
+        {
+            if (store.SetValue(in key, in value) >= 0) store.Commit();
+        }
+        finally { Marshal.FreeCoTaskMem(value.Text); }
+    }
+
+    [StructLayout(LayoutKind.Sequential, Pack = 4)]
+    private struct WindowPropertyKey { public Guid Format; public int Id; }
+
+    [StructLayout(LayoutKind.Explicit, Size = 24)]
+    private struct WindowPropertyValue
+    {
+        [FieldOffset(0)] public ushort Type;
+        [FieldOffset(8)] public nint Text;
+    }
+
+    [ComImport, Guid("886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface WindowPropertyStore
+    {
+        [PreserveSig] int GetCount(out uint count);
+        [PreserveSig] int GetAt(uint index, out WindowPropertyKey key);
+        [PreserveSig] int GetValue(in WindowPropertyKey key, out WindowPropertyValue value);
+        [PreserveSig] int SetValue(in WindowPropertyKey key, in WindowPropertyValue value);
+        [PreserveSig] int Commit();
+    }
+
+    [DllImport("shell32.dll")]
+    private static extern int SHGetPropertyStoreForWindow(nint hwnd, in Guid iid, [MarshalAs(UnmanagedType.Interface)] out WindowPropertyStore store);
+}

@@ -8,7 +8,7 @@ internal static class MediaProcess
     public static string Number(double value) => value.ToString("0.########", CultureInfo.InvariantCulture);
 
     public static async Task RunAsync(string executable, IEnumerable<string> args,
-        Func<Stream, Task> consume, CancellationToken ct)
+        Func<Stream, Task> consume, CancellationToken ct, string? workingDirectory = null)
     {
         ct.ThrowIfCancellationRequested();
         var info = new ProcessStartInfo(executable)
@@ -18,11 +18,14 @@ internal static class MediaProcess
             RedirectStandardOutput = true,
             RedirectStandardError = true
         };
+        if (workingDirectory != null) info.WorkingDirectory = workingDirectory;
         foreach (var arg in args) info.ArgumentList.Add(arg);
         using var process = Process.Start(info) ?? throw new IOException($"Could not start {executable}.");
         void Stop()
         {
-            try { process.Kill(entireProcessTree: true); }
+            // FFmpeg and ffprobe run directly. Walking the Windows process tree can
+            // throw an aggregate error into the UI's cancellation callback.
+            try { process.Kill(); }
             catch (InvalidOperationException) { }
             catch (System.ComponentModel.Win32Exception) { }
         }

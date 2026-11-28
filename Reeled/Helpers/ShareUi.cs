@@ -33,7 +33,8 @@ internal static class ShareUi
     /// <param name="range">The player's loop (start, length) when one is set, offered as "only this part".</param>
     public static async Task ShowAsync(GameClip clip, XamlRoot? root, ElementTheme theme, (TimeSpan Start, TimeSpan Length)? range = null,
         Action<(TimeSpan Start, TimeSpan Length)?, ShareDestination>? editBeforeSharing = null,
-        EditSequence? sequence = null, ExportOptions? export = null, ShareDestination? initialDestination = null)
+        EditSequence? sequence = null, ExportOptions? export = null, ShareDestination? initialDestination = null,
+        Action? editedExported = null)
     {
         if (root == null || IsOpen) return;
         var loc = Loc;
@@ -509,7 +510,19 @@ internal static class ShareUi
                 : UseRange() && range is { } part
                 ? new ShareRequest(clip, quality, Destination(), part.Start, part.Length)
                 : new ShareRequest(clip, quality, Destination());
-            Attach(service.Start(request));
+            var started = service.Start(request);
+            if (sequence != null && editedExported != null)
+            {
+                void OnFinished(ShareJob completed)
+                {
+                    if (!ReferenceEquals(completed, started)) return;
+                    service.JobFinished -= OnFinished;
+                    if (completed.Stage == ShareStage.Done) editedExported();
+                }
+                if (started.IsRunning) service.JobFinished += OnFinished;
+                else if (started.Stage == ShareStage.Done) editedExported();
+            }
+            Attach(started);
         };
         dialog.SecondaryButtonClick += (s, e) =>
         {

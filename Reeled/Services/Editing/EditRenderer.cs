@@ -10,7 +10,22 @@ namespace Reeled.Services.Editing;
 
 public sealed partial class EditRenderer
 {
-    private static string Ffmpeg => FfmpegLocator.Find() ?? throw new FileNotFoundException("FFmpeg was not found.");
+    internal static string Ffmpeg => FfmpegLocator.Find() ?? throw new FileNotFoundException("FFmpeg was not found.");
+
+    public async Task<TimeSpan> ProbeAudioDurationAsync(string path, CancellationToken ct = default)
+    {
+        var probe = Path.Combine(Path.GetDirectoryName(Ffmpeg)!, "ffprobe.exe");
+        if (!File.Exists(probe)) probe = "ffprobe.exe";
+        var json = await CaptureAsync(probe, ["-v", "error", "-select_streams", "a:0", "-show_entries",
+            "stream=duration:format=duration", "-of", "json", "-i", path], ct).ConfigureAwait(false);
+        using var document = JsonDocument.Parse(json);
+        var streams = document.RootElement.GetProperty("streams");
+        if (streams.GetArrayLength() == 0) throw new InvalidDataException("The file has no audio stream.");
+        double duration = Parse(Text(streams[0], "duration"));
+        if (duration <= 0) duration = Parse(Text(document.RootElement.GetProperty("format"), "duration"));
+        if (duration <= 0 || !double.IsFinite(duration)) throw new InvalidDataException("The audio file has no duration.");
+        return TimeSpan.FromSeconds(duration);
+    }
     private readonly Dictionary<(string, ExportContainer), ImmutableArray<VideoEncoder>> _encoders = new();
 
     public async Task<SourceMedia> ProbeAsync(string path, CancellationToken ct = default)
@@ -29,8 +44,17 @@ public sealed partial class EditRenderer
         {
             string? name = null;
             if (s.TryGetProperty("tags", out var tags))
-                name = Text(tags, "title") ?? Text(tags, "handler_name");
-            audio.Add(new SourceAudio(s.GetProperty("index").GetInt32(), name ?? $"Audio {audio.Count + 1}"));
+            {
+                name = Text(tags, "title");
+                if (string.IsNullOrWhiteSpace(name))
+                {
+                    var handler = Text(tags, "handler_name");
+                    if (handler is not null && !handler.Equals("SoundHandler", StringComparison.OrdinalIgnoreCase) &&
+                        !handler.Equals("SoundHandle", StringComparison.OrdinalIgnoreCase))
+                        name = handler;
+                }
+            }
+            audio.Add(new SourceAudio(s.GetProperty("index").GetInt32(), name?.Trim() ?? ""));
         }
         double duration = Parse(Text(doc.RootElement.GetProperty("format"), "duration"));
         if (duration <= 0) duration = streams.Max(s => Parse(Text(s, "duration")));

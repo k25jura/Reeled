@@ -35,16 +35,18 @@ public sealed partial class ClipEditorWindow
     private readonly SemaphoreSlim waveformDecoding = new(1);
     private const double TimelineOverscan = 120;
     private const double RulerHeight = 32, MomentsHeight = 18, FilmHeight = 48, AudioHeight = 32;
-    private const double FilmTop = RulerHeight + MomentsHeight;
+    private const double RulerBottom = RulerHeight + MomentsHeight;
     private bool snapTimeline = true;
     private EditSequence? snapSequence;
     private double[] snapPoints = [];
     private int[] audioLaneIndices = [];
-    private readonly Dictionary<Guid, int> elementLanes = new();
+    private readonly Dictionary<Guid, double> elementLanes = new();
+    private EditElement[] foregroundLanes = [], backgroundLanes = [], addedAudioLanes = [];
     private uint? timelineItemPointer;
     private int AudioLaneCount => audioLaneIndices.Length;
-    private double AdditionLaneTop => FilmTop + FilmHeight + AudioLaneCount * AudioHeight;
-    private double TimelineContentHeight => AdditionLaneTop + document.Sequence.Elements.Length * AudioHeight;
+    private double FilmTop => RulerBottom + foregroundLanes.Length * AudioHeight;
+    private double SourceAudioTop => FilmTop + FilmHeight + backgroundLanes.Length * AudioHeight;
+    private double TimelineContentHeight => SourceAudioTop + (AudioLaneCount + addedAudioLanes.Length) * AudioHeight;
 
     private sealed class TrackAppearance(string glyph, byte red, byte green, byte blue)
     {
@@ -92,8 +94,10 @@ public sealed partial class ClipEditorWindow
     {
         TrackHeaders.Children.Clear();
         if (document.Duration <= TimeSpan.Zero) return;
-        TrackHeaders.Children.Add(new Border { Height = FilmTop });
+        TrackHeaders.Children.Add(new Border { Height = RulerBottom });
+        foreach (var item in foregroundLanes) AddElementLabel(item);
         AddTrackLabel(L("VideoTrack"), FilmHeight, videoTrack);
+        foreach (var item in backgroundLanes) AddElementLabel(item);
         var segment = document.Selected;
         foreach (int index in audioLaneIndices)
         {
@@ -104,7 +108,9 @@ public sealed partial class ClipEditorWindow
                 AddTrackLabel(TrackName(withTrack, withTrack.Tracks[index].StreamIndex), AudioHeight, sourceAudioTrack);
             }
         }
-        foreach (var item in TimelineElements())
+        foreach (var item in addedAudioLanes) AddElementLabel(item);
+
+        void AddElementLabel(EditElement item) =>
             AddTrackLabel(L(item.Kind == ElementKind.Audio ? "AddedAudioTrack" : ElementLabel(item.Kind)), AudioHeight, AppearanceFor(item));
 
         void AddTrackLabel(string text, double height, TrackAppearance appearance)
@@ -123,18 +129,25 @@ public sealed partial class ClipEditorWindow
         audioLaneIndices = document.Sequence.Segments.SelectMany(segment => Enumerable.Range(0, segment.Tracks.Length)
             .Where(index => HasAudioTrack(segment, index))).Distinct().Order().ToArray();
         elementLanes.Clear();
-        int i = 0;
-        foreach (var item in TimelineElements()) elementLanes[item.Id] = i++;
-    }
+        var elements = document.Sequence.Elements;
+        foregroundLanes = [.. elements.Where(item => item.Kind != ElementKind.Audio && !item.BehindVideo).Reverse()];
+        backgroundLanes = [.. elements.Where(item => item.Kind != ElementKind.Audio && item.BehindVideo).Reverse()];
+        addedAudioLanes = [.. elements.Where(item => item.Kind == ElementKind.Audio)];
+        AddLanes(foregroundLanes, RulerBottom);
+        AddLanes(backgroundLanes, FilmTop + FilmHeight);
+        AddLanes(addedAudioLanes, SourceAudioTop + AudioLaneCount * AudioHeight);
 
-    private IEnumerable<EditElement> TimelineElements() => document.Sequence.Elements.Where(item => item.Kind != ElementKind.Audio)
-        .Reverse().Concat(document.Sequence.Elements.Where(item => item.Kind == ElementKind.Audio));
+        void AddLanes(EditElement[] lanes, double top)
+        {
+            for (int i = 0; i < lanes.Length; i++) elementLanes[lanes[i].Id] = top + i * AudioHeight;
+        }
+    }
 
     private FontIcon EffectsMark() => new() { Glyph = "\uE790", FontSize = 12,
         Foreground = Brush("AccentFillColorDefaultBrush"), HorizontalAlignment = HorizontalAlignment.Right,
         VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = false };
 
-    private double ElementLaneTop(EditElement item) => AdditionLaneTop + elementLanes[item.Id] * AudioHeight;
+    private double ElementLaneTop(EditElement item) => elementLanes[item.Id];
 
     private Grid TrackCaption(string name, TrackAppearance appearance)
     {
@@ -372,7 +385,7 @@ public sealed partial class ClipEditorWindow
     {
         var rawTime = TimelineTime(x, false);
         int index = document.At(rawTime);
-        int lane = (int)Math.Floor((y - FilmTop - FilmHeight) / AudioHeight);
+        int lane = (int)Math.Floor((y - SourceAudioTop) / AudioHeight);
         bool within = x >= 0 && x < document.Duration.TotalSeconds * scale;
         bool video = within && index >= 0 && !document.Sequence.Segments[index].VideoRemoved && y >= FilmTop && y < FilmTop + FilmHeight;
         int? audio = within && index >= 0 && lane >= 0 && lane < audioLaneIndices.Length &&
@@ -503,7 +516,7 @@ public sealed partial class ClipEditorWindow
         DrawRuler(left, right);
         DrawTrackLane(left, right, FilmTop, FilmHeight, videoTrack);
         for (int lane = 0; lane < AudioLaneCount; lane++)
-            DrawTrackLane(left, right, FilmTop + FilmHeight + lane * AudioHeight, AudioHeight, sourceAudioTrack);
+            DrawTrackLane(left, right, SourceAudioTop + lane * AudioHeight, AudioHeight, sourceAudioTrack);
 
         foreach (var moment in document.Moments(Bookmarks))
         {
@@ -583,7 +596,7 @@ public sealed partial class ClipEditorWindow
 
     private void DrawElementLanes(EditSequence sequence, double left, double right, List<Func<Task>> jobs, CancellationToken ct)
     {
-        foreach (var item in TimelineElements())
+        foreach (var item in sequence.Elements)
         {
             var appearance = AppearanceFor(item);
             double y = ElementLaneTop(item);
@@ -659,40 +672,11 @@ public sealed partial class ClipEditorWindow
             Describe(tile, name);
             BindTimelineItem(tile, () => item, y, selected,
                 () => SelectElement(item, scrollTrack: false, seekToElement: false),
-                edited => { document.PutElement(edited); FinishTimelineItemEdit(edited, false); });
+                edited => { document.PutElement(edited); FinishTimelineItemEdit(edited, false); }, allowLayerMove: true);
             tile.RightTapped += (_, e) =>
             {
-                var menu = new MenuFlyout();
-                var properties = new MenuFlyoutItem { Text = L("Properties"), Icon = new FontIcon { Glyph = "\uE713" } };
-                properties.Click += (_, _) => SelectElement(item, scrollTrack: false, seekToElement: false);
-                var remove = new MenuFlyoutItem { Text = L("Remove"), Icon = new FontIcon { Glyph = "\uE74D" },
-                    KeyboardAcceleratorTextOverride = "Del" };
-                remove.Click += (_, _) =>
-                {
-                    document.RemoveElement(item.Id);
-                    if (selectedElement == item.Id) selectedElement = null;
-                    RefreshEdit();
-                };
-                menu.Items.Add(properties);
-                var trim = new MenuFlyoutItem { Text = L("ApplyTrim"), Icon = new FontIcon { Glyph = "\uE78A" },
-                    KeyboardAcceleratorTextOverride = "Ctrl+T" };
-                trim.Click += (_, _) =>
-                {
-                    SelectElement(item, showPanel: false, scrollTrack: false, seekToElement: false);
-                    ShowPreciseTrim();
-                };
-                menu.Items.Add(trim);
-                if (item.Kind != ElementKind.Audio)
-                {
-                    foreach (bool front in new[] { true, false })
-                    {
-                        var order = new MenuFlyoutItem { Text = L(front ? "BringToFront" : "SendToBack") };
-                        order.Click += (_, _) => MoveVisualLayer(item.Id, front);
-                        menu.Items.Add(order);
-                    }
-                }
-                menu.Items.Add(remove);
-                menu.ShowAt(tile);
+                SelectElement(item, showPanel: false, scrollTrack: false, seekToElement: false);
+                ShowTimelineContextMenu(e.GetPosition(TimelineScroll));
                 e.Handled = true;
             };
             Place(tile, start, y);
@@ -716,7 +700,8 @@ public sealed partial class ClipEditorWindow
             Background = accent, CornerRadius = new CornerRadius(2), IsHitTestVisible = false }, x, y + 2);
     }
 
-    private void BindTimelineItem(Border tile, Func<EditElement> getItem, double y, bool canTrim, Action select, Action<EditElement> commit)
+    private void BindTimelineItem(Border tile, Func<EditElement> getItem, double y, bool canTrim, Action select, Action<EditElement> commit,
+        bool allowLayerMove = false)
     {
         EditElement? original = null;
         EditSequence? sequence = null;
@@ -724,6 +709,7 @@ public sealed partial class ClipEditorWindow
         double gestureScale = 0;
         TimelineEditEdge edge = TimelineEditEdge.Move;
         bool moved = false;
+        bool changingLayer = false;
 
         tile.PointerPressed += (_, e) =>
         {
@@ -733,7 +719,7 @@ public sealed partial class ClipEditorWindow
             sequence = document.Sequence;
             origin = point.Position;
             gestureScale = scale;
-            moved = false;
+            moved = changingLayer = false;
             timelineItemPointer = e.Pointer.PointerId;
             double grip = Math.Min(8, original.Length.TotalSeconds * scale / 3);
             edge = !canTrim ? TimelineEditEdge.Move : origin.X <= original.Start.TotalSeconds * scale + grip ? TimelineEditEdge.Start :
@@ -744,20 +730,32 @@ public sealed partial class ClipEditorWindow
         tile.PointerMoved += (_, e) =>
         {
             if (timelineItemPointer != e.Pointer.PointerId || original == null) return;
-            double dx = e.GetCurrentPoint(Lanes).Position.X - origin.X;
-            moved |= Math.Abs(dx) >= 4;
+            var point = e.GetCurrentPoint(Lanes).Position;
+            double dx = point.X - origin.X, dy = point.Y - origin.Y;
+            TrackMovement(dx, dy);
             if (moved)
             {
-                var proposed = WithKnownAudioDuration(original).WithTimelineTiming(EditTarget(original, dx, !AltHeld()), edge, document.Duration);
-                ShowDragPreview(proposed.Start.TotalSeconds * gestureScale, proposed.Length.TotalSeconds * gestureScale, y, AudioHeight - 2);
+                if (changingLayer)
+                {
+                    var (_, targetTop) = LayerDrop(original, y + AudioHeight / 2 + dy);
+                    ShowDragPreview(original.Start.TotalSeconds * gestureScale, original.Length.TotalSeconds * gestureScale, targetTop, AudioHeight - 2);
+                }
+                else
+                {
+                    var proposed = WithKnownAudioDuration(original).WithTimelineTiming(EditTarget(original, dx, !AltHeld()), edge, document.Duration);
+                    ShowDragPreview(proposed.Start.TotalSeconds * gestureScale, proposed.Length.TotalSeconds * gestureScale, y, AudioHeight - 2);
+                }
             }
             e.Handled = true;
         };
         tile.PointerReleased += async (_, e) =>
         {
             if (timelineItemPointer != e.Pointer.PointerId || original is not { } item) return;
-            double dx = e.GetCurrentPoint(Lanes).Position.X - origin.X;
-            bool dragged = moved || Math.Abs(dx) >= 4;
+            var point = e.GetCurrentPoint(Lanes).Position;
+            double dx = point.X - origin.X, dy = point.Y - origin.Y;
+            TrackMovement(dx, dy);
+            bool dragged = moved;
+            int layerDelta = changingLayer ? LayerDrop(item, y + AudioHeight / 2 + dy).Delta : 0;
             var expected = sequence;
             var target = EditTarget(item, dx, !AltHeld());
             var changedEdge = edge;
@@ -768,6 +766,11 @@ public sealed partial class ClipEditorWindow
             e.Handled = true;
             Play.Focus(FocusState.Pointer);
             if (!dragged) { select(); return; }
+            if (changingLayer)
+            {
+                if (ReferenceEquals(expected, document.Sequence)) MoveTimelineLayer(item, layerDelta);
+                return;
+            }
             // A legacy project may need to probe the original audio before an end trim can extend it.
             if (audioDuration != null) await audioDuration;
             if (closed || timelineItemPointer.HasValue || !ReferenceEquals(expected, document.Sequence)) return;
@@ -783,6 +786,15 @@ public sealed partial class ClipEditorWindow
             tile.ReleasePointerCapture(e.Pointer);
         };
         tile.Tapped += (_, e) => e.Handled = true;
+
+        void TrackMovement(double dx, double dy)
+        {
+            if (moved) return;
+            if (allowLayerMove && edge == TimelineEditEdge.Move && Math.Abs(dy) >= 7 && Math.Abs(dy) > Math.Abs(dx))
+                moved = changingLayer = true;
+            else if (Math.Abs(dx) >= 4 && (!allowLayerMove || edge != TimelineEditEdge.Move || Math.Abs(dx) >= Math.Abs(dy)))
+                moved = true;
+        }
 
         TimeSpan EditTarget(EditElement item, double dx, bool snap)
         {
@@ -806,6 +818,39 @@ public sealed partial class ClipEditorWindow
             DragPreview.Visibility = Visibility.Collapsed;
             if (!closed) ScheduleTimelineDraw();
         }
+    }
+
+    private (int Delta, double Top) LayerDrop(EditElement item, double y)
+    {
+        if (item.Kind == ElementKind.Audio)
+        {
+            var top = SourceAudioTop + AudioLaneCount * AudioHeight;
+            int current = Array.FindIndex(addedAudioLanes, layer => layer.Id == item.Id);
+            int target = Math.Clamp((int)Math.Floor((y - top) / AudioHeight), 0, addedAudioLanes.Length - 1);
+            return (target - current, top + target * AudioHeight);
+        }
+
+        int front = Array.FindIndex(foregroundLanes, layer => layer.Id == item.Id);
+        int currentSlot = front >= 0 ? front : foregroundLanes.Length + 1 + Array.FindIndex(backgroundLanes, layer => layer.Id == item.Id);
+        int targetSlot = y < FilmTop ? Math.Max(0, (int)Math.Floor((y - RulerBottom) / AudioHeight)) :
+            y < FilmTop + FilmHeight ? foregroundLanes.Length :
+            Math.Min(foregroundLanes.Length + backgroundLanes.Length,
+                foregroundLanes.Length + 1 + (int)Math.Floor((y - FilmTop - FilmHeight) / AudioHeight));
+        double targetTop = targetSlot <= foregroundLanes.Length ? RulerBottom + targetSlot * AudioHeight :
+            FilmTop + FilmHeight + (targetSlot - foregroundLanes.Length - 1) * AudioHeight;
+        return (targetSlot - currentSlot, targetTop);
+    }
+
+    private void MoveTimelineLayer(EditElement item, int delta)
+    {
+        if (!document.MoveElementLayer(item.Id, delta)) return;
+        selectedElement = item.Id;
+        selectedAudio = null;
+        transformSegment = null;
+        document.Select(-1);
+        if (item.Kind == ElementKind.Audio) RefreshView();
+        else RefreshEdit();
+        ScrollElementIntoView(item);
     }
 
     private void FinishTimelineItemEdit(EditElement item, bool detached)
@@ -915,7 +960,7 @@ public sealed partial class ClipEditorWindow
             int i = audioLaneIndices[lane];
             if (!HasAudioTrack(segment, i)) continue;
             var mix = segment.Tracks[i];
-            double y = FilmTop + FilmHeight + lane * AudioHeight;
+            double y = SourceAudioTop + lane * AudioHeight;
             var waveform = new Polyline
             {
                 Tag = (index, i),
@@ -998,7 +1043,7 @@ public sealed partial class ClipEditorWindow
     }
 
     private void ShowDragPreview(double x, double width, int tracks)
-        => ShowDragPreview(x, width, FilmTop, FilmHeight + tracks * AudioHeight);
+        => ShowDragPreview(x, width, FilmTop, FilmHeight + (backgroundLanes.Length == 0 ? tracks * AudioHeight : 0));
 
     private void ShowDragPreview(double x, double width, double y, double height)
     {

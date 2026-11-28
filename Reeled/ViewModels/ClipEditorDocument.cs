@@ -131,6 +131,30 @@ internal sealed class ClipEditorDocument
             Commit(Sequence with { Elements = layers.RemoveAt(current).Insert(layers.IndexOf(target), updated) }, Selection, Position);
     }
 
+    public bool MoveElementLayer(Guid id, int delta)
+    {
+        var item = Sequence.Elements.FirstOrDefault(item => item.Id == id);
+        if (item == null || delta == 0) return false;
+        bool audio = item.Kind == ElementKind.Audio;
+        // A null slot represents the main video track. Crossing it changes the render order as well.
+        var order = audio ? Sequence.Elements.Where(item => item.Kind == ElementKind.Audio).Cast<EditElement?>().ToList() :
+            [.. Sequence.Elements.Where(item => item.Kind != ElementKind.Audio && !item.BehindVideo).Reverse(), null,
+             .. Sequence.Elements.Where(item => item.Kind != ElementKind.Audio && item.BehindVideo).Reverse()];
+        int index = order.IndexOf(item);
+        int target = Math.Clamp(index + delta, 0, order.Count - 1);
+        if (target == index) return false;
+        order.RemoveAt(index);
+        order.Insert(target, item);
+
+        int main = order.IndexOf(null);
+        var replacement = audio ? order.OfType<EditElement>().ToArray() : order.Select((layer, i) =>
+            layer == null ? null : layer with { BehindVideo = i > main }).OfType<EditElement>().Reverse().ToArray();
+        int next = 0;
+        Commit(Sequence with { Elements = [.. Sequence.Elements.Select(existing =>
+            (existing.Kind == ElementKind.Audio) == audio ? replacement[next++] : existing)] }, Selection, Position);
+        return true;
+    }
+
     public EditElement EmbeddedAudio(int segmentIndex, int trackIndex)
     {
         var segment = Sequence.Segments[segmentIndex];

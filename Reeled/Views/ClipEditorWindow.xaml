@@ -150,8 +150,9 @@
                 <Grid.RenderTransform><CompositeTransform x:Name="TransportLayoutMotion"/></Grid.RenderTransform>
                 <Grid.ColumnDefinitions><ColumnDefinition Width="40"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="34"/><ColumnDefinition Width="40"/></Grid.ColumnDefinitions>
                 <Button x:Name="Play" Click="PlayClick" Height="32" HorizontalAlignment="Stretch" Padding="0"><FontIcon x:Name="PlayIcon" Glyph="&#xE768;" FontSize="16"/></Button>
-                <TextBlock Grid.Column="1" x:Name="Clock" VerticalAlignment="Center" FontSize="13" TextTrimming="CharacterEllipsis" Typography.NumeralAlignment="Tabular"/>
-                <controls:SeekBar Grid.Column="2" x:Name="Seek" VerticalAlignment="Center"/>
+                <TextBlock Grid.Column="1" x:Name="Clock" VerticalAlignment="Center" FontFamily="Segoe UI" FontSize="13"
+                           TextAlignment="Center" TextTrimming="CharacterEllipsis" Typography.NumeralAlignment="Tabular"/>
+                <controls:SeekBar Grid.Column="2" x:Name="Seek" VerticalAlignment="Center" Margin="-8,0,-8,0"/>
                 <Button Grid.Column="3" x:Name="PreviewResolution" Click="ShowPreviewResolutions"
                         Style="{StaticResource EditorActionButtonStyle}"><FontIcon Glyph="&#xE7F4;" FontSize="14"/></Button>
                 <Button Grid.Column="4" x:Name="FullscreenButton" Click="FullscreenClick" Height="32" HorizontalAlignment="Stretch" Padding="0"><FontIcon x:Name="FullscreenIcon" Glyph="&#xE740;" FontSize="14"/></Button>

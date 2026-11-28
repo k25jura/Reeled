@@ -214,70 +214,37 @@ public sealed partial class ClipEditorWindow
         return picker;
     }
 
-    private async Task ShowAddMediaAsync()
+    private void ShowAddMedia(FrameworkElement anchor)
     {
-        if (loading || projectDialogOpen || Root.XamlRoot == null) return;
+        if (loading || projectDialogOpen || !anchor.IsLoaded) return;
+        var menu = new MenuFlyout { Placement = FlyoutPlacementMode.RightEdgeAlignedTop };
+        AddEditorMenuItem(menu, "VideoTrack", "\uE714", () => _ = PickMediaAsync(primary: true));
+        AddEditorMenuItem(menu, "OverlayMedia", "\uE8B2", () => _ = PickMediaAsync(primary: false));
+        AddEditorMenuItem(menu, "Text", "\uE8D2", () => AddElement(ElementKind.Text, L("DefaultText"), TimeSpan.FromSeconds(4)));
+        menu.ShowAt(anchor);
+    }
+
+    private async Task PickMediaAsync(bool primary)
+    {
+        if (projectDialogOpen || closed) return;
         projectDialogOpen = true;
         try
         {
-            var choices = new Grid { ColumnSpacing = 10, RowSpacing = 10 };
-            for (int i = 0; i < 2; i++)
-            {
-                choices.ColumnDefinitions.Add(new ColumnDefinition());
-                choices.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-            }
-            choices.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-            var content = new StackPanel { Spacing = 10, Children = { choices } };
-            var dialog = new ContentDialog { XamlRoot = Root.XamlRoot, RequestedTheme = Root.ActualTheme,
-                Title = L("AddMedia"), Content = content, CloseButtonText = loc["Common_Cancel"] };
-            Func<Task>? chosen = null;
-            void AddChoice(int index, string key, string glyph, bool enabled, Func<Task> action)
-            {
-                var button = new Button { Content = new StackPanel
-                    {
-                        Spacing = 7, HorizontalAlignment = HorizontalAlignment.Center,
-                        Children = { new FontIcon { Glyph = glyph, FontSize = 20 },
-                            new TextBlock { Text = L(key), TextAlignment = TextAlignment.Center, TextWrapping = TextWrapping.Wrap } }
-                    }, IsEnabled = enabled, MinHeight = 74, Padding = new Thickness(12), HorizontalAlignment = HorizontalAlignment.Stretch,
-                    HorizontalContentAlignment = HorizontalAlignment.Center };
-                Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(button, L(key));
-                Grid.SetRow(button, index / 2);
-                Grid.SetColumn(button, index % 2);
-                if (index == 4) Grid.SetColumnSpan(button, 2);
-                button.Click += (_, _) => { chosen = action; dialog.Hide(); };
-                choices.Children.Add(button);
-            }
-            AddChoice(0, "VideoTrack", "\uE714", true,
-                async () => await AppendFiles(await ProjectPicker(PathUtil.VideoExtensions).PickMultipleFilesAsync()));
-            AddChoice(1, "Audio", "\uE189", true, () => AddElementFilesAsync(ElementKind.Audio));
-            AddChoice(2, "Image", "\uEB9F", true, () => AddElementFilesAsync(ElementKind.Image));
-            AddChoice(3, "Text", "\uE8D2", true, () =>
-            {
-                AddElement(ElementKind.Text, L("DefaultText"), TimeSpan.FromSeconds(4));
-                return Task.CompletedTask;
-            });
-            AddChoice(4, "VideoOverlay", "\uE8B2", true, () => AddElementFilesAsync(ElementKind.Video));
-            await dialog.ShowSafeAsync();
-            if (chosen != null && !closed) await chosen();
-        }
-        catch (Exception ex) { if (!closed) Status.Text = ex.Message; }
-        finally { projectDialogOpen = false; }
-    }
-
-    private async Task AddElementFilesAsync(ElementKind kind)
-    {
-        try
-        {
-            var extensions = kind switch
-            {
-                ElementKind.Audio => AudioExtensions,
-                ElementKind.Video => [.. PathUtil.VideoExtensions, ".gif"],
-                _ => ImageExtensions
-            };
+            var extensions = primary ? PathUtil.VideoExtensions : PathUtil.VideoExtensions
+                .Concat(AudioExtensions).Concat(ImageExtensions).Append(".gif").Distinct(StringComparer.OrdinalIgnoreCase);
             var files = await ProjectPicker(extensions).PickMultipleFilesAsync();
+            if (closed) return;
+            if (primary)
+            {
+                await AppendFiles(files);
+                return;
+            }
             foreach (var file in files)
             {
                 if (closed) return;
+                var extension = Path.GetExtension(file.Path);
+                var kind = AudioExtensions.Contains(extension, StringComparer.OrdinalIgnoreCase) ? ElementKind.Audio :
+                    ImageExtensions.Contains(extension, StringComparer.OrdinalIgnoreCase) ? ElementKind.Image : ElementKind.Video;
                 var media = kind == ElementKind.Video ? await renderer.ProbeAsync(file.Path, lifetime.Token) : null;
                 var duration = kind == ElementKind.Audio ? await renderer.ProbeAudioDurationAsync(file.Path, lifetime.Token)
                     : media?.Duration ?? TimeSpan.FromSeconds(4);
@@ -285,6 +252,7 @@ public sealed partial class ClipEditorWindow
             }
         }
         catch (Exception ex) { if (!closed) Status.Text = ex.Message; }
+        finally { projectDialogOpen = false; }
     }
 
     private void AddElement(ElementKind kind, string value, TimeSpan duration, SourceMedia? media = null)

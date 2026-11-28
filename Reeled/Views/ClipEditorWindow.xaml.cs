@@ -312,7 +312,7 @@ public sealed partial class ClipEditorWindow : Window
         Status.Text = string.Join(Environment.NewLine, failures);
     }
 
-    private async void AddClick(object sender, RoutedEventArgs e) => await ShowAddMediaAsync();
+    private void AddClick(object sender, RoutedEventArgs e) => ShowAddMedia(sender as FrameworkElement ?? Add);
 
     private Task AppendFiles(IEnumerable<StorageFile> files)
     {

@@ -3,11 +3,13 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Animation;
 using Microsoft.UI.Xaml.Media.Imaging;
 using Reeled.Helpers;
 using Reeled.Models.Editing;
 using Reeled.Services;
+using Windows.Foundation;
 
 namespace Reeled.Views;
 
@@ -307,36 +309,82 @@ public sealed partial class ClipEditorWindow
 
     private void TimelineContextMenu(object sender, RightTappedRoutedEventArgs e)
     {
-        if (document.Sequence.Segments.IsEmpty) return;
         var point = e.GetPosition(Lanes);
         SelectLane(point.X, point.Y);
         if (document.Selected == null) return;
-        var menu = new MenuFlyout();
-        void AddItem(string key, string glyph, string shortcut, Action action)
-        {
-            var item = new MenuFlyoutItem { Text = L(key), Icon = new FontIcon { Glyph = glyph },
-                KeyboardAcceleratorTextOverride = shortcut };
-            item.Click += (_, _) => action();
-            menu.Items.Add(item);
-        }
-        AddItem(linkedSelection ? "Unlink" : "Link", "\uE71B", "Ctrl+L", ToggleLinkedSelection);
-        if (selectedAudio is null || linkedSelection)
-        {
-            AddItem("Split", "\uE8C6", "C", () => SplitClick(this, new RoutedEventArgs()));
-        }
-        AddItem(selectedAudio.HasValue ? "RemoveAudio" : "Remove", "\uE74D", "Del", () => RemoveClick(this, new RoutedEventArgs()));
-        if (!selectedAudio.HasValue && linkedSelection)
-            AddItem("RemoveVideoOnly", "\uE714", "", () =>
-            {
-                document.RemoveMediaPart(null);
-                transformSegment = null;
-                RefreshEdit();
-            });
-        if (selectedAudio is int track && document.Selected is { } segment)
-            AddItem(segment.Tracks[track].Muted ? "Unmute" : "Mute", "\uE74F", "M", ToggleSelectedMute);
-        AddItem("ApplyTrim", "\uE78A", "Ctrl+T", ShowPreciseTrim);
-        menu.ShowAt(Lanes, new FlyoutShowOptions { Position = point });
+        ShowTimelineContextMenu(e.GetPosition(TimelineScroll));
         e.Handled = true;
+    }
+
+    private MenuFlyoutItem AddEditorMenuItem(MenuFlyout menu, string key, string glyph, Action action, string shortcut = "")
+    {
+        var item = new MenuFlyoutItem
+        {
+            Text = L(key), Icon = new FontIcon { Glyph = glyph }, KeyboardAcceleratorTextOverride = shortcut,
+            Padding = new Thickness(11, 8, 11, 8), VerticalContentAlignment = VerticalAlignment.Center
+        };
+        if (shortcut.Length > 0)
+        {
+            item.Loaded += (_, _) =>
+            {
+                if (VisualTreeHelper.GetChildrenCount(item) == 0 ||
+                    VisualTreeHelper.GetChild(item, 0) is not FrameworkElement template ||
+                    template.FindName("KeyboardAcceleratorTextBlock") is not TextBlock hint) return;
+                hint.FontFamily = item.FontFamily;
+                hint.FontSize = item.FontSize;
+            };
+        }
+        item.Click += (_, _) => action();
+        menu.Items.Add(item);
+        return item;
+    }
+
+    private void ShowTimelineContextMenu(Point position)
+    {
+        var element = SelectedElement();
+        var menu = new MenuFlyout();
+        AddEditorMenuItem(menu, "Properties", "\uE713", () =>
+        {
+            ShowProjectPanel(true);
+            SelectProjectTab(0);
+            RefreshProjectPanel();
+        });
+        AddEditorMenuItem(menu, "ApplyTrim", "\uE78A", () =>
+            ShowPreciseTrim(TimelineScroll, position), "Ctrl+T");
+        menu.Items.Add(new MenuFlyoutSeparator());
+
+        if (element != null)
+        {
+            var up = LayerDrop(element, 0);
+            var down = LayerDrop(element, TimelineContentHeight);
+            AddEditorMenuItem(menu, "LayerUp", "\uE74A", () => MoveTimelineLayer(element, -1)).IsEnabled = up.Delta < 0;
+            AddEditorMenuItem(menu, "LayerDown", "\uE74B", () => MoveTimelineLayer(element, 1)).IsEnabled = down.Delta > 0;
+            if (element.Kind == ElementKind.Audio)
+                AddEditorMenuItem(menu, element.AudioMuted ? "Unmute" : "Mute", "\uE74F", ToggleSelectedMute, "M");
+            else
+            {
+                AddEditorMenuItem(menu, "BringToFront", "\uE74A", () => MoveVisualLayer(element.Id, true));
+                AddEditorMenuItem(menu, "SendToBack", "\uE74B", () => MoveVisualLayer(element.Id, false));
+            }
+        }
+        else
+        {
+            AddEditorMenuItem(menu, linkedSelection ? "Unlink" : "Link", "\uE71B", ToggleLinkedSelection, "Ctrl+L");
+            if (selectedAudio is null || linkedSelection)
+                AddEditorMenuItem(menu, "Split", "\uE8C6", () => SplitClick(this, new RoutedEventArgs()), "C");
+            if (selectedAudio is int track && document.Selected is { } segment)
+                AddEditorMenuItem(menu, segment.Tracks[track].Muted ? "Unmute" : "Mute", "\uE74F", ToggleSelectedMute, "M");
+            if (!selectedAudio.HasValue && linkedSelection)
+                AddEditorMenuItem(menu, "RemoveVideoOnly", "\uE714", () =>
+                {
+                    document.RemoveMediaPart(null);
+                    transformSegment = null;
+                    RefreshEdit();
+                });
+        }
+        AddEditorMenuItem(menu, selectedAudio.HasValue ? "RemoveAudio" : "Remove", "\uE74D",
+            () => RemoveClick(this, new RoutedEventArgs()), "Del");
+        menu.ShowAt(TimelineScroll, new FlyoutShowOptions { Position = position });
     }
 
     private string ShortcutTip(string key, string keys) => $"{L(key)} ({keys})";
@@ -356,9 +404,20 @@ public sealed partial class ClipEditorWindow
         RefreshProjectPanel();
     }
 
-    private void ShowPreciseTrim() => ShowPreciseTrim(TimelineCommands);
+    private void ShowPreciseTrim()
+    {
+        var element = SelectedElement();
+        if (element == null && document.Selected == null) return;
+        double start = element?.Start.TotalSeconds ?? document.StartOf(document.Selection).TotalSeconds;
+        double top = element != null ? ElementLaneTop(element) : selectedAudio is int track ?
+            SourceAudioTop + Math.Max(0, Array.IndexOf(audioLaneIndices, track)) * AudioHeight : FilmTop;
+        var point = new Point(
+            Math.Clamp(start * scale - TimelineScroll.HorizontalOffset, 0, TimelineViewportWidth),
+            Math.Clamp(top - TimelineScroll.VerticalOffset, 0, TimelineScroll.ViewportHeight));
+        ShowPreciseTrim(TimelineScroll, point);
+    }
 
-    private async void ShowPreciseTrim(FrameworkElement anchor)
+    private async void ShowPreciseTrim(FrameworkElement anchor, Point? position = null)
     {
         var element = SelectedElement();
         int selection = document.Selection;
@@ -370,7 +429,8 @@ public sealed partial class ClipEditorWindow
         if (element is { Kind: ElementKind.Audio } audio && audio.AudioSourceDuration == null)
         {
             var duration = await AudioDurationAsync(audio);
-            if (closed || SelectedElement()?.Id != audio.Id) return;
+            if (closed || selection != document.Selection || track != selectedAudio ||
+                (track == null && SelectedElement()?.Id != audio.Id)) return;
             if (duration.HasValue) element = audio with { AudioSourceDuration = duration };
         }
 
@@ -405,9 +465,12 @@ public sealed partial class ClipEditorWindow
             }
         }
         else if (segment != null) AddTrimFields(segment, fields);
-        var flyout = new Flyout { Content = fields };
+        var flyout = new Flyout { Content = fields, Placement = FlyoutPlacementMode.TopEdgeAlignedLeft };
         flyout.Closed += (_, _) => { if (detached && !closed) RefreshProjectPanel(); };
-        flyout.ShowAt(anchor.IsLoaded ? anchor : TimelineCommands);
+        if (!anchor.IsLoaded) return;
+        if (position is Point point)
+            flyout.ShowAt(anchor, new FlyoutShowOptions { Position = point, Placement = flyout.Placement });
+        else flyout.ShowAt(anchor);
     }
 
     private static void SetEditorTaskbarIdentity(nint hwnd)

@@ -685,6 +685,7 @@ public sealed partial class ClipEditorWindow : Window
         {
             if (!closed && !request.IsCancellationRequested)
             {
+                Log.Error($"Preparing editor preview at {position}", ex);
                 playWhenReady = false;
                 Status.Text = L("PreviewFailed") + " " + ex.Message;
                 UpdateTransport();

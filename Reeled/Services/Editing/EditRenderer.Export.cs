@@ -47,8 +47,11 @@ public sealed partial class EditRenderer
             Directory.CreateDirectory(working);
             var args = new List<string> { "-nostdin", "-hide_banner", "-v", "error", "-y", "-filter_complex_threads", "2" };
             foreach (var segment in sequence.Segments)
-                args.AddRange(["-ss", Number(segment.In.TotalSeconds), "-t", Number(segment.SourceDuration.TotalSeconds),
+            {
+                var preroll = VideoReadPreroll(segment);
+                args.AddRange(["-ss", Number((segment.In - preroll).TotalSeconds), "-t", Number((segment.SourceDuration + preroll).TotalSeconds),
                     "-threads", "2", "-i", Path.GetFullPath(segment.Source.Path)]);
+            }
             bool soloAddedAudio = sequence.HasSoloedAddedAudio;
             var timelineDuration = sequence.Duration;
             var elements = sequence.Elements.Where(item => item.Start < timelineDuration &&
@@ -246,14 +249,15 @@ public sealed partial class EditRenderer
         {
             var s = segments[i];
             string duration = Number(s.Duration.TotalSeconds);
+            string preroll = Number(VideoReadPreroll(s).TotalSeconds);
             double scale = Math.Min((double)width / s.Source.Width, (double)height / s.Source.Height);
             var fx = s.Effects;
             string filters = VideoFilters(fx, s.VideoEffects);
-            string video = $"[{i}:{s.Source.VideoStreamIndex}]setpts=(PTS-STARTPTS)/{Number(s.PlaybackRate)}," +
+            string video = $"[{i}:{s.Source.VideoStreamIndex}]settb=AVTB,setpts=(PTS-{preroll}/TB)/{Number(s.PlaybackRate)}," +
                 $"scale={Even(s.Source.Width * scale * fx.Scale * fx.ScaleX)}:{Even(s.Source.Height * scale * fx.Scale * fx.ScaleY)}," +
-                $"setsar=1,format=yuv420p{filters}," +
-                (s.InterpolateFrames ? $"framerate=fps={fps}:interp_start=0:interp_end=255," : $"fps={fps},") +
-                $"tpad=stop_mode=clone:stop_duration={duration},trim=duration={duration},settb=AVTB{baseFormat}";
+                $"setsar=1,format=yuv420p{filters},tpad=stop_mode=clone:stop=-1," +
+                (s.InterpolateFrames ? $"framerate=fps={fps}:interp_start=0:interp_end=255," : "") +
+                $"fps={fps}:start_time=0,trim=duration={duration},settb=AVTB{baseFormat}";
             if (s.VideoRemoved)
                 graph.Add($"color=c={baseColor}:s={width}x{height}:r={fps}:d={duration}{baseFormat}[v{i}]");
             else if (fx.Scale == 1 && fx.X == 0 && fx.Y == 0 && fx.ScaleX == 1 && fx.ScaleY == 1 && fx.Rotation == 0)
@@ -272,12 +276,16 @@ public sealed partial class EditRenderer
             foreach (var t in active)
             {
                 string label = $"[a{i}_{t.StreamIndex}]";
-                graph.Add($"[{i}:{t.StreamIndex}]aresample=48000:async=1:first_pts=0{AudioSpeed(s.PlaybackRate, s.PreservePitch)},aformat=sample_fmts=fltp:channel_layouts=stereo," +
+                graph.Add($"[{i}:{t.StreamIndex}]atrim=start={preroll},asetpts=PTS-STARTPTS,aresample=48000:async=1:first_pts=0{AudioSpeed(s.PlaybackRate, s.PreservePitch)},aformat=sample_fmts=fltp:channel_layouts=stereo," +
                     $"volume={Number(t.Gain)}{AudioFilters(t.AudioEffects)},apad,atrim=duration={duration}{label}");
                 tracks.Append(label);
             }
             if (active.Length == 0) graph.Add($"anullsrc=r=48000:cl=stereo,atrim=duration={duration}[a{i}]");
-            else graph.Add($"{tracks}amix=inputs={active.Length}:normalize=0[a{i}]");
+            else
+            {
+                graph.Add($"anullsrc=r=48000:cl=stereo,atrim=duration={duration}[silence{i}]");
+                graph.Add($"[silence{i}]{tracks}amix=inputs={active.Length + 1}:duration=first:normalize=0[a{i}]");
+            }
             inputs.Append($"[v{i}][a{i}]");
         }
         int partCount = segments.Length;
@@ -363,6 +371,14 @@ public sealed partial class EditRenderer
         }
     }
 
+    private static TimeSpan VideoReadPreroll(EditSegment segment)
+    {
+        // Accurate input seeking skips the frame that already covers an in-point between frames.
+        // Keep enough of the source to seed the decoder and the blend filter, including at the last frame.
+        var history = TimeSpan.FromSeconds((segment.InterpolateFrames ? 3 : 2) / segment.Source.FrameRate);
+        return history < segment.In ? history : segment.In;
+    }
+
     private static string AudioSpeed(double rate, bool preservePitch)
     {
         if (rate == 1) return "";
@@ -385,7 +401,7 @@ public sealed partial class EditRenderer
         if (o.IsPreviewBuffer)
         {
             // Intra frames allow a cached block to start at any frame. PCM has no encoder delay at joins.
-            args.AddRange(["-c:v", "libx264", "-preset", "ultrafast", "-tune", "zerolatency", "-g", "1",
+            args.AddRange(["-c:v", "libx264", "-pix_fmt", "yuv420p", "-preset", "ultrafast", "-tune", "zerolatency", "-g", "1",
                 "-crf", Number(o.Quality), "-threads:v", "4", "-r", Number(o.FrameRate),
                 "-c:a", "pcm_s16le", "-ar", PreviewSamples.AudioRate.ToString(System.Globalization.CultureInfo.InvariantCulture),
                 "-ac", "2", "-f", "avi"]);

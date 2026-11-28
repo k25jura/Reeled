@@ -35,26 +35,13 @@ public sealed partial class ClipEditorWindow
 
     private void BuildSettingsTabs()
     {
-        SettingsTabs.Children.Clear();
+
         SettingsSave.Content = L("SaveProjectShort");
         SettingsSaveAs.Content = L("SaveProjectAsShort");
         Describe(SettingsSave, ShortcutTip("SaveProject", "Ctrl+S"));
         Describe(SettingsSaveAs, ShortcutTip("SaveProjectAs", "Ctrl+Shift+S"));
-        Add(L("ProjectSettings"), 0);
-        Add(loc["Export_Title"], 1);
-
-        void Add(string name, int page)
-        {
-            var tab = new ToggleButton
-            {
-                Content = new TextBlock { Text = name, TextWrapping = TextWrapping.Wrap, TextAlignment = TextAlignment.Center },
-                IsChecked = settingsPage == page, HorizontalAlignment = HorizontalAlignment.Stretch, Padding = new Thickness(6, 4, 6, 4)
-            };
-            Describe(tab, name);
-            tab.Click += (_, _) => { ShowSettingsPanel(true, page); tab.IsChecked = settingsPage == page; };
-            Grid.SetColumn(tab, page);
-            SettingsTabs.Children.Add(tab);
-        }
+        BuildEditorTabs(SettingsTabs, [L("ProjectSettings"), loc["Export_Title"]], settingsPage,
+            page => ShowSettingsPanel(true, page));
     }
 
     private void ApplySettingsLayout()
@@ -135,7 +122,7 @@ public sealed partial class ClipEditorWindow
         frameInfo.Foreground = Brush("TextFillColorSecondaryBrush");
         frameInfo.Visibility = custom ? Visibility.Collapsed : Visibility.Visible;
         fields.Children.Add(frameInfo);
-        var dimensions = new StackPanel { Spacing = 5, Visibility = custom ? Visibility.Visible : Visibility.Collapsed, Opacity = custom ? 1 : 0 };
+        var dimensions = new StackPanel { Spacing = 8, Tag = fields.Tag, Visibility = custom ? Visibility.Visible : Visibility.Collapsed, Opacity = custom ? 1 : 0 };
         ClipAnimatedBody(dimensions);
         fields.Children.Add(dimensions);
         int customWidth = Math.Clamp(2 * (effectiveWidth / 2), 2, 7680);
@@ -291,7 +278,7 @@ public sealed partial class ClipEditorWindow
         projectFrame.Foreground = Brush("TextFillColorSecondaryBrush");
         projectFrame.Visibility = exportDraft.CustomFrame ? Visibility.Collapsed : Visibility.Visible;
         output.Children.Add(projectFrame);
-        var custom = new StackPanel { Spacing = 5, Visibility = exportDraft.CustomFrame ? Visibility.Visible : Visibility.Collapsed,
+        var custom = new StackPanel { Spacing = 8, Tag = output.Tag, Visibility = exportDraft.CustomFrame ? Visibility.Visible : Visibility.Collapsed,
             Opacity = exportDraft.CustomFrame ? 1 : 0 };
         ClipAnimatedBody(custom);
         output.Children.Add(custom);
@@ -317,7 +304,7 @@ public sealed partial class ClipEditorWindow
             _ => 0
         } : 0);
         AddParameter(encoding, loc["Export_RateControl"], mode, 124);
-        var rateRows = Enumerable.Range(0, 3).Select(_ => new StackPanel()).ToArray();
+        var rateRows = Enumerable.Range(0, 3).Select(_ => new StackPanel { Spacing = 6, Tag = encoding.Tag }).ToArray();
         foreach (var row in rateRows) encoding.Children.Add(row);
         var quality = Parameter(rateRows[0], "ExportQuality", exportDraft.Quality ?? 23, 0, 51,
             value => exportDraft.Quality = Math.Round(value));

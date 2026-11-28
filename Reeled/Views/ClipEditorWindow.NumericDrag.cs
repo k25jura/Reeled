@@ -22,8 +22,6 @@ public sealed partial class ClipEditorWindow
         var hwnd = WindowNative.GetWindowHandle(this);
         CursorHelper.SetElementCursor(surface, InputSystemCursor.Create(InputSystemCursorShape.SizeWestEast));
         ToolTipService.SetToolTip(surface, L("DragOrTypeNumber"));
-        input.GotFocus += (_, _) => surface.IsHitTestVisible = false;
-        input.LostFocus += (_, _) => surface.IsHitTestVisible = true;
 
         surface.PointerPressed += (_, e) =>
         {

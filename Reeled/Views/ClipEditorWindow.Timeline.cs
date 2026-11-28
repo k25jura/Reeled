@@ -162,7 +162,7 @@ public sealed partial class ClipEditorWindow
             var start = isStart ? time : active.In;
             var end = isStart ? active.Out : time;
             if (end <= start) return null;
-            if (document.Trim(start, end)) RefreshEdit();
+            if (document.Trim(start, end)) RefreshEdit(refreshInspector: false);
             return (isStart ? start : end).TotalSeconds;
         }
     }
@@ -674,6 +674,14 @@ public sealed partial class ClipEditorWindow
                     RefreshEdit();
                 };
                 menu.Items.Add(properties);
+                var trim = new MenuFlyoutItem { Text = L("ApplyTrim"), Icon = new FontIcon { Glyph = "\uE78A" },
+                    KeyboardAcceleratorTextOverride = "Ctrl+T" };
+                trim.Click += (_, _) =>
+                {
+                    SelectElement(item, showPanel: false, scrollTrack: false, seekToElement: false);
+                    ShowPreciseTrim();
+                };
+                menu.Items.Add(trim);
                 if (item.Kind != ElementKind.Audio)
                 {
                     foreach (bool front in new[] { true, false })

@@ -15,19 +15,21 @@ namespace Reeled.Views;
 public sealed partial class ClipEditorWindow
 {
     private readonly Dictionary<string, bool> inspectorExpansion = new();
+    private readonly Dictionary<(object Section, string Parameter), NumberHistory> numericHistory = new();
 
     private sealed record InspectorGroup(StackPanel Fields, StackPanel Actions);
 
-    private InspectorGroup InspectorSection(StackPanel parent, string title, string glyph, bool expanded = true, string? key = null)
+    private InspectorGroup InspectorSection(StackPanel parent, string title, string glyph, bool expanded = true,
+        string? key = null, bool collapsible = true)
     {
         key ??= title;
-        expanded = inspectorExpansion.GetValueOrDefault(key, expanded);
-        var header = new Grid { ColumnSpacing = 2, Padding = new Thickness(3) };
+        expanded = collapsible && inspectorExpansion.GetValueOrDefault(key, expanded);
+        var header = new Grid { ColumnSpacing = 6, Padding = new Thickness(6, 4, 6, 4) };
         header.ColumnDefinitions.Add(new ColumnDefinition());
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
+        var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 3, VerticalAlignment = VerticalAlignment.Center };
         var chevron = new FontIcon { FontSize = 9, Glyph = expanded ? "\uE70D" : "\uE76C" };
-        var titleRow = new Grid { ColumnSpacing = 5 };
+        var titleRow = new Grid { ColumnSpacing = 6 };
         titleRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         titleRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         titleRow.ColumnDefinitions.Add(new ColumnDefinition());
@@ -40,15 +42,27 @@ public sealed partial class ClipEditorWindow
         titleRow.Children.Add(icon);
         titleRow.Children.Add(heading);
         var toggle = new Button { Style = (Style)Application.Current.Resources["SubtleButtonStyle"],
-            Content = titleRow, Padding = new Thickness(5, 3, 5, 3),
+            Padding = new Thickness(4, 3, 4, 3), MinHeight = 30,
             HorizontalContentAlignment = HorizontalAlignment.Stretch, HorizontalAlignment = HorizontalAlignment.Stretch,
             Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent), BorderThickness = new Thickness(0) };
         AutomationProperties.SetName(toggle, title);
         AutomationProperties.SetHelpText(toggle, loc[expanded ? "FolderMenu_Collapse" : "FolderMenu_Expand"]);
         Grid.SetColumn(actions, 1);
-        header.Children.Add(toggle);
+        if (collapsible)
+        {
+            toggle.Content = titleRow;
+            header.Children.Add(toggle);
+        }
+        else
+        {
+            chevron.Opacity = 0;
+            titleRow.Margin = new Thickness(4, 0, 0, 0);
+            titleRow.VerticalAlignment = VerticalAlignment.Center;
+            header.Children.Add(titleRow);
+        }
         header.Children.Add(actions);
-        var fields = new StackPanel { Spacing = 5, Padding = new Thickness(8, 5, 8, 8),
+        var fields = new StackPanel { Spacing = 8, Padding = new Thickness(10, 2, 10, 10),
+            Tag = ReferenceEquals(parent, ProjectContent) ? ItemHistoryScope(key) : ("settings", key),
             Visibility = expanded ? Visibility.Visible : Visibility.Collapsed, Opacity = expanded ? 1 : 0 };
         ClipAnimatedBody(fields);
         toggle.Click += (_, _) =>
@@ -95,9 +109,15 @@ public sealed partial class ClipEditorWindow
 
     private void AddParameter(StackPanel fields, string name, FrameworkElement control, double width = 116, bool subValue = false)
     {
-        var row = new Grid { ColumnSpacing = 6 };
+        var row = new Grid { ColumnSpacing = 10, MinHeight = 30 };
         row.ColumnDefinitions.Add(new ColumnDefinition());
-        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(width) });
+        var valueColumn = new ColumnDefinition { Width = new GridLength(width) };
+        row.ColumnDefinitions.Add(valueColumn);
+        row.SizeChanged += (_, e) =>
+        {
+            var next = Math.Min(width, e.NewSize.Width * .53);
+            if (Math.Abs(valueColumn.Width.Value - next) > .5) valueColumn.Width = new GridLength(next);
+        };
         row.Children.Add(new TextBlock { Text = name, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center,
             Margin = subValue ? new Thickness(9, 0, 0, 0) : new Thickness(0) });
         control.HorizontalAlignment = HorizontalAlignment.Stretch;
@@ -107,7 +127,17 @@ public sealed partial class ClipEditorWindow
         fields.Children.Add(row);
     }
 
-    private sealed class InspectorNumber(TextBox input, double initial, double min, double max, Func<double, double?>? apply)
+    private object ItemHistoryScope(string section) => selectedElement is Guid id ? (section, id) :
+        (section, document.Selection, document.Selected?.Source.Path, selectedAudio);
+
+    private sealed class NumberHistory
+    {
+        public double? Current;
+        public double? Previous;
+    }
+
+    private sealed class InspectorNumber(TextBox input, double initial, double min, double max, Func<double, double?>? apply,
+        NumberHistory history)
     {
         private double committed = initial;
         private string formatted = input.Text;
@@ -125,13 +155,23 @@ public sealed partial class ClipEditorWindow
         public void Set(double value)
         {
             committed = value;
-            Reset();
+            RevertDraft();
         }
 
-        public void Reset()
+        public void RevertDraft()
         {
             input.ClearValue(Control.BorderBrushProperty);
             input.Text = formatted = Format(committed);
+        }
+
+        public void RestorePrevious()
+        {
+            if (input.Text != formatted) RevertDraft();
+            else if (history.Current == committed && history.Previous is double previous)
+            {
+                input.Text = Format(previous);
+                if (!TryCommit(out _)) RevertDraft();
+            }
         }
 
         public bool TryCommit(out double value)
@@ -144,7 +184,20 @@ public sealed partial class ClipEditorWindow
                 return false;
             double? next;
             applying = true;
-            try { next = apply == null ? entered : apply(entered); }
+            var saved = (history.Current, history.Previous);
+            history.Current = entered;
+            history.Previous = committed;
+            try
+            {
+                next = apply == null ? entered : apply(entered);
+                if (next == null || next == committed) (history.Current, history.Previous) = saved;
+                else history.Current = next;
+            }
+            catch
+            {
+                (history.Current, history.Previous) = saved;
+                throw;
+            }
             finally { applying = false; }
             if (next is not double applied) return false;
             value = applied;
@@ -159,9 +212,15 @@ public sealed partial class ClipEditorWindow
         var input = new TextBox { Style = (Style)Root.Resources["EditorNumericTextStyle"],
             TextAlignment = TextAlignment.Right, IsSpellCheckEnabled = false, IsTextPredictionEnabled = false, MaxLength = 24 };
         AutomationProperties.SetName(input, L(key));
-        var field = new InspectorNumber(input, value, min, max, apply);
+        var history = new NumberHistory();
+        if (fields.Tag is { } scope)
+        {
+            var historyKey = (scope, key);
+            if (!numericHistory.TryGetValue(historyKey, out history!)) numericHistory[historyKey] = history = new();
+        }
+        var field = new InspectorNumber(input, value, min, max, apply, history);
         var actions = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-        var reset = InspectorButton("ResetValue", "\uE72B", field.Reset);
+        var reset = InspectorButton("ResetValue", "\uE72B", field.RestorePrevious);
         Describe(reset, $"{L("ResetValue")} · {L(key)}");
         actions.Children.Add(reset);
         var group = new Grid { ColumnSpacing = 3 };
@@ -173,7 +232,7 @@ public sealed partial class ClipEditorWindow
         group.Children.Add(number);
         group.Children.Add(actions);
         AddParameter(fields, L(key), group, subValue: subValue);
-        field.Reset();
+        field.RevertDraft();
         input.Tag = (Action)Commit;
         input.TextChanged += (_, _) => input.ClearValue(Control.BorderBrushProperty);
         bool goingToReset = false;
@@ -186,7 +245,7 @@ public sealed partial class ClipEditorWindow
         input.KeyDown += (_, e) =>
         {
             if (e.Key == VirtualKey.Enter) { Commit(); input.SelectAll(); e.Handled = true; }
-            else if (e.Key == VirtualKey.Escape) { field.Reset(); e.Handled = true; }
+            else if (e.Key == VirtualKey.Escape) { field.RevertDraft(); e.Handled = true; }
         };
         double step = key is "CanvasWidth" or "CanvasHeight" ? 2 : Math.Min(1, (max - min) / 200);
         BindNumericDrag(input, dragSurface, field, step, key is "CanvasWidth" or "CanvasHeight" ? 2 : 0, Commit);
@@ -201,7 +260,7 @@ public sealed partial class ClipEditorWindow
     private Button InspectorButton(string key, string glyph, Action action, bool enabled = true)
     {
         var button = new Button { Style = (Style)Root.Resources["EditorActionButtonStyle"],
-            Width = 25, Height = 26, Content = new FontIcon { Glyph = glyph, FontSize = 13 }, IsEnabled = enabled };
+            Width = 28, Height = 28, Content = new FontIcon { Glyph = glyph, FontSize = 13 }, IsEnabled = enabled };
         Describe(button, L(key));
         button.Click += (_, _) => action();
         return button;
@@ -211,7 +270,7 @@ public sealed partial class ClipEditorWindow
         string? activeGlyph = null, string? activeKey = null)
     {
         var icon = new FontIcon { Glyph = active ? activeGlyph ?? glyph : glyph, FontSize = 13 };
-        var button = new ToggleButton { Content = icon, IsChecked = active, Width = 25, Height = 26,
+        var button = new ToggleButton { Content = icon, IsChecked = active, Width = 28, Height = 28,
             MinWidth = 0, MinHeight = 0, Padding = new Thickness(0) };
         Describe(button, L(active ? activeKey ?? key : key));
         button.Click += (_, _) =>
@@ -234,32 +293,8 @@ public sealed partial class ClipEditorWindow
         }
         int selection = document.Selection;
         EditSegment? Current() => document.Selection == selection && selectedElement == null ? document.Selected : null;
-        ProjectContent.Children.Add(Label(Path.GetFileName(segment.Source.Path), 14));
-        var timing = InspectorSection(ProjectContent, L("Timing"), "\uE916", expanded: false, key: "video-timing");
-        AddParameter(timing.Fields, L("ElementStart"), Label(FormatTimelineSeconds(document.StartOf(selection))));
-        if (selectedAudio.HasValue)
-            AddParameter(timing.Fields, L("ElementLength"), Label(FormatTimelineSeconds(segment.Duration)));
-        else
-        {
-            var source = segment.Source.Duration.TotalSeconds;
-            var duration = Parameter(timing.Fields, "ElementLength", segment.Duration.TotalSeconds, .001, source / segment.PlaybackRate, value =>
-            {
-                if (Current() is not { } current) return null;
-                var length = TimeSpan.FromSeconds(value) * current.PlaybackRate;
-                if (current.In + length > current.Source.Duration) return null;
-                if (document.Trim(current.In, current.In + length)) RefreshEdit(refreshInspector: false);
-                return Current()?.Duration.TotalSeconds;
-            });
-            InspectorHeading(timing.Fields, L("SourceRange"));
-            Parameter(timing.Fields, "SourceIn", segment.In.TotalSeconds, 0, source, value =>
-            {
-                if (Current() is not { } current || TimeSpan.FromSeconds(value) >= current.Out) return null;
-                if (!document.Trim(TimeSpan.FromSeconds(value), current.Out)) return current.In.TotalSeconds;
-                duration.Set(Current()!.Duration.TotalSeconds);
-                RefreshEdit(refreshInspector: false);
-                return Current()!.In.TotalSeconds;
-            });
-        }
+        PropertiesHeader(selectedAudio is int selectedTrack ? TrackName(segment, segment.Tracks[selectedTrack].StreamIndex) :
+            Path.GetFileName(segment.Source.Path));
         if (!selectedAudio.HasValue && !segment.VideoRemoved)
         {
             var speed = InspectorSection(ProjectContent, L("PlaybackSpeed"), "\uE916", expanded: false, key: "video-speed");
@@ -311,7 +346,23 @@ public sealed partial class ClipEditorWindow
         }
     }
 
-    private static string FormatTimelineSeconds(TimeSpan time) => time.TotalSeconds.ToString("0.#####", CultureInfo.CurrentCulture);
+    private TextBlock PropertiesHeader(string name)
+    {
+        var title = Label(name);
+        title.FontWeight = Microsoft.UI.Text.FontWeights.SemiBold;
+        var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 3 };
+        Button trim = null!;
+        trim = InspectorButton("ApplyTrim", "\uE78A", () => ShowPreciseTrim(trim));
+        Describe(trim, ShortcutTip("ApplyTrim", "Ctrl+T"));
+        actions.Children.Add(trim);
+        actions.Children.Add(InspectorButton("Remove", "\uE74D", () => RemoveClick(this, new RoutedEventArgs())));
+        var row = new Grid { ColumnSpacing = 8, Margin = new Thickness(4, 2, 4, 2), Children = { title, actions } };
+        row.ColumnDefinitions.Add(new ColumnDefinition());
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        Grid.SetColumn(actions, 1);
+        ProjectContent.Children.Add(row);
+        return title;
+    }
 
     private void BuildElementProperties(EditElement item)
     {
@@ -326,29 +377,7 @@ public sealed partial class ClipEditorWindow
             return true;
         }
 
-        var title = Label(ElementTitle(item), 14);
-        var titleRow = new Grid { ColumnSpacing = 6 };
-        titleRow.ColumnDefinitions.Add(new ColumnDefinition());
-        titleRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        title.VerticalAlignment = VerticalAlignment.Center;
-        var remove = InspectorButton("Remove", "\uE74D", () =>
-        {
-            document.RemoveElement(item.Id);
-            selectedElement = null;
-            RefreshEdit();
-        });
-        Grid.SetColumn(remove, 1);
-        titleRow.Children.Add(title);
-        titleRow.Children.Add(remove);
-        ProjectContent.Children.Add(titleRow);
-        var timing = InspectorSection(ProjectContent, L("Timing"), "\uE916", key: "element-timing");
-        Parameter(timing.Fields, "ElementStart", item.Start.TotalSeconds, 0, document.Duration.TotalSeconds, value =>
-            Update(current => current.WithTimelineTiming(TimeSpan.FromSeconds(value), TimelineEditEdge.Move, document.Duration))
-                ? Current()?.Start.TotalSeconds : null);
-        Parameter(timing.Fields, "ElementLength", item.Length.TotalSeconds, .001, document.Duration.TotalSeconds, value =>
-            Current() is { } active && active.Start < document.Duration &&
-            Update(current => current.WithTimelineTiming(current.Start + TimeSpan.FromSeconds(value), TimelineEditEdge.End, document.Duration))
-                ? Current()?.Length.TotalSeconds : null);
+        var title = PropertiesHeader(ElementTitle(item));
 
         if (item.Kind == ElementKind.Audio)
         {
@@ -504,7 +533,7 @@ public sealed partial class ClipEditorWindow
             return;
         }
         var add = new DropDownButton { Content = L("AddEffect"), HorizontalAlignment = HorizontalAlignment.Stretch };
-        var menu = new MenuFlyout();
+        var menu = new MenuFlyout { Placement = FlyoutPlacementMode.BottomEdgeAlignedLeft };
         foreach (var effect in Enum.GetValues<ClipEffectKind>().Select(DefaultEffect).Where(effect => effect.IsAudio == audio))
             AddChoice(EffectName(effect.Kind), effect);
         add.Flyout = menu;
@@ -514,10 +543,11 @@ public sealed partial class ClipEditorWindow
         {
             int position = index;
             var effect = stack[index];
-            var group = InspectorSection(ProjectContent, EffectName(effect.Kind), EffectGlyph(effect.Kind), key: EffectKey(index));
+            var group = InspectorSection(ProjectContent, EffectName(effect.Kind), EffectGlyph(effect.Kind), key: EffectKey(index),
+                collapsible: effect.Kind is not (ClipEffectKind.Mirror or ClipEffectKind.Invert));
             InspectorToggle(group.Actions, "EffectEnabled", "\uE7E8", effect.Enabled, on => Modify(current => current with { Enabled = on }));
-            group.Actions.Children.Add(InspectorButton("Earlier", "\uE74A", () => Reorder(-1), index > 0));
-            group.Actions.Children.Add(InspectorButton("Later", "\uE74B", () => Reorder(1), index + 1 < stack.Length));
+            if (index > 0) group.Actions.Children.Add(InspectorButton("Earlier", "\uE74A", () => Reorder(-1)));
+            if (index + 1 < stack.Length) group.Actions.Children.Add(InspectorButton("Later", "\uE74B", () => Reorder(1)));
             group.Actions.Children.Add(InspectorButton("Remove", "\uE74D", () =>
             {
                 if (Current() is not { } effects || position >= effects.Length) return;
@@ -614,7 +644,7 @@ public sealed partial class ClipEditorWindow
 
         void AddChoice(string name, ClipEffect effect)
         {
-            var choice = new MenuFlyoutItem { Text = name, Icon = new FontIcon { Glyph = EffectGlyph(effect.Kind) } };
+            var choice = new MenuFlyoutItem { Text = name };
             choice.Click += (_, _) =>
             {
                 if (Current() is not { } effects) return;

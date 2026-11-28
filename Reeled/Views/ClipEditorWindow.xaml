@@ -78,13 +78,15 @@
             <Grid x:Name="ProjectSidebarHost" Grid.Column="1" Grid.ColumnSpan="2" Canvas.ZIndex="1"
                   HorizontalAlignment="Left" SizeChanged="ProjectSidebarResized">
                 <Grid.Clip><RectangleGeometry x:Name="ProjectSidebarClip"/></Grid.Clip>
-                <Grid x:Name="ProjectSidebar" Visibility="Collapsed" Margin="0,0,6,0" Padding="8,4,8,0" CornerRadius="0,8,8,0"
+                <Grid x:Name="ProjectSidebar" Visibility="Collapsed" Margin="0,0,6,0" Padding="12,8,10,2" CornerRadius="0,8,8,0"
                       Background="{ThemeResource SolidBackgroundFillColorSecondaryBrush}">
                     <Grid.RenderTransform><TranslateTransform x:Name="ProjectSlide"/></Grid.RenderTransform>
                     <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
-                    <StackPanel x:Name="ProjectTabs" Orientation="Horizontal" Spacing="3"/>
+                    <Grid x:Name="ProjectTabs" ColumnSpacing="4" Margin="0,0,6,0">
+                        <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition/><ColumnDefinition/></Grid.ColumnDefinitions>
+                    </Grid>
                     <ScrollViewer x:Name="ProjectScroll" Grid.Row="1" VerticalScrollBarVisibility="Auto">
-                        <StackPanel x:Name="ProjectContent" Spacing="8" Padding="0,8,6,6"/>
+                        <StackPanel x:Name="ProjectContent" Spacing="10" Padding="0,8,6,10"/>
                     </ScrollViewer>
                 </Grid>
             </Grid>
@@ -112,26 +114,26 @@
             <Grid x:Name="SettingsHost" Grid.Column="2" Grid.ColumnSpan="2" Canvas.ZIndex="1"
                   HorizontalAlignment="Right" SizeChanged="SettingsHostResized">
                 <Grid.Clip><RectangleGeometry x:Name="SettingsClip"/></Grid.Clip>
-                <Grid x:Name="SettingsSidebar" Visibility="Collapsed" Margin="6,0,0,0" Padding="8,5,8,0"
+                <Grid x:Name="SettingsSidebar" Visibility="Collapsed" Margin="6,0,0,0" Padding="12,8,10,2"
                       CornerRadius="8,0,0,8" Background="{ThemeResource SolidBackgroundFillColorSecondaryBrush}">
                     <Grid.RenderTransform><TranslateTransform x:Name="SettingsSlide"/></Grid.RenderTransform>
                     <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-                    <Grid x:Name="SettingsTabs" ColumnSpacing="3">
+                    <Grid x:Name="SettingsTabs" ColumnSpacing="4" Margin="0,0,6,0">
                         <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition/></Grid.ColumnDefinitions>
                     </Grid>
                     <ScrollViewer x:Name="SettingsScroll" Grid.Row="1" VerticalScrollBarVisibility="Auto">
-                        <StackPanel Spacing="8" Padding="0,8,6,6">
-                            <StackPanel x:Name="SettingsContent" Spacing="8"/>
+                        <StackPanel Spacing="10" Padding="0,8,6,10">
+                            <StackPanel x:Name="SettingsContent" Spacing="10"/>
                             <TextBlock x:Name="SettingsMessage" TextWrapping="Wrap" IsTextSelectionEnabled="True"
                                        AutomationProperties.LiveSetting="Polite" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
                         </StackPanel>
                     </ScrollViewer>
-                    <Grid x:Name="SettingsSaveActions" Grid.Row="2" ColumnSpacing="6" Padding="0,6,0,8" Visibility="Collapsed">
+                    <Grid x:Name="SettingsSaveActions" Grid.Row="2" ColumnSpacing="8" Padding="0,8,6,10" Visibility="Collapsed">
                         <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition/></Grid.ColumnDefinitions>
                         <Button x:Name="SettingsSave" Click="SaveProjectClick" HorizontalAlignment="Stretch"/>
                         <Button x:Name="SettingsSaveAs" Grid.Column="1" Click="SaveProjectAsClick" HorizontalAlignment="Stretch"/>
                     </Grid>
-                    <StackPanel x:Name="SettingsExportActions" Grid.Row="2" Spacing="6" Padding="0,6,0,8" Visibility="Collapsed"/>
+                    <StackPanel x:Name="SettingsExportActions" Grid.Row="2" Spacing="8" Padding="0,8,6,10" Visibility="Collapsed"/>
                 </Grid>
             </Grid>
             <ScrollViewer x:Name="PreviewActions" Grid.Column="4" Grid.RowSpan="2" HorizontalScrollMode="Disabled" VerticalScrollBarVisibility="Auto">

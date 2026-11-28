@@ -44,26 +44,43 @@ public sealed partial class ClipEditorWindow
         Heading.Text = $"{L("Title")} · {name}";
     }
 
-    private void BuildProjectTabs()
+    private void BuildProjectTabs() => BuildEditorTabs(ProjectTabs, [L("Properties"), L("Effects"), L("LibraryTab")],
+        activeProjectTab, SelectProjectTab);
+
+    private void BuildEditorTabs(Grid tabs, string[] labels, int selected, Action<int> select)
     {
-        ProjectTabs.Children.Clear();
-        string[] labels = ["Properties", "Effects", "LibraryTab"];
+        tabs.Children.Clear();
         for (int i = 0; i < labels.Length; i++)
         {
             int index = i;
-            bool selected = index == activeProjectTab;
-            var caption = new TextBlock { Text = L(labels[i]), FontSize = 13,
-                FontWeight = selected ? Microsoft.UI.Text.FontWeights.SemiBold : Microsoft.UI.Text.FontWeights.Normal,
-                Foreground = Brush(selected ? "TextFillColorPrimaryBrush" : "TextFillColorSecondaryBrush") };
+            var caption = new TextBlock { Text = labels[i], FontSize = 13, TextAlignment = TextAlignment.Center,
+                TextTrimming = TextTrimming.CharacterEllipsis, TextWrapping = TextWrapping.Wrap, MaxLines = 2 };
             var underline = new Border { Height = 2, Width = 16, CornerRadius = new CornerRadius(1),
-                HorizontalAlignment = HorizontalAlignment.Center, Background = Brush("AccentFillColorDefaultBrush"),
-                Opacity = selected ? 1 : 0 };
-            var tab = new Button { Padding = new Thickness(6, 5, 6, 3), MinHeight = 0, MinWidth = 0,
+                HorizontalAlignment = HorizontalAlignment.Center, Background = Brush("AccentFillColorDefaultBrush") };
+            var tab = new Button { Padding = new Thickness(4, 4, 4, 3), MinHeight = 38, MinWidth = 0,
+                HorizontalAlignment = HorizontalAlignment.Stretch, VerticalAlignment = VerticalAlignment.Stretch,
+                HorizontalContentAlignment = HorizontalAlignment.Stretch,
                 Style = (Style)Application.Current.Resources["SubtleButtonStyle"],
-                Content = new StackPanel { Children = { caption, underline }, Spacing = 3 } };
-            Describe(tab, caption.Text);
-            tab.Click += (_, _) => SelectProjectTab(index);
-            ProjectTabs.Children.Add(tab);
+                Content = new StackPanel { Spacing = 4, Children = { caption, underline } } };
+            Describe(tab, labels[i]);
+            tab.Click += (_, _) => select(index);
+            Grid.SetColumn(tab, index);
+            tabs.Children.Add(tab);
+        }
+        UpdateEditorTabs(tabs, selected);
+    }
+
+    private void UpdateEditorTabs(Grid tabs, int selected)
+    {
+        for (int i = 0; i < tabs.Children.Count; i++)
+        {
+            var content = (StackPanel)((Button)tabs.Children[i]).Content;
+            var caption = (TextBlock)content.Children[0];
+            var underline = (Border)content.Children[1];
+            bool active = i == selected;
+            caption.FontWeight = active ? Microsoft.UI.Text.FontWeights.SemiBold : Microsoft.UI.Text.FontWeights.Normal;
+            caption.Foreground = Brush(active ? "TextFillColorPrimaryBrush" : "TextFillColorSecondaryBrush");
+            underline.Opacity = active ? 1 : 0;
         }
     }
 
@@ -87,17 +104,7 @@ public sealed partial class ClipEditorWindow
     {
         if (index == activeProjectTab) return;
         activeProjectTab = index;
-        for (int i = 0; i < ProjectTabs.Children.Count; i++)
-        {
-            var tab = (Button)ProjectTabs.Children[i];
-            var content = (StackPanel)tab.Content;
-            var caption = (TextBlock)content.Children[0];
-            var underline = (Border)content.Children[1];
-            bool selected = i == index;
-            caption.FontWeight = selected ? Microsoft.UI.Text.FontWeights.SemiBold : Microsoft.UI.Text.FontWeights.Normal;
-            caption.Foreground = Brush(selected ? "TextFillColorPrimaryBrush" : "TextFillColorSecondaryBrush");
-            underline.Opacity = selected ? 1 : 0;
-        }
+        UpdateEditorTabs(ProjectTabs, index);
         ProjectScroll.ChangeView(null, 0, null, true);
         RefreshProjectPanel();
     }
@@ -213,7 +220,7 @@ public sealed partial class ClipEditorWindow
         projectDialogOpen = true;
         try
         {
-            var choices = new Grid { ColumnSpacing = 8, RowSpacing = 8 };
+            var choices = new Grid { ColumnSpacing = 10, RowSpacing = 10 };
             for (int i = 0; i < 2; i++)
             {
                 choices.ColumnDefinitions.Add(new ColumnDefinition());
@@ -230,12 +237,13 @@ public sealed partial class ClipEditorWindow
                     {
                         Spacing = 7, HorizontalAlignment = HorizontalAlignment.Center,
                         Children = { new FontIcon { Glyph = glyph, FontSize = 20 },
-                            new TextBlock { Text = L(key), TextAlignment = TextAlignment.Center } }
-                    }, IsEnabled = enabled, Padding = new Thickness(10), HorizontalAlignment = HorizontalAlignment.Stretch,
+                            new TextBlock { Text = L(key), TextAlignment = TextAlignment.Center, TextWrapping = TextWrapping.Wrap } }
+                    }, IsEnabled = enabled, MinHeight = 74, Padding = new Thickness(12), HorizontalAlignment = HorizontalAlignment.Stretch,
                     HorizontalContentAlignment = HorizontalAlignment.Center };
                 Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(button, L(key));
                 Grid.SetRow(button, index / 2);
                 Grid.SetColumn(button, index % 2);
+                if (index == 4) Grid.SetColumnSpan(button, 2);
                 button.Click += (_, _) => { chosen = action; dialog.Hide(); };
                 choices.Children.Add(button);
             }
@@ -489,6 +497,7 @@ public sealed partial class ClipEditorWindow
         ClearProxy();
         CancelStill();
         ClearLivePreview();
+        numericHistory.Clear();
         Still.Source = null;
         selectedElement = null;
         selectedAudio = null;

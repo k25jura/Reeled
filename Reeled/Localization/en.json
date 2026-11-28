@@ -73,7 +73,7 @@
   "Editor_Orientation": "Orientation",
   "Editor_AxisXPercent": "X (%)",
   "Editor_AxisYPercent": "Y (%)",
-  "Editor_ResetValue": "Restore last applied value",
+  "Editor_ResetValue": "Restore previous value",
   "Editor_SourceRange": "Source range",
   "Editor_MatchSourceFps": "Match source frame rate",
   "Editor_Encoding": "Encoding",

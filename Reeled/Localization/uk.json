@@ -73,7 +73,7 @@
   "Editor_Orientation": "Орієнтація",
   "Editor_AxisXPercent": "X (%)",
   "Editor_AxisYPercent": "Y (%)",
-  "Editor_ResetValue": "Відновити останнє застосоване значення",
+  "Editor_ResetValue": "Відновити попереднє значення",
   "Editor_SourceRange": "Діапазон джерела",
   "Editor_MatchSourceFps": "Використати частоту кадрів кліпу",
   "Editor_Encoding": "Кодування",

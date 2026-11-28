@@ -6,13 +6,14 @@ using static Reeled.Services.Editing.MediaProcess;
 
 namespace Reeled.Services.Editing;
 
-/// <summary>Window-local playback files. All operations are serialized by the editor's render gate.</summary>
-internal sealed class EditPreviewCache(EditRenderer renderer) : IDisposable
+/// <summary>Window-local playback files, shared by successive preview streams.</summary>
+internal sealed class EditPreviewCache(EditRenderer renderer) : IAsyncDisposable
 {
     private const long CacheBudget = 512L * 1024 * 1024;
     private readonly string folder = Path.Combine(Path.GetTempPath(), $"reeled-editor-{Guid.NewGuid():N}");
     private readonly Dictionary<string, FileInfo> files = new(StringComparer.Ordinal);
     private readonly LinkedList<string> recent = new();
+    private readonly SemaphoreSlim renderGate = new(1);
 
     internal sealed record Plan(string Key, ExportOptions Options, EditSequence Sequence);
 
@@ -66,20 +67,33 @@ internal sealed class EditPreviewCache(EditRenderer renderer) : IDisposable
         return $"{path}:{(file.Exists ? file.Length : -1)}:{file.LastWriteTimeUtc.Ticks}";
     }
 
-    public async Task<string> PrepareAsync(Plan plan, IProgress<double>? progress, CancellationToken token)
+    public async Task<PreviewSamples> LoadAsync(Plan plan, CancellationToken token)
     {
-        token.ThrowIfCancellationRequested();
-        if (Find(plan.Key) is string existing) return existing;
-        Directory.CreateDirectory(folder);
-        string path = Output(plan.Key);
-        await renderer.RenderAsync(plan.Sequence, path, plan.Options, progress, token).ConfigureAwait(false);
-        Remember(plan.Key, path);
-        return path;
+        await renderGate.WaitAsync(token).ConfigureAwait(false);
+        try
+        {
+            if (Find(plan.Key) is string existing)
+            {
+                try { return await ReadAsync(existing).ConfigureAwait(false); }
+                catch (IOException) { Invalidate(plan.Key); }
+                catch (InvalidDataException) { Invalidate(plan.Key); }
+            }
+            Directory.CreateDirectory(folder);
+            var path = Path.Combine(folder, plan.Key + ".avi");
+            await renderer.RenderPreviewBufferAsync(plan.Sequence, path, plan.Options, token).ConfigureAwait(false);
+            files.Add(plan.Key, new FileInfo(path));
+            recent.AddLast(plan.Key);
+            Prune(plan.Key);
+            try { return await ReadAsync(path).ConfigureAwait(false); }
+            catch (InvalidDataException) { Invalidate(plan.Key); throw; }
+        }
+        finally { renderGate.Release(); }
+
+        async Task<PreviewSamples> ReadAsync(string path) =>
+            new(await File.ReadAllBytesAsync(path, token).ConfigureAwait(false), plan.Sequence.Duration);
     }
 
-    private string Output(string key) => Path.Combine(folder, key + ".mp4");
-
-    public string? Find(string key)
+    private string? Find(string key)
     {
         if (!files.TryGetValue(key, out var file)) return null;
         if (!File.Exists(file.FullName))
@@ -93,16 +107,10 @@ internal sealed class EditPreviewCache(EditRenderer renderer) : IDisposable
         return file.FullName;
     }
 
-    private void Remember(string key, string path)
-    {
-        files.Add(key, new FileInfo(path));
-        recent.AddLast(key);
-    }
-
-    public void Prune(string keep, string? active = null)
+    private void Prune(string keep)
     {
         long bytes = files.Values.Sum(file => file.Length);
-        foreach (string key in recent.Where(key => key != keep && key != active).ToArray())
+        foreach (string key in recent.Where(key => key != keep).ToArray())
         {
             if (files.Count <= 24 && bytes <= CacheBudget) break;
             var entry = files[key];
@@ -113,7 +121,7 @@ internal sealed class EditPreviewCache(EditRenderer renderer) : IDisposable
         }
     }
 
-    public void Invalidate(string key)
+    private void Invalidate(string key)
     {
         if (!files.Remove(key, out var file)) return;
         recent.Remove(key);
@@ -127,10 +135,12 @@ internal sealed class EditPreviewCache(EditRenderer renderer) : IDisposable
         catch (UnauthorizedAccessException) { }
     }
 
-    public void Dispose()
+    public async ValueTask DisposeAsync()
     {
+        await renderGate.WaitAsync().ConfigureAwait(false);
         try { if (Directory.Exists(folder)) Directory.Delete(folder, recursive: true); }
         catch (IOException) { }
         catch (UnauthorizedAccessException) { }
+        finally { renderGate.Release(); }
     }
 }

@@ -19,7 +19,7 @@ public sealed partial class ClipEditorWindow
     private Guid? liveElement;
     private bool keepLiveUntilRendered;
     private bool heldLivePicture;
-    private ViewportBlock? liveReleaseBlock;
+    private EditPreviewStream? liveReleaseStream;
     private EditSequence? committedLiveSequence;
 
     private static TextBlock ViewportCaption(EditElement item, double fontSize)
@@ -189,16 +189,16 @@ public sealed partial class ClipEditorWindow
         keepLiveUntilRendered = livePlacement != null;
     }
 
-    private async void FinishLivePreview(ViewportBlock block)
+    private async void FinishLivePreview(EditPreviewStream stream)
     {
-        if ((!keepLiveUntilRendered && !heldLivePicture) || ReferenceEquals(liveReleaseBlock, block)) return;
-        liveReleaseBlock = block;
+        if ((!keepLiveUntilRendered && !heldLivePicture) || ReferenceEquals(liveReleaseStream, stream)) return;
+        liveReleaseStream = stream;
         // Give the paused decoder time to present the seeked frame before removing the editable picture.
         await Task.Delay(100);
-        if (ReferenceEquals(liveReleaseBlock, block))
+        if (ReferenceEquals(liveReleaseStream, stream))
         {
-            liveReleaseBlock = null;
-            if (!closed && transformGesture == null && ReferenceEquals(block, openedBlock) && OpenedBlockContainsPosition())
+            liveReleaseStream = null;
+            if (!closed && transformGesture == null && ReferenceEquals(stream, previewStream) && OpenedBlockContainsPosition())
                 ClearLivePreview();
         }
     }
@@ -210,7 +210,7 @@ public sealed partial class ClipEditorWindow
         livePlacement = null;
         keepLiveUntilRendered = false;
         committedLiveSequence = null;
-        liveReleaseBlock = null;
+        liveReleaseStream = null;
         heldLivePicture = preservePicture && LiveViewport.Visibility == Visibility.Visible;
         if (!heldLivePicture) LiveViewport.Visibility = Visibility.Collapsed;
     }

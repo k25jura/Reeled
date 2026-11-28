@@ -3,12 +3,22 @@ namespace Reeled.Models.Editing;
 internal static class PreviewWindow
 {
     public static readonly TimeSpan Length = TimeSpan.FromSeconds(3);
+    private static readonly TimeSpan MinimumTail = TimeSpan.FromMilliseconds(100);
+
+    public static TimeSpan StartAt(TimeSpan duration, TimeSpan position)
+    {
+        long tick = Math.Clamp(position.Ticks, 0, Math.Max(0, duration.Ticks - 1));
+        var start = TimeSpan.FromTicks(tick / Length.Ticks * Length.Ticks);
+        return start > TimeSpan.Zero && duration - start < MinimumTail ? start - Length : start;
+    }
+
+    public static TimeSpan EndAt(TimeSpan duration, TimeSpan start) =>
+        duration - (start + Length) < MinimumTail ? duration : start + Length;
 
     public static (TimeSpan Start, EditSequence Sequence) At(EditSequence source, TimeSpan position)
     {
-        long tick = Math.Clamp(position.Ticks, 0, Math.Max(0, source.Duration.Ticks - 1));
-        var start = TimeSpan.FromTicks(tick / Length.Ticks * Length.Ticks);
-        var end = start + Length;
+        var start = StartAt(source.Duration, position);
+        var end = EndAt(source.Duration, start);
         var offset = TimeSpan.Zero;
         var parts = new List<EditSegment>();
         foreach (var segment in source.Segments)

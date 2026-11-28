@@ -496,7 +496,6 @@ public sealed partial class ClipEditorWindow
         CancelStill();
         ClearLivePreview();
         Still.Source = null;
-        desiredPreview = null;
         selectedElement = null;
         selectedAudio = null;
         playWhenReady = false;

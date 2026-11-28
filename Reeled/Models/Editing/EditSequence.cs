@@ -151,6 +151,7 @@ public enum VideoEncoder { Auto, Software, Nvenc, Amf, Qsv }
 public sealed record ExportOptions
 {
     internal bool IsPreview { get; init; }
+    internal bool IsPreviewBuffer { get; init; }
     public ExportContainer Container { get; init; } = ExportContainer.Mp4;
     public VideoEncoder Encoder { get; init; } = VideoEncoder.Auto;
     public int Width { get; init; }

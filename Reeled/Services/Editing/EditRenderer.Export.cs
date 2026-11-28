@@ -23,6 +23,9 @@ public sealed partial class EditRenderer
         };
     }
 
+    internal Task RenderPreviewBufferAsync(EditSequence sequence, string path, ExportOptions options, CancellationToken ct) =>
+        RenderAsync(sequence, path, options with { Encoder = VideoEncoder.Software, IsPreviewBuffer = true }, ct: ct);
+
     public async Task RenderAsync(EditSequence sequence, string outputPath, ExportOptions options,
         IProgress<double>? progress = null, CancellationToken ct = default)
     {
@@ -256,11 +259,11 @@ public sealed partial class EditRenderer
             string enable = $"enable='gte(t,{Number(item.Start.TotalSeconds)})*lt(t,{Number(item.End.TotalSeconds)})'";
             if (item.Kind == ElementKind.Audio)
             {
-                long milliseconds = (long)Math.Round(item.Start.TotalMilliseconds);
+                long samples = (long)Math.Round(item.Start.TotalSeconds * PreviewSamples.AudioRate);
                 string label = $"[extra{i}]";
                 string stream = item.AudioStreamIndex is int embedded ? embedded.ToString(System.Globalization.CultureInfo.InvariantCulture) : "a:0";
                 graph.Add($"[{input++}:{stream}]asetpts=PTS-STARTPTS,aresample=48000,aformat=channel_layouts=stereo," +
-                    $"volume={Number(item.Gain)},adelay={milliseconds}:all=1{label}");
+                    $"volume={Number(item.Gain)},adelay={samples}S:all=1{label}");
                 audioLabels.Add(label);
                 continue;
             }
@@ -297,6 +300,15 @@ public sealed partial class EditRenderer
 
     private static void AddEncoding(List<string> args, ExportOptions o, VideoEncoder encoder, int rate)
     {
+        if (o.IsPreviewBuffer)
+        {
+            // Intra frames allow a cached block to start at any frame. PCM has no encoder delay at joins.
+            args.AddRange(["-c:v", "libx264", "-preset", "ultrafast", "-tune", "zerolatency", "-g", "1",
+                "-crf", Number(o.Quality), "-threads:v", "4", "-r", Number(o.FrameRate),
+                "-c:a", "pcm_s16le", "-ar", PreviewSamples.AudioRate.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                "-ac", "2", "-f", "avi"]);
+            return;
+        }
         args.AddRange(["-c:v", Codec(o.Container, encoder), "-threads", "4"]);
         if (o.Container == ExportContainer.WebM && encoder == VideoEncoder.Software)
             args.AddRange(["-row-mt", "1", "-cpu-used", "4"]);

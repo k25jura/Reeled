@@ -13,7 +13,6 @@ using Reeled.Services;
 using Reeled.Services.Editing;
 using Reeled.ViewModels;
 using Windows.ApplicationModel.DataTransfer;
-using Windows.Media.Core;
 using Windows.Media.Playback;
 using Windows.Storage;
 using Windows.Storage.Pickers;
@@ -40,17 +39,9 @@ public sealed partial class ClipEditorWindow : Window
     private CancellationTokenSource? previewRequest;
     private CancellationTokenSource? stillRequest;
     private readonly Dictionary<(string Path, long Ticks, int Divisor), BitmapImage> monitorFrames = new();
-    private MediaPlaybackList? previewList;
-    private QueuedPreview? playingItem, queuedItem;
-    private MediaPlaybackList? heldPreviewList;
-    private QueuedPreview? heldPlayingItem, heldQueuedItem;
+    private EditPreviewStream? previewStream, pendingPreview, heldPreview;
     private int previewDivisor = 1;
     private readonly EditPreviewCache previewCache;
-    private ViewportBlock? desiredPreview;
-    private ViewportBlock? openedBlock;
-    private CancellationTokenSource? prefetchRequest;
-    private string? prefetchKey;
-    private string? openedPreviewKey;
     private bool ready, loading, proxyOpened, closed, exportDialogOpen;
     private bool scrubbing, spaceCaptured;
     private TimeSpan? scrubFramePosition;
@@ -121,47 +112,49 @@ public sealed partial class ClipEditorWindow : Window
         Root.SizeChanged += (_, _) => ApplyLayout();
         Closed += OnClosed;
         Monitor.SetMediaPlayer(player);
-        player.MediaOpened += (_, _) => DispatcherQueue.TryEnqueue(() =>
+        player.MediaOpened += (sender, _) =>
         {
-            if (closed || previewList == null || proxyOpened || openedBlock == null) return;
-            proxyOpened = true;
-            if (scrubbing && !OpenedBlockContainsPosition()) return;
-            if (document.Position >= openedBlock.Start && document.Position <= openedBlock.End)
-                player.PlaybackSession.Position = document.Position - openedBlock.Start;
-            Still.Visibility = Visibility.Collapsed;
-            FinishLivePreview(openedBlock!);
-            if (playWhenReady) player.Play();
-            PrefetchNext();
-            UpdateTransport();
-        });
-        player.MediaEnded += (_, _) => DispatcherQueue.TryEnqueue(() =>
-        {
-            if (closed || !proxyOpened || queuedItem != null || openedBlock is not { } block) return;
-            document.Seek(block.End);
-            if (playWhenReady && block.End < document.Sequence.Duration)
-                RefreshPreview(prewarm: true);
-            else
+            var source = sender.Source;
+            DispatcherQueue.TryEnqueue(() =>
             {
+                if (closed || previewStream == null || !Equals(source, previewStream.Source) || proxyOpened) return;
+                proxyOpened = true;
+                if (scrubbing && !OpenedBlockContainsPosition()) return;
+                Still.Visibility = Visibility.Collapsed;
+                FinishLivePreview(previewStream);
+                if (playWhenReady) player.Play();
+                UpdateTransport();
+            });
+        };
+        player.MediaEnded += (sender, _) =>
+        {
+            var source = sender.Source;
+            DispatcherQueue.TryEnqueue(() =>
+            {
+                if (closed || previewStream == null || !Equals(source, previewStream.Source) || !playWhenReady) return;
+                document.Seek(previewStream.Sequence.Duration);
                 playWhenReady = false;
                 player.Pause();
-            }
-            UpdateTransport();
-        });
-        player.MediaFailed += (_, e) => DispatcherQueue.TryEnqueue(async () =>
+                UpdateTransport();
+            });
+        };
+        player.MediaFailed += (sender, e) =>
         {
-            if (closed || previewList == null) return;
-            string? failedKey = openedPreviewKey;
-            ClearProxy();
-            Status.Text = L("PreviewFailed") + " " + e.ErrorMessage;
-            if (failedKey == null) return;
-            await previewRenderGate.WaitAsync();
-            try { if (!closed) previewCache.Invalidate(failedKey); }
-            finally { previewRenderGate.Release(); }
-        });
+            var source = sender.Source;
+            var message = e.ErrorMessage;
+            DispatcherQueue.TryEnqueue(() =>
+            {
+                if (closed || previewStream == null || !Equals(source, previewStream.Source)) return;
+                ClearProxy(holdPicture: true);
+                Status.Text = L("PreviewFailed") + " " + message;
+                UpdateTransport();
+            });
+        };
         timer.Tick += (_, _) =>
         {
             if (!proxyOpened || player.PlaybackSession.PlaybackState != MediaPlaybackState.Playing) return;
-            document.Seek(openedBlock!.Start + player.PlaybackSession.Position);
+            document.Seek(player.PlaybackSession.Position);
+            previewStream?.Warm(document.Position);
             UpdateTransport();
         };
         Shortcut(VirtualKey.Z, VirtualKeyModifiers.Control, () => { document.Undo(); RefreshEdit(); });
@@ -453,7 +446,7 @@ public sealed partial class ClipEditorWindow : Window
         UpdateTransportLabels();
         if (scrubbing) return;
         UpdateViewportTransform();
-        var playing = proxyOpened && player.PlaybackSession.PlaybackState == MediaPlaybackState.Playing;
+        var playing = playWhenReady;
         string glyph = playing ? "\uE769" : "\uE768";
         if (PlayIcon.Glyph == glyph && ToolTipService.GetToolTip(Play) != null) return;
         PlayIcon.Glyph = glyph;
@@ -504,17 +497,8 @@ public sealed partial class ClipEditorWindow : Window
         SeekTo(document.Position + TimeSpan.FromSeconds(direction / Math.Max(1, fps)));
     }
 
-    private sealed record ViewportBlock(TimeSpan Start, TimeSpan End, EditPreviewCache.Plan Plan);
-    private sealed record QueuedPreview(ViewportBlock Block, MediaSource Source, MediaPlaybackItem Item);
     private bool playWhenReady;
     private bool mixAwaitingPlayback;
-    private readonly SemaphoreSlim previewRenderGate = new(1);
-
-    private ViewportBlock BlockAt(TimeSpan position)
-    {
-        var (start, sequence) = PreviewWindow.At(document.Sequence, position);
-        return new(start, start + sequence.Duration, EditPreviewCache.Describe(sequence, previewDivisor));
-    }
 
     private void SeekTo(TimeSpan time)
     {
@@ -530,11 +514,11 @@ public sealed partial class ClipEditorWindow : Window
         {
             CancelStill();
             Still.Visibility = Visibility.Collapsed;
-            player.PlaybackSession.Position = document.Position - openedBlock!.Start;
-            FinishLivePreview(openedBlock);
+            player.PlaybackSession.Position = PreviewPosition;
+            FinishLivePreview(previewStream!);
         }
         else
-            RefreshPreview(prewarm: HasVisualEditsAtPlayhead());
+            RefreshPreview();
     }
 
     private void BeginScrub()
@@ -547,6 +531,8 @@ public sealed partial class ClipEditorWindow : Window
         {
             previewRequest.Cancel();
             previewRequest = null;
+            pendingPreview?.StopBuffering();
+            pendingPreview = null;
             CancelPreview.Visibility = Visibility.Collapsed;
             Status.Text = "";
         }
@@ -573,8 +559,8 @@ public sealed partial class ClipEditorWindow : Window
         {
             CancelStill();
             Still.Visibility = Visibility.Collapsed;
-            player.PlaybackSession.Position = document.Position - openedBlock!.Start;
-            FinishLivePreview(openedBlock);
+            player.PlaybackSession.Position = PreviewPosition;
+            FinishLivePreview(previewStream!);
         }
         else if (HasVisualEditsAtPlayhead())
         {
@@ -608,198 +594,110 @@ public sealed partial class ClipEditorWindow : Window
                 item.Start <= document.Position && item.End > document.Position));
     }
 
-    private bool OpenedBlockContainsPosition() => proxyOpened && openedBlock is { } block &&
-        document.Position >= block.Start && (document.Position < block.End || block.End == document.Duration);
+    private TimeSpan PreviewPosition => TimeSpan.FromTicks(Math.Min(document.Position.Ticks, Math.Max(0, document.Duration.Ticks - 1)));
+
+    private bool OpenedBlockContainsPosition() => proxyOpened && previewStream!.IsReadyAt(document.Position);
+
+    private bool PreviewMatches(EditPreviewStream stream)
+    {
+        var sequence = document.Sequence;
+        return stream.Divisor == previewDivisor && stream.Sequence.Segments == sequence.Segments &&
+            stream.Sequence.Elements == sequence.Elements && stream.Sequence.Canvas == sequence.Canvas;
+    }
 
     private void PlayClick(object sender, RoutedEventArgs e)
     {
         if (closed || document.Sequence.Segments.IsEmpty) return;
         CancelStill();
-        if (document.Position >= document.Sequence.Duration) SeekTo(TimeSpan.Zero);
-        playWhenReady = !playWhenReady;
-        if (playWhenReady && mixAwaitingPlayback)
+        if (playWhenReady)
         {
-            mixAwaitingPlayback = false;
-            RefreshPreview(prewarm: true);
-            if (!proxyOpened) { UpdateTransport(); return; }
+            playWhenReady = false;
+            player.Pause();
+            if (proxyOpened) document.Seek(player.PlaybackSession.Position);
         }
-        if (proxyOpened)
+        else
         {
-            if (playWhenReady) { player.Play(); PrefetchNext(); }
-            else player.Pause();
+            if (document.Position >= document.Duration) SeekTo(TimeSpan.Zero);
+            playWhenReady = true;
+            if (mixAwaitingPlayback || previewStream == null) RefreshPreview();
+            else if (proxyOpened) player.Play();
         }
-        else if (playWhenReady)
-            RefreshPreview(prewarm: true);
         UpdateTransport();
     }
 
     private void RefreshPreview(bool prewarm = true)
     {
         mixAwaitingPlayback = false;
-        var next = document.Sequence.Segments.IsEmpty ? null : BlockAt(document.Position);
-        bool same = next?.Plan.Key == desiredPreview?.Plan.Key && next?.Start == desiredPreview?.Start;
-        if (!same)
+        bool hasMedia = !document.Sequence.Segments.IsEmpty;
+        if (hasMedia && previewStream is { } current && PreviewMatches(current) && current.IsReadyAt(document.Position))
         {
-            var resume = playWhenReady;
-            ClearProxy(next?.Plan.Key, holdPicture: next != null);
-            playWhenReady = resume && next != null;
-            desiredPreview = next;
+            if (proxyOpened)
+            {
+                if (Math.Abs((player.PlaybackSession.Position - PreviewPosition).TotalMilliseconds) > 50)
+                    player.PlaybackSession.Position = PreviewPosition;
+                if (playWhenReady) player.Play();
+            }
+            return;
         }
-        if (next == null || closed)
+        if (hasMedia && pendingPreview is { } pending && PreviewMatches(pending) &&
+            pending.InitialWindow == PreviewWindow.StartAt(document.Duration, document.Position)) return;
+
+        var resume = playWhenReady;
+        ClearProxy(holdPicture: hasMedia);
+        playWhenReady = resume && hasMedia;
+        if (!hasMedia || closed)
         {
             CancelStill();
             Still.Source = null;
             ClearLivePreview();
             return;
         }
-        if (proxyOpened)
-        {
-            VerifyQueuedPreview(next);
-            var position = document.Position - next.Start;
-            if (Math.Abs((player.PlaybackSession.Position - position).TotalMilliseconds) > 50)
-                player.PlaybackSession.Position = position;
-            if (playWhenReady) PrefetchNext();
-            return;
-        }
-        if (previewList != null || previewRequest != null) return;
         if (!HasVisualEditsAtPlayhead()) RequestStill();
-
-        if (previewRenderGate.Wait(0))
-        {
-            try
-            {
-                if (previewCache.Find(next.Plan.Key) is string cached)
-                {
-                    OpenPreview(next, cached);
-                    return;
-                }
-            }
-            finally { previewRenderGate.Release(); }
-        }
-        if (prewarm || playWhenReady) _ = PreparePreviewAsync(next, eager: playWhenReady);
+        if (prewarm || playWhenReady) _ = PreparePreviewAsync(PreviewPosition, eager: playWhenReady);
     }
 
-    private async Task PreparePreviewAsync(ViewportBlock block, bool eager)
+    private async Task PreparePreviewAsync(TimeSpan position, bool eager)
     {
         using var request = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
         previewRequest = request;
+        EditPreviewStream? stream = null;
         try
         {
-            if (!eager) await Task.Delay(220, request.Token);
-            CancelPreview.Visibility = Visibility.Visible;
+            stream = new EditPreviewStream(previewCache, document.Sequence, previewDivisor, position);
+            pendingPreview = stream;
+            if (!eager) await Task.Delay(150, request.Token);
             Status.Text = L("Preparing");
-            await previewRenderGate.WaitAsync(request.Token);
-            string output;
-            try { output = await Task.Run(() => previewCache.PrepareAsync(block.Plan, null, request.Token), request.Token); }
-            finally
-            {
-                try { previewCache.Prune(block.Plan.Key, openedPreviewKey ?? heldPlayingItem?.Block.Plan.Key); }
-                finally { previewRenderGate.Release(); }
-            }
+            CancelPreview.Visibility = Visibility.Visible;
+            await stream.PrepareAsync(position).WaitAsync(request.Token);
             request.Token.ThrowIfCancellationRequested();
-            OpenPreview(block, output);
+            stream.SetInitialPosition(PreviewPosition);
+            stream.Warm(position);
+            player.Source = stream.Source;
+            previewStream = stream;
+            heldPreview?.Dispose();
+            heldPreview = null;
             Status.Text = "";
         }
         catch (OperationCanceledException) when (request.IsCancellationRequested) { }
-        catch (Exception ex) { if (!closed) Status.Text = L("PreviewFailed") + " " + ex.Message; }
+        catch (Exception ex)
+        {
+            if (!closed && !request.IsCancellationRequested)
+            {
+                playWhenReady = false;
+                Status.Text = L("PreviewFailed") + " " + ex.Message;
+                UpdateTransport();
+            }
+        }
         finally
         {
             if (ReferenceEquals(previewRequest, request))
             {
                 previewRequest = null;
+                pendingPreview = null;
                 if (!closed) CancelPreview.Visibility = Visibility.Collapsed;
             }
+            if (!ReferenceEquals(previewStream, stream) && !ReferenceEquals(heldPreview, stream)) stream?.Dispose();
         }
-    }
-
-    private async void PrefetchNext()
-    {
-        if (openedBlock is not { } current || previewList is not { } list || current.End >= document.Sequence.Duration ||
-            queuedItem != null || prefetchRequest != null || closed) return;
-        var next = BlockAt(current.End);
-        using var request = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
-        prefetchRequest = request;
-        prefetchKey = next.Plan.Key;
-        try
-        {
-            await previewRenderGate.WaitAsync(request.Token);
-            string path;
-            try
-            {
-                path = await Task.Run(() => previewCache.PrepareAsync(next.Plan, null, request.Token), request.Token);
-                previewCache.Prune(next.Plan.Key, openedPreviewKey);
-            }
-            finally { previewRenderGate.Release(); }
-            if (!request.IsCancellationRequested && ReferenceEquals(previewList, list) && ReferenceEquals(openedBlock, current))
-            {
-                queuedItem = CreatePlaybackItem(next, path);
-                list.Items.Add(queuedItem.Item);
-            }
-        }
-        catch (OperationCanceledException) when (request.IsCancellationRequested) { }
-        catch (Exception ex) { Log.Error("Editor preview prefetch", ex); }
-        finally
-        {
-            if (ReferenceEquals(prefetchRequest, request))
-            {
-                prefetchRequest = null;
-                prefetchKey = null;
-            }
-        }
-    }
-
-    private void OpenPreview(ViewportBlock block, string path)
-    {
-        var list = new MediaPlaybackList { MaxPrefetchTime = PreviewWindow.Length, MaxPlayedItemsToKeepOpen = 0 };
-        list.CurrentItemChanged += (sender, args) =>
-        {
-            var item = args.NewItem;
-            DispatcherQueue.TryEnqueue(() => AdvancePreview(sender, item));
-        };
-        playingItem = CreatePlaybackItem(block, path);
-        list.Items.Add(playingItem.Item);
-        openedBlock = block;
-        openedPreviewKey = block.Plan.Key;
-        previewList = list;
-        player.Source = list;
-        ReleaseHeldPreview();
-    }
-
-    private static QueuedPreview CreatePlaybackItem(ViewportBlock block, string path)
-    {
-        var source = MediaSource.CreateFromUri(new Uri(path));
-        return new(block, source, new MediaPlaybackItem(source, TimeSpan.Zero, block.End - block.Start));
-    }
-
-    private void AdvancePreview(MediaPlaybackList list, MediaPlaybackItem? item)
-    {
-        if (closed || !ReferenceEquals(previewList, list) || queuedItem is not { } next ||
-            !Equals(item, next.Item)) return;
-        var previous = playingItem!;
-        playingItem = next;
-        queuedItem = null;
-        openedBlock = next.Block;
-        desiredPreview = next.Block;
-        openedPreviewKey = next.Block.Plan.Key;
-        document.Seek(next.Block.Start);
-        list.Items.Remove(previous.Item);
-        previous.Source.Dispose();
-        if (playWhenReady) PrefetchNext();
-        UpdateTransport();
-    }
-
-    private void VerifyQueuedPreview(ViewportBlock current)
-    {
-        if (prefetchRequest == null && queuedItem == null) return;
-        var next = current.End < document.Sequence.Duration ? BlockAt(current.End) : null;
-        if (next != null && next.Plan.Key == (queuedItem?.Block.Plan.Key ?? prefetchKey)) return;
-        prefetchRequest?.Cancel();
-        prefetchRequest = null;
-        prefetchKey = null;
-        if (queuedItem is not { } queued) return;
-        queuedItem = null;
-        previewList?.Items.Remove(queued.Item);
-        queued.Source.Dispose();
     }
 
     private void CancelPreviewClick(object sender, RoutedEventArgs e)
@@ -816,7 +714,8 @@ public sealed partial class ClipEditorWindow : Window
         if (index < 0) { Still.Source = null; return; }
         var s = document.Sequence.Segments[index];
         var t = s.In + document.Position - document.StartOf(index);
-        if (t >= s.Out) t = TimeSpan.FromTicks(Math.Max(s.In.Ticks, s.Out.Ticks - TimeSpan.TicksPerSecond / 25));
+        if (t >= s.Out) t = s.Out - TimeSpan.FromTicks(Math.Min(s.Duration.Ticks,
+            TimeSpan.FromSeconds(1 / s.Source.FrameRate).Ticks));
         using var request = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
         stillRequest = request;
         try
@@ -884,47 +783,29 @@ public sealed partial class ClipEditorWindow : Window
         stillRequest = null;
     }
 
-    private void ClearProxy(string? retainPrefetch = null, bool holdPicture = false)
+    private void ClearProxy(bool holdPicture = false)
     {
         playWhenReady = false;
         previewRequest?.Cancel();
         previewRequest = null;
-        if (prefetchRequest != null && (retainPrefetch == null || prefetchKey != retainPrefetch))
-        {
-            prefetchRequest.Cancel();
-            prefetchRequest = null;
-            prefetchKey = null;
-        }
+        pendingPreview?.StopBuffering();
+        pendingPreview = null;
         if (!closed) CancelPreview.Visibility = Visibility.Collapsed;
         player.Pause();
         if (holdPicture && proxyOpened)
         {
-            heldPreviewList = previewList;
-            heldPlayingItem = playingItem;
-            heldQueuedItem = queuedItem;
+            heldPreview = previewStream;
+            heldPreview?.StopBuffering();
         }
-        else if (!holdPicture || previewList != null)
+        else if (!holdPicture || previewStream != null)
         {
             player.Source = null;
-            previewList?.Items.Clear();
-            playingItem?.Source.Dispose();
-            queuedItem?.Source.Dispose();
-            ReleaseHeldPreview();
+            previewStream?.Dispose();
+            heldPreview?.Dispose();
+            heldPreview = null;
         }
         proxyOpened = false;
-        previewList = null;
-        playingItem = queuedItem = null;
-        openedPreviewKey = null;
-        openedBlock = null;
-    }
-
-    private void ReleaseHeldPreview()
-    {
-        heldPreviewList?.Items.Clear();
-        heldPlayingItem?.Source.Dispose();
-        heldQueuedItem?.Source.Dispose();
-        heldPreviewList = null;
-        heldPlayingItem = heldQueuedItem = null;
+        previewStream = null;
     }
 
     private async void OnClosed(object sender, WindowEventArgs e)
@@ -939,9 +820,7 @@ public sealed partial class ClipEditorWindow : Window
         ClearProxy();
         Monitor.SetMediaPlayer(null);
         player.Dispose();
-        await previewRenderGate.WaitAsync();
-        previewCache.Dispose();
-        previewRenderGate.Release();
+        await previewCache.DisposeAsync();
         lifetime.Dispose();
     }
 }

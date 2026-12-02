@@ -751,6 +751,7 @@ public sealed partial class MainWindow : Window
     {
         if (!hide)
         {
+            if (!_isCursorHidden && !force) return;
             _isCursorHidden = false;
             Helpers.CursorHelper.RestoreGlobalCursor();
 

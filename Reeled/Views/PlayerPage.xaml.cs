@@ -514,6 +514,8 @@ public sealed partial class PlayerPage : Page
         UpdateCursorHiddenState(hide);
     }
 
+    private bool _isLocalCursorHidden;
+
     private void UpdateCursorHiddenState(bool hide)
     {
         var settingsService = App.GetService<Services.ILocalStorageService>();
@@ -527,7 +529,11 @@ public sealed partial class PlayerPage : Page
             }
         }
 
-        if (hide && allowAutoHide)
+        bool shouldHide = hide && allowAutoHide;
+        if (shouldHide == _isLocalCursorHidden) return;
+        _isLocalCursorHidden = shouldHide;
+
+        if (shouldHide)
         {
             var blank = Helpers.CursorHelper.GetBlankInputCursor();
             this.ProtectedCursor = blank;

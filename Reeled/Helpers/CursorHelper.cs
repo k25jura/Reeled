@@ -106,17 +106,16 @@ public static class CursorHelper
         return _blankInputCursor;
     }
 
+    private static readonly System.Reflection.PropertyInfo? ProtectedCursorProperty =
+        typeof(UIElement).GetProperty("ProtectedCursor",
+            System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+
     public static void SetElementCursor(UIElement? element, InputCursor? cursor)
     {
-        if (element == null) return;
+        if (element == null || ProtectedCursorProperty == null) return;
         try
         {
-            typeof(UIElement).InvokeMember(
-                "ProtectedCursor",
-                System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.SetProperty,
-                null,
-                element,
-                new object?[] { cursor });
+            ProtectedCursorProperty.SetValue(element, cursor);
         }
         catch { }
     }

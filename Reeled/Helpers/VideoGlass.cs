@@ -54,7 +54,7 @@ public sealed class VideoGlass
     private CompositionEffectFactory? _factory;
     private VideoFrameMirror? _mirror;
     private Microsoft.UI.Dispatching.DispatcherQueueTimer? _frameTimer;
-    private bool _isActive = true;
+    private bool _isActive;
     private long _trackUntil;
     private bool _isTracking;
 
@@ -163,10 +163,30 @@ public sealed class VideoGlass
         UpdateTimer();
     }
 
-    /// <summary>Stops copying frames while the player is hidden.</summary>
+    /// <summary>Stops copying frames and layout hooks while the player is hidden.</summary>
     public void SetActive(bool active)
     {
+        if (_isActive == active)
+        {
+            UpdateTimer();
+            return;
+        }
         _isActive = active;
+        foreach (var pane in _panes)
+        {
+            if (pane.LayoutHandler == null) continue;
+            if (active) pane.Host.LayoutUpdated += pane.LayoutHandler;
+            else pane.Host.LayoutUpdated -= pane.LayoutHandler;
+        }
+        if (!active && _isTracking)
+        {
+            CompositionTarget.Rendering -= OnRendering;
+            _isTracking = false;
+        }
+        else if (active)
+        {
+            SyncAll();
+        }
         UpdateTimer();
     }
 
@@ -280,13 +300,13 @@ public sealed class VideoGlass
         host.SizeChanged += OnHostSizeChanged;
         // SizeChanged alone isn't enough: a popup is re-placed after its layout pass (a flyout that grows
         // upward moves without the host being resized) and panels animate their height, so any layout pass
-        // re-checks the host's size and position
+        // re-checks the host's size and position (only attached while the player is active)
         pane.LayoutHandler = (_, _) => SyncIfChanged(pane);
-        host.LayoutUpdated += pane.LayoutHandler;
+        if (_isActive) host.LayoutUpdated += pane.LayoutHandler;
         Build(pane);
         UpdateTimer();
         // Flyouts open with a slide, so follow them for the length of the open animation
-        Track(450);
+        if (_isActive) Track(450);
     }
 
     private void Unregister(FrameworkElement host)

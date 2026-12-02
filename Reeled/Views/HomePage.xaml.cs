@@ -2177,12 +2177,12 @@ public sealed partial class HomePage : Page
 
         _ = Task.Run(async () =>
         {
-            var thumb = await _thumbnailService.GetThumbnailAsync(clip.FilePath);
+            var thumb = await _thumbnailService.GetThumbnailAsync(clip.FilePath, highPriority: true);
             if (thumb != null)
             {
                 DispatcherQueue.TryEnqueue(() =>
                 {
-                    if (clip.Thumbnail == null)
+                    if (clip.Thumbnail == null && ActiveClipsView?.ContainerFromItem(clip) != null)
                     {
                         clip.Thumbnail = thumb;
                     }

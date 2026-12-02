@@ -38,10 +38,7 @@ public sealed partial class ClipEditorWindow
             if (closed) return;
             if (captionPreviews.Count >= 12) captionPreviews.Remove(captionPreviews.Keys.First());
             captionPreviews[key] = new(source, picture.Width, picture.Height);
-            foreach (var visual in livePictures)
-                if (visual is { Element: { Kind: ElementKind.Text } caption, Visual: Microsoft.UI.Xaml.Controls.Image image } &&
-                    CaptionPreviewKey(caption) == key) image.Source = source;
-            PositionLiveScene();
+            PreviewCanvas?.Invalidate();
             UpdateViewportTransform();
         }
         catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }

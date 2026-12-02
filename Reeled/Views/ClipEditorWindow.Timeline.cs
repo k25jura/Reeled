@@ -302,8 +302,7 @@ public sealed partial class ClipEditorWindow
         }
         // Keep the visual caches and keyboard focus while adjusting a track.
         RefreshControls();
-        if (proxyOpened && !playWhenReady) mixAwaitingPlayback = true;
-        else RefreshPreview(prewarm: false);
+        audioEngine.SetSequence(document.Sequence);
         UpdateTransport();
     }
 
@@ -412,7 +411,6 @@ public sealed partial class ClipEditorWindow
             RefreshTimelineSelection();
         }
         else ClearTimelineSelection();
-        if (video) PrepareLiveSelection();
     }
 
     private void ClearTimelineSelection()

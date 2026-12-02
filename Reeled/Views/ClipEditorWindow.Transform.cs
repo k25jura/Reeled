@@ -38,34 +38,29 @@ public sealed partial class ClipEditorWindow
     private void TransformViewportResized(object sender, SizeChangedEventArgs e)
     {
         UpdateViewportTransform();
-        if (LiveViewport.Visibility == Visibility.Visible) PositionLiveScene();
+        if (!closed) PreviewCanvas?.Invalidate();
     }
 
     private void UpdateViewportTransform()
     {
         if (closed || transformGesture != null) return;
         bool hasVideo = document.Duration > TimeSpan.Zero;
-        bool currentPicture = OpenedBlockContainsPosition() && !viewportSeekPending || LiveViewport.Visibility == Visibility.Visible && !heldLivePicture ||
-            InspectorFrame.Visibility == Visibility.Visible ||
-            Still.Visibility == Visibility.Visible && Still.Source != null && !HasVisualEditsAtPlayhead();
-        ViewportTransformSurface.IsHitTestVisible = hasVideo && !previewFullscreen && currentPicture && !scrubbing;
-        VideoMat.Visibility = hasVideo ? Visibility.Visible : Visibility.Collapsed;
+        ViewportTransformSurface.IsHitTestVisible = hasVideo && !previewFullscreen && !scrubbing;
         var frame = hasVideo ? CurrentViewportFrame() : default;
-        if (hasVideo) SizeVideoMat(frame);
         if (!ViewportTransformSurface.IsHitTestVisible)
         {
             if (transformBox != null) transformBox.Visibility = Visibility.Collapsed;
             return;
         }
-        var element = InspectorFrame.Visibility == Visibility.Visible && renderedInspectorCaption is { } caption &&
+        var element = renderedInspectorCaption is { } caption &&
             caption.Id == selectedElement ? AtPlayhead(caption) : SelectedVisualAtPlayhead();
         var placement = inspectorVisualDragging && inspectorPlacement != null ? inspectorPlacement :
             element is { Kind: not ElementKind.Audio } && element.Start <= document.Position && document.Position < element.End
                 ? PlacementOf(element) : element == null ? CurrentPlacement() : null;
         bool haveDimensions = element?.Kind switch
         {
-            ElementKind.Text => GetCaptionPreview(element) != null,
-            ElementKind.Image => ViewportImage(element.Value).PixelWidth > 0,
+            ElementKind.Text => true,
+            ElementKind.Image => compositor.TryGetImageDimensions(element.Value, out _, out _) || ViewportImage(element.Value).PixelWidth > 0,
             _ => true
         };
         bool show = placement != null && haveDimensions;
@@ -76,18 +71,6 @@ public sealed partial class ClipEditorWindow
             Describe(AspectLock, L(placement.Locked ? "UnlockAspect" : "LockAspect"));
         if (frame.Width > 1 && frame.Height > 1)
             DrawTransformBox(placement, frame, ElementSize(frame, element));
-    }
-
-    private void SizeVideoMat(Rect frame)
-    {
-        if (frame.Width <= 0 || frame.Height <= 0 || VideoMat.Width == frame.Width && VideoMat.Height == frame.Height &&
-            Canvas.GetLeft(VideoMat) == frame.X && Canvas.GetTop(VideoMat) == frame.Y) return;
-        Canvas.SetLeft(VideoMat, frame.X);
-        Canvas.SetTop(VideoMat, frame.Y);
-        Canvas.SetLeft(InspectorFrame, frame.X);
-        Canvas.SetTop(InspectorFrame, frame.Y);
-        VideoMat.Width = Monitor.Width = Still.Width = InspectorFrame.Width = frame.Width;
-        VideoMat.Height = Monitor.Height = Still.Height = InspectorFrame.Height = frame.Height;
     }
 
     private Rect CurrentViewportFrame()
@@ -114,8 +97,15 @@ public sealed partial class ClipEditorWindow
             if (item.Kind == ElementKind.Image)
             {
                 double width = frame.Width * item.Size;
+                if (compositor.TryGetImageDimensions(item.Value, out int iw, out int ih))
+                    return new Size(width, width * ih / iw);
                 return new Size(width, ViewportImage(item.Value) is { PixelWidth: > 0, PixelHeight: > 0 } imageSource
                     ? width * imageSource.PixelHeight / imageSource.PixelWidth : width);
+            }
+            if (compositor.TryGetCaptionBounds(item, out int cw, out int ch))
+            {
+                double unit = frame.Height * item.Size / Reeled.Services.Editing.CaptionAss.FontSize;
+                return new Size(cw * unit, ch * unit);
             }
             if (GetCaptionPreview(item) is { } rendered)
             {
@@ -163,7 +153,7 @@ public sealed partial class ClipEditorWindow
             if (!closed && refreshViewport)
             {
                 UpdateViewportTransform();
-                if (LiveViewport.Visibility == Visibility.Visible) PositionLiveScene();
+                PreviewCanvas?.Invalidate();
             }
         }
         catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
@@ -262,11 +252,9 @@ public sealed partial class ClipEditorWindow
             return;
         }
         if (!ViewportTransformSurface.CapturePointer(e.Pointer)) return;
-        player.Pause();
-        playWhenReady = false;
+        PausePlayback();
         Play.Focus(FocusState.Pointer);
         transformGesture = new(e.Pointer.PointerId, handle, p.Position, frame, displayedBox, placement);
-        PrepareLiveSelection();
         e.Handled = true;
     }
 
@@ -328,8 +316,6 @@ public sealed partial class ClipEditorWindow
         ViewportTransformSurface.ReleasePointerCapture(e.Pointer);
         if (placement != gesture.Start)
         {
-            ShowLivePreview(placement);
-            HoldLivePreview();
             CommitTransform(placement);
         }
         else
@@ -365,7 +351,7 @@ public sealed partial class ClipEditorWindow
             X = placement.X, Y = placement.Y, ScaleX = placement.Width, ScaleY = placement.Height,
             Rotation = placement.Angle, FlipX = placement.FlipX, FlipY = placement.FlipY
         }, refresh: false);
-        if (keepLiveUntilRendered) committedLiveSequence = document.Sequence;
+        ClearLivePreview();
         RefreshEdit();
     }
 

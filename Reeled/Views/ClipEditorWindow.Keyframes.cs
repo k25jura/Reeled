@@ -119,8 +119,7 @@ public sealed partial class ClipEditorWindow
             var visible = state.Keys.Where(key => key.Time >= TimeSpan.Zero && key.Time < state.Length);
             var key = direction < 0 ? visible.LastOrDefault(key => key.Time < time) : visible.FirstOrDefault(key => key.Time > time);
             if (key == null) return;
-            player.Pause();
-            playWhenReady = false;
+            PausePlayback();
             SeekTo(state.Start + key.Time);
         }
     }
@@ -252,8 +251,7 @@ public sealed partial class ClipEditorWindow
 
     private void SelectKeyframe(MotionTarget target, TimeSpan absolute)
     {
-        playWhenReady = false;
-        player.Pause();
+        PausePlayback();
         if (target.Layer is Guid id && document.Sequence.Elements.FirstOrDefault(item => item.Id == id) is { } element)
             SelectElement(element, showPanel: false, scrollTrack: false, seekToElement: false);
         else

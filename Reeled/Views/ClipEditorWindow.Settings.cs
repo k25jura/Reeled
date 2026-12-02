@@ -433,8 +433,7 @@ public sealed partial class ClipEditorWindow
             };
             exportDialogOpen = true;
             save.IsEnabled = share.IsEnabled = SettingsContent.IsHitTestVisible = false;
-            player.Pause();
-            playWhenReady = false;
+            PausePlayback();
             SetStatus("");
             string? reservation = null;
             try

@@ -156,7 +156,6 @@ public sealed partial class ClipEditorWindow
                     SeekTo(document.StartOf(index));
                     SelectProjectTab(0);
                     RefreshView();
-                    PrepareLiveSelection();
                 }));
         }
         AddElements("AddedAudioTrack", ElementKind.Audio);
@@ -316,7 +315,6 @@ public sealed partial class ClipEditorWindow
         if (showPanel) ShowProjectPanel(true);
         if (projectPanelOpen) SelectProjectTab(0);
         RefreshTimelineSelection();
-        PrepareLiveSelection();
         if (scrollTrack) ScrollElementIntoView(item);
     }
 
@@ -490,14 +488,11 @@ public sealed partial class ClipEditorWindow
 
     private void LoadProject(EditSequence sequence, string? path)
     {
-        ClearProxy();
-        CancelStill();
+        PausePlayback();
         ClearLivePreview();
         numericHistory.Clear();
-        Still.Source = null;
         selectedElement = null;
         selectedAudio = null;
-        playWhenReady = false;
         transformSegment = null;
         projectPath = path;
         cleanSequence = sequence;

@@ -219,16 +219,18 @@ public sealed partial class ClipEditorWindow
     }
 
     private static readonly string[] ExportFormats = ["MP4 · H.264", "WebM · VP9"];
+    private static DataTemplate? settingsChoiceItemTemplate;
 
     private static ComboBox SettingsChoice(params string[] items)
     {
+        settingsChoiceItemTemplate ??= (DataTemplate)Microsoft.UI.Xaml.Markup.XamlReader.Load("""
+            <DataTemplate xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation">
+                <TextBlock Text="{Binding}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+            </DataTemplate>
+            """);
         var choice = new ComboBox { MinWidth = 0, MinHeight = 32, Padding = new Thickness(9, 3, 8, 3),
             HorizontalContentAlignment = HorizontalAlignment.Stretch, VerticalContentAlignment = VerticalAlignment.Center,
-            ItemTemplate = (DataTemplate)Microsoft.UI.Xaml.Markup.XamlReader.Load("""
-                <DataTemplate xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation">
-                    <TextBlock Text="{Binding}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
-                </DataTemplate>
-                """) };
+            ItemTemplate = settingsChoiceItemTemplate };
         choice.ItemsSource = items;
         choice.SelectionChanged += (_, _) => ToolTipService.SetToolTip(choice, choice.SelectedItem?.ToString());
         if (items.Length > 0) choice.SelectedIndex = 0;

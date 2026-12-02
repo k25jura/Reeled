@@ -7,28 +7,33 @@ namespace Reeled.Services.Editing;
 public sealed partial class EditRenderer
 {
     public Task<byte[]> ThumbnailAsync(SourceMedia source, TimeSpan time, CancellationToken ct = default) =>
-        FrameAsync(source, time, 240, 135, ct);
+        FrameAsync(source, time, 240, 135, ct, fastSeek: true);
 
     internal async Task<byte[]> OverlayImageAsync(string path, int maxSize, CancellationToken ct)
     {
-        var image = await CaptureAsync(Ffmpeg, ["-nostdin", "-v", "error", "-filter_threads", "1", "-threads", "1", "-i", path, "-map", "0:v:0",
+        var image = await CaptureAsync(Ffmpeg, ["-nostdin", "-v", "error", "-filter_threads", "1", "-threads", "1", "-i", path, "-an", "-sn", "-dn", "-map", "0:v:0",
             "-frames:v", "1", "-vf", $"scale=w='min(iw,{maxSize})':h='min(ih,{maxSize})':force_original_aspect_ratio=decrease,setsar=1,format=rgba",
             "-c:v", "png", "-threads:v", "1", "-f", "image2pipe", "pipe:1"], ct).ConfigureAwait(false);
         return image.Length > 0 ? image : throw new InvalidDataException("The image has no decodable picture.");
     }
 
     public async Task<byte[]> FrameAsync(SourceMedia source, TimeSpan time, int width, int height, CancellationToken ct = default,
-        VideoAdjustment? color = null, IReadOnlyList<ClipEffect>? effects = null)
+        VideoAdjustment? color = null, IReadOnlyList<ClipEffect>? effects = null, bool fastSeek = false)
     {
         double seconds = Math.Clamp(time.TotalSeconds, 0, Math.Max(0, source.Duration.TotalSeconds - 1 / source.FrameRate));
         string filter = $"scale=w='min(iw,{width})':h='min(ih,{height})':force_original_aspect_ratio=decrease";
         if (color != null || effects != null) filter += VideoFilters(color ?? VideoAdjustment.Default, effects, allowOverflow: false);
         // The MJPEG encoder requires full-range YUV, even if a source or effect outputs limited range.
         filter += ",scale=out_range=pc,format=yuvj420p";
-        async Task<byte[]> Read(double position) => await CaptureAsync(Ffmpeg, ["-nostdin", "-v", "error", "-filter_threads", "1", "-ss",
-            Number(position), "-threads", "2", "-i", source.Path, "-map", $"0:{source.VideoStreamIndex}", "-frames:v", "1",
-            "-vf", filter, "-q:v", "3",
-            "-c:v", "mjpeg", "-color_range", "pc", "-threads", "1", "-f", "image2pipe", "pipe:1"], ct).ConfigureAwait(false);
+        async Task<byte[]> Read(double position)
+        {
+            var args = new List<string>(24) { "-nostdin", "-v", "error", "-filter_threads", "1" };
+            if (fastSeek && position > 0) args.Add("-noaccurate_seek");
+            args.AddRange(["-ss", Number(position), "-threads", "2", "-i", source.Path, "-an", "-sn", "-dn",
+                "-map", $"0:{source.VideoStreamIndex}", "-frames:v", "1", "-vf", filter, "-q:v", "3",
+                "-c:v", "mjpeg", "-color_range", "pc", "-threads", "1", "-f", "image2pipe", "pipe:1"]);
+            return await CaptureAsync(Ffmpeg, args, ct).ConfigureAwait(false);
+        }
         var jpeg = await Read(seconds).ConfigureAwait(false);
         if (jpeg.Length == 0 && seconds > 0) jpeg = await Read(0).ConfigureAwait(false);
         return jpeg.Length > 0 ? jpeg : throw new InvalidDataException("The clip has no decodable thumbnail.");

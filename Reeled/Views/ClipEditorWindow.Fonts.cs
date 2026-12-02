@@ -8,6 +8,9 @@ namespace Reeled.Views;
 
 public sealed partial class ClipEditorWindow
 {
+    private static string[]? cachedSystemFonts;
+    private static DataTemplate? fontPickerItemTemplate;
+
     private DropDownButton FontPicker(string selected, Action<string> apply)
     {
         var button = EditorDropDown(selected);
@@ -20,12 +23,10 @@ public sealed partial class ClipEditorWindow
         flyout.Opening += (_, _) =>
         {
             if (flyout.Content != null) return;
-            var fonts = CanvasTextFormat.GetSystemFontFamilies().Order(StringComparer.CurrentCultureIgnoreCase).ToArray();
+            var fonts = cachedSystemFonts ??= CanvasTextFormat.GetSystemFontFamilies().Order(StringComparer.CurrentCultureIgnoreCase).ToArray();
             var filter = new TextBox { PlaceholderText = L("SearchFonts") };
             AutomationProperties.SetName(filter, L("SearchFonts"));
-            var list = new ListView { Height = 330, IsItemClickEnabled = true, SelectionMode = ListViewSelectionMode.None,
-                ItemsSource = fonts };
-            list.ItemTemplate = (DataTemplate)XamlReader.Load("""
+            fontPickerItemTemplate ??= (DataTemplate)XamlReader.Load("""
                 <DataTemplate xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation">
                     <Grid ColumnSpacing="12">
                         <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
@@ -34,6 +35,8 @@ public sealed partial class ClipEditorWindow
                     </Grid>
                 </DataTemplate>
                 """);
+            var list = new ListView { Height = 330, IsItemClickEnabled = true, SelectionMode = ListViewSelectionMode.None,
+                ItemsSource = fonts, ItemTemplate = fontPickerItemTemplate };
             filter.TextChanged += (_, _) => list.ItemsSource = string.IsNullOrWhiteSpace(filter.Text) ? fonts :
                 fonts.Where(font => font.Contains(filter.Text.Trim(), StringComparison.CurrentCultureIgnoreCase)).ToArray();
             list.ItemClick += (_, e) =>

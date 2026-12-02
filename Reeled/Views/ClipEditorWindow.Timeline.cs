@@ -30,8 +30,8 @@ public sealed partial class ClipEditorWindow
     private readonly Dictionary<(string Path, int? Stream), TimelineWaveform> waveforms = new();
     private readonly Dictionary<(string Path, int? Stream), Task<TimelineWaveform>> loadingWaveforms = new();
     private readonly List<Rectangle> rulerGuides = new();
-    private readonly SemaphoreSlim decoding = new(2);
-    private readonly SemaphoreSlim thumbnailDecoding = new(2);
+    private readonly SemaphoreSlim decoding = new(Math.Clamp(Environment.ProcessorCount / 2, 3, 5));
+    private readonly SemaphoreSlim thumbnailDecoding = new(Math.Clamp(Environment.ProcessorCount / 2, 2, 4));
     private readonly SemaphoreSlim waveformDecoding = new(1);
     private const double TimelineOverscan = 120;
     private const double RulerHeight = 32, MomentsHeight = 18, FilmHeight = 48, AudioHeight = 32;

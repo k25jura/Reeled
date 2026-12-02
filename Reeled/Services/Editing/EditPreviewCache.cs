@@ -14,6 +14,9 @@ internal sealed class EditPreviewCache(EditRenderer renderer) : IAsyncDisposable
     private readonly Dictionary<string, FileInfo> files = new(StringComparer.Ordinal);
     private readonly LinkedList<string> recent = new();
     private readonly SemaphoreSlim renderGate = new(1);
+    private readonly object speculativeLock = new();
+    private CancellationTokenSource? speculativeCts;
+    private int demandWaiters;
 
     internal sealed record Plan(string Key, ExportOptions Options, EditSequence Sequence);
 
@@ -40,6 +43,13 @@ internal sealed class EditPreviewCache(EditRenderer renderer) : IAsyncDisposable
             else pieces.Add(normalized);
         }
 
+        var revisions = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        string CachedRevision(string path)
+        {
+            if (revisions.TryGetValue(path, out var rev)) return rev;
+            return revisions[path] = Revision(path);
+        }
+
         var key = new StringBuilder();
         key.AppendLine($"{options.Width}:{options.Height}:{Number(options.FrameRate)}:{sequence.Duration.Ticks}:{sequence.PreviewPreroll.Ticks}");
         foreach (var piece in pieces)
@@ -47,7 +57,7 @@ internal sealed class EditPreviewCache(EditRenderer renderer) : IAsyncDisposable
             var source = piece.Source;
             var mix = string.Join(",", piece.Tracks.Select(track =>
                 $"{track.StreamIndex}={Number(track.Gain)}:{EffectSignature(track.AudioEffects)}"));
-            key.AppendLine($"{Revision(source.Path)}:{source.VideoStreamIndex}:{source.Width}:{source.Height}:" +
+            key.AppendLine($"{CachedRevision(source.Path)}:{source.VideoStreamIndex}:{source.Width}:{source.Height}:" +
                 $"{piece.In.Ticks}:{piece.Out.Ticks}:{piece.VideoRemoved}:{Number(piece.PlaybackRate)}:" +
                 $"{piece.PreservePitch}:{piece.InterpolateFrames}:{piece.Effects}:{mix}");
             key.AppendLine(EffectSignature(piece.VideoEffects));
@@ -57,7 +67,7 @@ internal sealed class EditPreviewCache(EditRenderer renderer) : IAsyncDisposable
             (!item.AudioMuted && (!soloAddedAudio || item.AudioSolo) && item.Gain > 0)).ToImmutableArray();
         foreach (var item in elements)
         {
-            var asset = item.Kind == ElementKind.Text ? item.Value : Revision(item.Value);
+            var asset = item.Kind == ElementKind.Text ? item.Value : CachedRevision(item.Value);
             key.AppendLine($"{item.Kind}:{item.Start.Ticks}:{item.Length.Ticks}:{item.SourceOffset.Ticks}:{item.AudioStreamIndex}:" +
                 $"{Number(item.X)}:{Number(item.Y)}:{Number(item.Size)}:{Number(item.Gain)}:" +
                 $"{Number(item.ScaleX)}:{Number(item.ScaleY)}:{Number(item.Rotation)}:{item.TextStyle ?? CaptionStyle.Default}:" +
@@ -74,8 +84,35 @@ internal sealed class EditPreviewCache(EditRenderer renderer) : IAsyncDisposable
         left.Zip(right).All(pair => pair.First.StreamIndex == pair.Second.StreamIndex && pair.First.Gain == pair.Second.Gain &&
             pair.First.AudioEffects.SequenceEqual(pair.Second.AudioEffects));
 
-    private static string MotionSignature(LayerAppearance appearance, ImmutableArray<MotionKeyframe> keys, TimeSpan offset) =>
-        $"{System.Text.Json.JsonSerializer.Serialize(appearance)}:{(keys.IsEmpty ? "" : $"{offset.Ticks}:{string.Join("|", keys)}")}";
+    private static string MotionSignature(LayerAppearance appearance, ImmutableArray<MotionKeyframe> keys, TimeSpan offset)
+    {
+        var sb = new StringBuilder(64);
+        sb.Append(Number(appearance.Opacity)).Append('|').Append(Number(appearance.StrokeWidth)).Append('|')
+          .Append(Number(appearance.ShadowDistance)).Append('|').Append(appearance.HideCaptionFill ? '1' : '0');
+        AppendPaint(sb, appearance.Fill);
+        AppendPaint(sb, appearance.Stroke);
+        AppendPaint(sb, appearance.Background);
+        AppendPaint(sb, appearance.Shadow);
+        if (!keys.IsEmpty)
+        {
+            sb.Append(':').Append(offset.Ticks).Append(':').Append(string.Join("|", keys));
+        }
+        return sb.ToString();
+    }
+
+    private static void AppendPaint(StringBuilder sb, LayerPaint? paint)
+    {
+        sb.Append('|');
+        if (paint == null) return;
+        sb.Append(paint.Color.ToString("X6")).Append(',').Append(Number(paint.Opacity));
+        if (paint.EndColor is uint end)
+        {
+            sb.Append('>').Append(end.ToString("X6")).Append(',').Append(Number(paint.EndOpacity))
+              .Append('@').Append(Number(paint.Angle));
+            foreach (var stop in paint.Stops)
+                sb.Append(';').Append(Number(stop.Position)).Append('=').Append(stop.Color.ToString("X6")).Append(',').Append(Number(stop.Opacity));
+        }
+    }
 
     private static string EffectSignature(IEnumerable<ClipEffect> effects) => string.Join(";", effects.Where(effect => effect.Enabled)
         .Select(effect => $"{effect.Kind}:{Number(effect.Amount)}:{Number(effect.Contrast)}:{Number(effect.Saturation)}:{effect.ExpandBounds}"));
@@ -86,30 +123,80 @@ internal sealed class EditPreviewCache(EditRenderer renderer) : IAsyncDisposable
         return $"{path}:{(file.Exists ? file.Length : -1)}:{file.LastWriteTimeUtc.Ticks}";
     }
 
-    public async Task<PreviewSamples> LoadAsync(Plan plan, CancellationToken token)
+    public async Task<PreviewSamples> LoadAsync(Plan plan, CancellationToken token, bool speculative = false)
     {
-        await renderGate.WaitAsync(token).ConfigureAwait(false);
+        if (!speculative)
+        {
+            Interlocked.Increment(ref demandWaiters);
+            CancelSpeculative();
+        }
         try
         {
-            if (Find(plan.Key) is string existing)
+            await renderGate.WaitAsync(token).ConfigureAwait(false);
+            CancellationTokenSource? linked = null;
+            try
             {
-                try { return await ReadAsync(existing).ConfigureAwait(false); }
-                catch (IOException) { Invalidate(plan.Key); }
-                catch (InvalidDataException) { Invalidate(plan.Key); }
-            }
-            Directory.CreateDirectory(folder);
-            var path = Path.Combine(folder, plan.Key + ".avi");
-            await renderer.RenderPreviewBufferAsync(plan.Sequence, path, plan.Options, token).ConfigureAwait(false);
-            files.Add(plan.Key, new FileInfo(path));
-            recent.AddLast(plan.Key);
-            Prune(plan.Key);
-            try { return await ReadAsync(path).ConfigureAwait(false); }
-            catch (InvalidDataException) { Invalidate(plan.Key); throw; }
-        }
-        finally { renderGate.Release(); }
+                if (speculative && Volatile.Read(ref demandWaiters) > 0)
+                    throw new OperationCanceledException(token);
 
-        async Task<PreviewSamples> ReadAsync(string path) =>
-            new(await File.ReadAllBytesAsync(path, token).ConfigureAwait(false), plan.Sequence.Duration - plan.Sequence.PreviewPreroll);
+                if (Find(plan.Key) is string existing)
+                {
+                    try { return await ReadAsync(existing, token).ConfigureAwait(false); }
+                    catch (IOException) { Invalidate(plan.Key); }
+                    catch (InvalidDataException) { Invalidate(plan.Key); }
+                }
+
+                var renderToken = token;
+                if (speculative)
+                {
+                    linked = CancellationTokenSource.CreateLinkedTokenSource(token);
+                    lock (speculativeLock)
+                    {
+                        if (Volatile.Read(ref demandWaiters) > 0)
+                            throw new OperationCanceledException(token);
+                        speculativeCts = linked;
+                    }
+                    renderToken = linked.Token;
+                }
+
+                Directory.CreateDirectory(folder);
+                var path = Path.Combine(folder, plan.Key + ".avi");
+                await renderer.RenderPreviewBufferAsync(plan.Sequence, path, plan.Options, renderToken).ConfigureAwait(false);
+                files.Add(plan.Key, new FileInfo(path));
+                recent.AddLast(plan.Key);
+                Prune(plan.Key);
+                try { return await ReadAsync(path, token).ConfigureAwait(false); }
+                catch (InvalidDataException) { Invalidate(plan.Key); throw; }
+            }
+            finally
+            {
+                if (linked != null)
+                {
+                    lock (speculativeLock)
+                    {
+                        if (ReferenceEquals(speculativeCts, linked)) speculativeCts = null;
+                    }
+                    linked.Dispose();
+                }
+                renderGate.Release();
+            }
+        }
+        finally
+        {
+            if (!speculative) Interlocked.Decrement(ref demandWaiters);
+        }
+
+        async Task<PreviewSamples> ReadAsync(string path, CancellationToken ct) =>
+            new(await File.ReadAllBytesAsync(path, ct).ConfigureAwait(false), plan.Sequence.Duration - plan.Sequence.PreviewPreroll);
+    }
+
+    private void CancelSpeculative()
+    {
+        lock (speculativeLock)
+        {
+            try { speculativeCts?.Cancel(); }
+            catch (ObjectDisposedException) { }
+        }
     }
 
     private string? Find(string key)

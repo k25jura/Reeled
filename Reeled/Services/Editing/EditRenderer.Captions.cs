@@ -66,59 +66,96 @@ public sealed partial class EditRenderer
     private static CaptionPicture PaintCaption(byte[] source, int stride, int rows, CaptionStyle style, LayerAppearance appearance)
     {
         if (source.Length != rows * stride * 4) throw new InvalidDataException("The caption mask has an unexpected size.");
+        ReadOnlySpan<byte> src = source;
         int left = stride, top = rows, right = -1, bottom = -1;
         for (int y = 0; y < rows; y++)
-        for (int x = 0; x < stride; x++)
         {
-            if (source[(y * stride + x) * 4 + 3] == 0) continue;
-            left = Math.Min(x, left);
-            top = Math.Min(y, top);
-            right = Math.Max(x, right);
-            bottom = Math.Max(y, bottom);
+            int rowStart = y * stride * 4;
+            for (int x = 0; x < stride; x++)
+            {
+                if (src[rowStart + x * 4 + 3] == 0) continue;
+                if (x < left) left = x;
+                if (x > right) right = x;
+                if (y < top) top = y;
+                bottom = y;
+            }
         }
         if (right < 0) return new(new byte[16], 2, 2);
         int baseline = (int)Math.Round(CaptionAss.FontSize * style.Baseline / 100d);
         int width = right - left + 1, inkHeight = bottom - top + 1;
         int height = inkHeight + 2 * Math.Abs(baseline);
         var result = new byte[width * height * 4];
-        var fill = Ramp(appearance.Fill ?? new(style.Rgb));
-        var border = Ramp(appearance.Stroke ?? new(0));
-        var background = Ramp(appearance.Background ?? new(0));
-        var shadow = Ramp(appearance.Shadow ?? new(0));
+        Span<byte> dst = result;
+        var fillPaint = appearance.Fill ?? new(style.Rgb);
+        var borderPaint = appearance.Stroke ?? new(0);
+        var bgPaint = appearance.Background ?? new(0);
+        var shadowPaint = appearance.Shadow ?? new(0);
+
+        bool fillGrad = fillPaint.IsGradient;
+        bool borderGrad = borderPaint.IsGradient;
+        bool bgGrad = bgPaint.IsGradient;
+        bool shadowGrad = shadowPaint.IsGradient;
+        var fill = fillGrad ? Ramp(fillPaint) : null;
+        var border = borderGrad ? Ramp(borderPaint) : null;
+        var background = bgGrad ? Ramp(bgPaint) : null;
+        var shadow = shadowGrad ? Ramp(shadowPaint) : null;
+
+        (uint Color, double Opacity) fillSolid = (fillPaint.Color, fillPaint.Opacity);
+        (uint Color, double Opacity) borderSolid = (borderPaint.Color, borderPaint.Opacity);
+        (uint Color, double Opacity) bgSolid = (bgPaint.Color, bgPaint.Opacity);
+        (uint Color, double Opacity) shadowSolid = (shadowPaint.Color, shadowPaint.Opacity);
+
+        int yShift = Math.Abs(baseline) - baseline;
         for (int y = 0; y < inkHeight; y++)
-        for (int x = 0; x < width; x++)
         {
-            int i = ((y + top) * stride + x + left) * 4;
-            if (source[i + 3] == 0) continue;
-            int j = ((y + Math.Abs(baseline) - baseline) * width + x) * 4;
-            int neutral = Math.Min(source[i], Math.Min(source[i + 1], source[i + 2]));
-            int red = source[i] - neutral, green = source[i + 1] - neutral, blue = source[i + 2] - neutral;
-            int sum = red + green + blue;
-            var a = green > 0 ? fill(x, y) : default;
-            var b = red > 0 ? border(x, y) : default;
-            var c = blue > 0 ? background(x, y) : default;
-            var d = sum == 0 ? shadow(x, y) : default;
-            double fillWeight = green * a.Opacity, borderWeight = red * b.Opacity, backgroundWeight = blue * c.Opacity;
-            double weighted = fillWeight + borderWeight + backgroundWeight;
-            for (int channel = 0; channel < 3; channel++)
+            int srcRow = ((y + top) * stride + left) * 4;
+            int dstRow = (y + yShift) * width * 4;
+            for (int x = 0; x < width; x++)
             {
-                int shift = 16 - 8 * channel;
-                uint Component(uint color) => color >> shift & 255;
-                result[j + channel] = (byte)(weighted == 0 ? Component(d.Color) :
-                    (Component(a.Color) * fillWeight + Component(b.Color) * borderWeight + Component(c.Color) * backgroundWeight) / weighted);
+                int i = srcRow + x * 4;
+                byte alpha = src[i + 3];
+                if (alpha == 0) continue;
+                int j = dstRow + x * 4;
+                int r0 = src[i], g0 = src[i + 1], b0 = src[i + 2];
+                int neutral = r0 < g0 ? (r0 < b0 ? r0 : b0) : (g0 < b0 ? g0 : b0);
+                int red = r0 - neutral, green = g0 - neutral, blue = b0 - neutral;
+                int sum = red + green + blue;
+                if (sum == 0)
+                {
+                    var d = shadowGrad ? shadow!(x, y) : shadowSolid;
+                    dst[j] = (byte)(d.Color >> 16 & 255);
+                    dst[j + 1] = (byte)(d.Color >> 8 & 255);
+                    dst[j + 2] = (byte)(d.Color & 255);
+                    dst[j + 3] = (byte)Math.Round(alpha * d.Opacity);
+                    continue;
+                }
+                var a = green > 0 ? (fillGrad ? fill!(x, y) : fillSolid) : default;
+                var b = red > 0 ? (borderGrad ? border!(x, y) : borderSolid) : default;
+                var c = blue > 0 ? (bgGrad ? background!(x, y) : bgSolid) : default;
+                double fillWeight = green * a.Opacity, borderWeight = red * b.Opacity, backgroundWeight = blue * c.Opacity;
+                double weighted = fillWeight + borderWeight + backgroundWeight;
+                if (weighted == 0)
+                {
+                    dst[j] = dst[j + 1] = dst[j + 2] = dst[j + 3] = 0;
+                    continue;
+                }
+                double invWeighted = 1.0 / weighted;
+                dst[j] = (byte)(((a.Color >> 16 & 255) * fillWeight + (b.Color >> 16 & 255) * borderWeight + (c.Color >> 16 & 255) * backgroundWeight) * invWeighted);
+                dst[j + 1] = (byte)(((a.Color >> 8 & 255) * fillWeight + (b.Color >> 8 & 255) * borderWeight + (c.Color >> 8 & 255) * backgroundWeight) * invWeighted);
+                dst[j + 2] = (byte)(((a.Color & 255) * fillWeight + (b.Color & 255) * borderWeight + (c.Color & 255) * backgroundWeight) * invWeighted);
+                dst[j + 3] = (byte)Math.Round(alpha * (weighted / sum));
             }
-            result[j + 3] = (byte)Math.Round(source[i + 3] * (sum == 0 ? d.Opacity : weighted / sum));
         }
         return new(result, width, height);
 
         Func<int, int, (uint Color, double Opacity)> Ramp(LayerPaint paint)
         {
-            if (!paint.IsGradient) return (_, _) => (paint.Color, paint.Opacity);
             var stops = paint.Points().ToArray();
             var (dx, dy) = paint.Direction();
-            double horizontal = dx / (Math.Abs(dx) + Math.Abs(dy)) / Math.Max(1, width - 1);
-            double vertical = dy / (Math.Abs(dx) + Math.Abs(dy)) / Math.Max(1, inkHeight - 1);
-            double origin = .5 - .5 * (dx + dy) / (Math.Abs(dx) + Math.Abs(dy));
+            double norm = Math.Abs(dx) + Math.Abs(dy);
+            double horizontal = dx / norm / Math.Max(1, width - 1);
+            double vertical = dy / norm / Math.Max(1, inkHeight - 1);
+            double origin = .5 - .5 * (dx + dy) / norm;
             return (x, y) =>
             {
                 double t = Math.Clamp(origin + x * horizontal + y * vertical, 0, 1);

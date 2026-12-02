@@ -41,8 +41,23 @@ public sealed partial class EditRenderer
         var filters = new System.Text.StringBuilder();
         if (appearance.Fill is { } fill)
         {
-            var opacity = $"(0.45*({PaintAlpha(fill)}))";
-            filters.Append(PaintPixels((channel, shift) => $"{channel}(X,Y)*(1-{opacity})+({Channel(fill, shift)})*{opacity}"));
+            if (!fill.IsGradient)
+            {
+                double op = 0.45 * fill.Opacity;
+                if (op > 0)
+                {
+                    double keep = 1 - op;
+                    double r = (fill.Color >> 16 & 255) * op;
+                    double g = (fill.Color >> 8 & 255) * op;
+                    double b = (fill.Color & 255) * op;
+                    filters.Append($",format=rgba,lutrgb=r='val*{Number(keep)}+{Number(r)}':g='val*{Number(keep)}+{Number(g)}':b='val*{Number(keep)}+{Number(b)}'");
+                }
+            }
+            else
+            {
+                var opacity = $"(0.45*({PaintAlpha(fill)}))";
+                filters.Append(PaintPixels((channel, shift) => $"{channel}(X,Y)*(1-{opacity})+({Channel(fill, shift)})*{opacity}"));
+            }
         }
         if (appearance.Background is { } background)
         {
@@ -54,18 +69,35 @@ public sealed partial class EditRenderer
         if (appearance.Stroke is { } stroke)
         {
             int width = Math.Max(1, (int)Math.Round(appearance.StrokeWidth * canvasHeight / 540));
-            filters.Append($",format=rgba,pad=iw+{width * 2}:ih+{width * 2}:{width}:{width}:black@1");
-            string edge = $"lt(X,{width})+gte(X,W-{width})+lt(Y,{width})+gte(Y,H-{width})";
-            filters.Append(PaintPixels((channel, shift) => $"if({edge},{Channel(stroke, shift)},{channel}(X,Y))",
-                $"if({edge},255*({PaintAlpha(stroke)}),alpha(X,Y))"));
+            if (!stroke.IsGradient)
+            {
+                filters.Append($",format=rgba,pad=iw+{width * 2}:ih+{width * 2}:{width}:{width}:0x{stroke.Color:X6}@{Number(stroke.Opacity)}");
+            }
+            else
+            {
+                filters.Append($",format=rgba,pad=iw+{width * 2}:ih+{width * 2}:{width}:{width}:black@1");
+                string edge = $"lt(X,{width})+gte(X,W-{width})+lt(Y,{width})+gte(Y,H-{width})";
+                filters.Append(PaintPixels((channel, shift) => $"if({edge},{Channel(stroke, shift)},{channel}(X,Y))",
+                    $"if({edge},255*({PaintAlpha(stroke)}),alpha(X,Y))"));
+            }
         }
         if (appearance.Shadow is { } shadow)
         {
             int offset = Math.Max(1, (int)Math.Round(appearance.ShadowDistance * canvasHeight / 540));
-            string edge = $"gte(X,{offset})*gte(Y,{offset})*(gte(X,W-{offset})+gte(Y,H-{offset}))";
-            filters.Append($",format=rgba,pad=iw+{offset}:ih+{offset}:0:0:black@0");
-            filters.Append(PaintPixels((channel, shift) => $"if({edge},{Channel(shadow, shift)},{channel}(X,Y))",
-                $"if({edge},180*({PaintAlpha(shadow)}),alpha(X,Y))"));
+            if (!shadow.IsGradient)
+            {
+                string color = $"0x{shadow.Color:X6}@{Number(shadow.Opacity * 180d / 255d)}";
+                filters.Append($",format=rgba,pad=iw+{offset}:ih+{offset}:0:0:black@0" +
+                    $",drawbox=x=iw-{offset}:y={offset}:w={offset}:h=ih-{offset}:color={color}:t=fill:replace=1" +
+                    $",drawbox=x={offset}:y=ih-{offset}:w=iw-{offset * 2}:h={offset}:color={color}:t=fill:replace=1");
+            }
+            else
+            {
+                string edge = $"gte(X,{offset})*gte(Y,{offset})*(gte(X,W-{offset})+gte(Y,H-{offset}))";
+                filters.Append($",format=rgba,pad=iw+{offset}:ih+{offset}:0:0:black@0");
+                filters.Append(PaintPixels((channel, shift) => $"if({edge},{Channel(shadow, shift)},{channel}(X,Y))",
+                    $"if({edge},180*({PaintAlpha(shadow)}),alpha(X,Y))"));
+            }
         }
         return filters.ToString();
     }

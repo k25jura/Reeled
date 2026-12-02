@@ -1,8 +1,8 @@
+using System.Runtime.InteropServices.WindowsRuntime;
 using Microsoft.UI.Xaml.Media.Imaging;
 using Reeled.Models.Editing;
 using Reeled.Services.Editing;
 using Windows.Graphics.Imaging;
-using Windows.Storage.Streams;
 
 namespace Reeled.Views;
 
@@ -29,9 +29,9 @@ public sealed partial class ClipEditorWindow
         {
             var picture = await renderer.CaptionPictureAsync(item, lifetime.Token);
             if (closed) return;
-            using var writer = new DataWriter();
-            writer.WriteBytes(ToPremultipliedBgra(picture.Rgba));
-            using var bitmap = SoftwareBitmap.CreateCopyFromBuffer(writer.DetachBuffer(), BitmapPixelFormat.Bgra8,
+            var bgra = await Task.Run(() => ToPremultipliedBgra(picture.Rgba), lifetime.Token);
+            if (closed) return;
+            using var bitmap = SoftwareBitmap.CreateCopyFromBuffer(bgra.AsBuffer(), BitmapPixelFormat.Bgra8,
                 picture.Width, picture.Height, BitmapAlphaMode.Premultiplied);
             var source = new SoftwareBitmapSource();
             await source.SetBitmapAsync(bitmap);

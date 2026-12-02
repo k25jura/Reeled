@@ -142,7 +142,7 @@ public sealed partial class ClipEditorWindow
 
     private void RefreshMotionInspector()
     {
-        if (activeProjectTab != 0 || SelectedMotionTarget() is not { } target ||
+        if (!projectPanelOpen || activeProjectTab != 0 || SelectedMotionTarget() is not { } target ||
             ReadMotion(target) is not { } state || state.Keys.IsEmpty) return;
         shownProjectPanel = null;
         RefreshProjectPanel();

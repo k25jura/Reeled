@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using System.Runtime.InteropServices.WindowsRuntime;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
@@ -78,11 +79,8 @@ public sealed partial class ClipEditorWindow : Window
         };
         TimelineScroll.LayoutUpdated += (_, _) =>
         {
-            ApplyTimelineScroll();
-            ApplyElementScroll();
-            if (ready && !previewFullscreen && !timelineDrawTimer.IsEnabled &&
-                Math.Abs(lastViewportWidth - TimelineViewportWidth) > .5)
-                ScheduleTimelineDraw();
+            if (pendingTimelineOffset.HasValue) ApplyTimelineScroll();
+            if (pendingElementScroll.HasValue) ApplyElementScroll();
         };
         TrackHeaderScroll.ViewChanged += (_, _) =>
         {
@@ -784,12 +782,7 @@ public sealed partial class ClipEditorWindow : Window
     private static async Task<BitmapImage> DecodeAsync(byte[] bytes, BitmapImage? target = null)
     {
         using var stream = new InMemoryRandomAccessStream();
-        using (var writer = new DataWriter(stream))
-        {
-            writer.WriteBytes(bytes);
-            await writer.StoreAsync();
-            writer.DetachStream();
-        }
+        await stream.WriteAsync(bytes.AsBuffer());
         stream.Seek(0);
         var image = target ?? new BitmapImage();
         await image.SetSourceAsync(stream);

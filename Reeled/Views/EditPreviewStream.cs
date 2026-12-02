@@ -17,7 +17,7 @@ internal sealed class EditPreviewStream : IDisposable
     private readonly int divisor;
     private readonly TimeSpan duration;
     private readonly object gate = new();
-    private readonly Dictionary<TimeSpan, Task<PreviewSamples>> windows = new();
+    private readonly Dictionary<TimeSpan, (Task<PreviewSamples> Task, bool Speculative)> windows = new();
     private TimeSpan warmStart = TimeSpan.MinValue;
     private TimeSpan initialPosition;
     private bool started;
@@ -67,7 +67,7 @@ internal sealed class EditPreviewStream : IDisposable
     public bool IsReadyAt(TimeSpan position)
     {
         lock (gate)
-            return windows.TryGetValue(PreviewWindow.StartAt(duration, position), out var block) && block.IsCompletedSuccessfully;
+            return windows.TryGetValue(PreviewWindow.StartAt(duration, position), out var entry) && entry.Task.IsCompletedSuccessfully;
     }
 
     public Task PrepareAsync(TimeSpan position) => GetWindow(PreviewWindow.StartAt(duration, position));
@@ -95,24 +95,28 @@ internal sealed class EditPreviewStream : IDisposable
                 time = PreviewWindow.EndAt(duration, time))
             {
                 lock (gate) if (warmStart != start) return;
-                await GetWindow(time).ConfigureAwait(false);
+                await GetWindow(time, speculative: time != start).ConfigureAwait(false);
             }
         }
-        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+        catch (OperationCanceledException) { }
         catch (Exception) { /* Demand retries a failed speculative render. */ }
     }
 
-    private Task<PreviewSamples> GetWindow(TimeSpan start)
+    private Task<PreviewSamples> GetWindow(TimeSpan start, bool speculative = false)
     {
         lock (gate)
         {
-            if (windows.TryGetValue(start, out var existing) && !existing.IsFaulted) return existing;
-            return windows[start] = Task.Run(async () =>
+            if (windows.TryGetValue(start, out var existing) && !existing.Task.IsFaulted && !existing.Task.IsCanceled &&
+                (existing.Task.IsCompletedSuccessfully || speculative || !existing.Speculative))
+                return existing.Task;
+            var task = Task.Run(async () =>
             {
                 var (_, slice) = PreviewWindow.At(Sequence, start);
                 var plan = EditPreviewCache.Describe(slice, divisor);
-                return await cache.LoadAsync(plan, token).ConfigureAwait(false);
+                return await cache.LoadAsync(plan, token, speculative).ConfigureAwait(false);
             }, token);
+            windows[start] = (task, speculative);
+            return task;
         }
     }
 

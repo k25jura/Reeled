@@ -359,17 +359,21 @@ public sealed partial class ClipEditorWindow
 
     private async void FinishLivePreview(EditPreviewStream stream)
     {
-        if ((!keepLiveUntilRendered && !heldLivePicture) || ReferenceEquals(liveReleaseStream, stream)) return;
-        liveReleaseStream = stream;
-        // Give the paused decoder time to present the seeked frame before removing the editable picture.
-        await Task.Delay(100);
-        if (ReferenceEquals(liveReleaseStream, stream))
+        try
         {
-            liveReleaseStream = null;
-            if (!closed && transformGesture == null && !inspectorVisualDragging &&
-                ReferenceEquals(stream, previewStream) && OpenedBlockContainsPosition())
-                ClearLivePreview();
+            if ((!keepLiveUntilRendered && !heldLivePicture) || ReferenceEquals(liveReleaseStream, stream)) return;
+            liveReleaseStream = stream;
+            // Give the paused decoder time to present the seeked frame before removing the editable picture.
+            await Task.Delay(100);
+            if (ReferenceEquals(liveReleaseStream, stream))
+            {
+                liveReleaseStream = null;
+                if (!closed && transformGesture == null && !inspectorVisualDragging &&
+                    ReferenceEquals(stream, previewStream) && OpenedBlockContainsPosition())
+                    ClearLivePreview();
+            }
         }
+        catch (Exception ex) { Log.Error("Editor FinishLivePreview", ex); }
     }
 
     private void ClearLivePreview(bool preservePicture = false)

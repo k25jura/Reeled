@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
@@ -111,62 +112,20 @@ public sealed partial class ClipEditorWindow : Window
         Root.SizeChanged += (_, _) => ApplyLayout();
         Closed += OnClosed;
         Monitor.SetMediaPlayer(player);
-        player.MediaOpened += (sender, _) =>
-        {
-            var source = sender.Source;
-            DispatcherQueue.TryEnqueue(() =>
-            {
-                if (closed || previewStream == null || !Equals(source, previewStream.Source) || proxyOpened) return;
-                proxyOpened = true;
-                if (scrubbing && !OpenedBlockContainsPosition()) return;
-                Still.Visibility = Visibility.Collapsed;
-                FinishLivePreview(previewStream);
-                if (playWhenReady) player.Play();
-                UpdateTransport();
-            });
-        };
-        player.MediaEnded += (sender, _) =>
-        {
-            var source = sender.Source;
-            DispatcherQueue.TryEnqueue(() =>
-            {
-                if (closed || previewStream == null || !Equals(source, previewStream.Source) || !playWhenReady) return;
-                document.Seek(previewStream.Sequence.Duration);
-                playWhenReady = false;
-                player.Pause();
-                UpdateTransport();
-            });
-        };
-        player.PlaybackSession.SeekCompleted += (session, _) =>
-        {
-            var observed = session.Position;
-            var source = player.Source;
-            DispatcherQueue.TryEnqueue(() =>
-            {
-                if (!closed && previewStream != null && Equals(source, previewStream.Source) &&
-                    (observed - PreviewPosition).Duration() <= TimeSpan.FromMilliseconds(70))
-                {
-                    viewportSeekPending = false;
-                    UpdateViewportTransform();
-                }
-            });
-        };
-        player.MediaFailed += (sender, e) =>
-        {
-            var source = sender.Source;
-            var message = e.ErrorMessage;
-            DispatcherQueue.TryEnqueue(() =>
-            {
-                if (closed || previewStream == null || !Equals(source, previewStream.Source)) return;
-                ClearProxy(holdPicture: true);
-                Status.Text = L("PreviewFailed") + " " + message;
-                UpdateTransport();
-            });
-        };
+        player.MediaOpened += OnPlayerMediaOpened;
+        player.MediaEnded += OnPlayerMediaEnded;
+        player.PlaybackSession.SeekCompleted += OnPlayerSeekCompleted;
+        player.MediaFailed += OnPlayerMediaFailed;
         timer.Tick += (_, _) =>
         {
-            if (!proxyOpened || player.PlaybackSession.PlaybackState != MediaPlaybackState.Playing) return;
-            document.Seek(player.PlaybackSession.Position);
+            if (closed || !proxyOpened) return;
+            try
+            {
+                if (player.PlaybackSession.PlaybackState != MediaPlaybackState.Playing) return;
+                document.Seek(player.PlaybackSession.Position);
+            }
+            catch (COMException) { return; }
+            catch (ObjectDisposedException) { return; }
             previewStream?.Warm(document.Position);
             UpdateTransport();
         };
@@ -269,20 +228,29 @@ public sealed partial class ClipEditorWindow : Window
 
     private async void OnLoaded(object sender, RoutedEventArgs e)
     {
-        Root.Loaded -= OnLoaded;
-        ready = true;
-        timer.Start();
-        RefreshView();
-        if (initialProject != null)
-            await ReadProjectAsync(initialProject);
-        else if (initialClip != null)
-            await AppendAsync([initialClip], initialRange, initialPosition);
-        if (initialRange == null) cleanSequence = document.Sequence;
-        if (!Motion.IsReduced)
+        try
         {
-            var reveal = new Storyboard();
-            reveal.Children.Add(Motion.Spline(TimelinePanel, "Opacity", 1, Motion.Medium, from: 0));
-            Motion.Begin(reveal);
+            Root.Loaded -= OnLoaded;
+            ready = true;
+            timer.Start();
+            RefreshView();
+            if (initialProject != null)
+                await ReadProjectAsync(initialProject);
+            else if (initialClip != null)
+                await AppendAsync([initialClip], initialRange, initialPosition);
+            if (closed) return;
+            if (initialRange == null) cleanSequence = document.Sequence;
+            if (!Motion.IsReduced)
+            {
+                var reveal = new Storyboard();
+                reveal.Children.Add(Motion.Spline(TimelinePanel, "Opacity", 1, Motion.Medium, from: 0));
+                Motion.Begin(reveal);
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.Error("Editor OnLoaded", ex);
+            if (!closed) Status.Text = ex.Message;
         }
     }
 
@@ -541,18 +509,25 @@ public sealed partial class ClipEditorWindow : Window
 
     private async void SeekPreviewDecoder()
     {
+        if (closed) return;
         int revision = ++viewportSeekRevision;
         var target = PreviewPosition;
-        viewportSeekPending = (player.PlaybackSession.Position - target).Duration() > TimeSpan.FromMilliseconds(20);
-        player.PlaybackSession.Position = target;
-        if (!viewportSeekPending) return;
-        // Some paused decoders report the destination without raising a seek-completed event.
-        await Task.Delay(180);
-        if (!closed && revision == viewportSeekRevision && viewportSeekPending)
+        try
         {
-            viewportSeekPending = false;
-            UpdateViewportTransform();
+            viewportSeekPending = (player.PlaybackSession.Position - target).Duration() > TimeSpan.FromMilliseconds(20);
+            player.PlaybackSession.Position = target;
+            if (!viewportSeekPending) return;
+            // Some paused decoders report the destination without raising a seek-completed event.
+            await Task.Delay(180);
+            if (!closed && revision == viewportSeekRevision && viewportSeekPending)
+            {
+                viewportSeekPending = false;
+                UpdateViewportTransform();
+            }
         }
+        catch (COMException) { viewportSeekPending = false; }
+        catch (ObjectDisposedException) { viewportSeekPending = false; }
+        catch (Exception ex) { Log.Error("Editor SeekPreviewDecoder", ex); viewportSeekPending = false; }
     }
 
     private void BeginScrub()
@@ -593,7 +568,9 @@ public sealed partial class ClipEditorWindow : Window
         {
             CancelStill();
             Still.Visibility = Visibility.Collapsed;
-            player.PlaybackSession.Position = PreviewPosition;
+            try { player.PlaybackSession.Position = PreviewPosition; }
+            catch (COMException) { }
+            catch (ObjectDisposedException) { }
             FinishLivePreview(previewStream!);
         }
         else if (HasVisualEditsAtPlayhead())
@@ -634,7 +611,7 @@ public sealed partial class ClipEditorWindow : Window
 
     private TimeSpan PreviewPosition => TimeSpan.FromTicks(Math.Min(document.Position.Ticks, Math.Max(0, document.Duration.Ticks - 1)));
 
-    private bool OpenedBlockContainsPosition() => proxyOpened && previewStream!.IsReadyAt(document.Position);
+    private bool OpenedBlockContainsPosition() => !closed && proxyOpened && previewStream != null && previewStream.IsReadyAt(document.Position);
 
     private bool PreviewMatches(EditPreviewStream stream)
     {
@@ -710,11 +687,12 @@ public sealed partial class ClipEditorWindow : Window
             CancelPreview.Visibility = Visibility.Visible;
             await stream.PrepareAsync(position).WaitAsync(request.Token);
             request.Token.ThrowIfCancellationRequested();
+            if (closed) return;
             stream.SetInitialPosition(PreviewPosition);
             stream.Warm(position);
             player.Source = stream.Source;
             previewStream = stream;
-            heldPreview?.Dispose();
+            RetirePreview(heldPreview);
             heldPreview = null;
             Status.Text = "";
         }
@@ -737,7 +715,7 @@ public sealed partial class ClipEditorWindow : Window
                 pendingPreview = null;
                 if (!closed) CancelPreview.Visibility = Visibility.Collapsed;
             }
-            if (!ReferenceEquals(previewStream, stream) && !ReferenceEquals(heldPreview, stream)) stream?.Dispose();
+            if (!ReferenceEquals(previewStream, stream) && !ReferenceEquals(heldPreview, stream)) RetirePreview(stream);
         }
     }
 
@@ -824,6 +802,106 @@ public sealed partial class ClipEditorWindow : Window
         stillRequest = null;
     }
 
+    private void OnPlayerMediaOpened(MediaPlayer sender, object args)
+    {
+        if (closed) return;
+        IMediaPlaybackSource? source;
+        try { source = sender.Source; }
+        catch (COMException) { return; }
+        catch (ObjectDisposedException) { return; }
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            if (closed || previewStream == null || !Equals(source, previewStream.Source) || proxyOpened) return;
+            proxyOpened = true;
+            if (scrubbing && !OpenedBlockContainsPosition()) return;
+            Still.Visibility = Visibility.Collapsed;
+            FinishLivePreview(previewStream);
+            if (playWhenReady)
+            {
+                try { player.Play(); }
+                catch (COMException) { }
+                catch (ObjectDisposedException) { }
+            }
+            UpdateTransport();
+        });
+    }
+
+    private void OnPlayerMediaEnded(MediaPlayer sender, object args)
+    {
+        if (closed) return;
+        IMediaPlaybackSource? source;
+        try { source = sender.Source; }
+        catch (COMException) { return; }
+        catch (ObjectDisposedException) { return; }
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            if (closed || previewStream == null || !Equals(source, previewStream.Source) || !playWhenReady) return;
+            document.Seek(previewStream.Sequence.Duration);
+            playWhenReady = false;
+            try { player.Pause(); }
+            catch (COMException) { }
+            catch (ObjectDisposedException) { }
+            UpdateTransport();
+        });
+    }
+
+    private void OnPlayerSeekCompleted(MediaPlaybackSession session, object args)
+    {
+        if (closed) return;
+        TimeSpan observed;
+        IMediaPlaybackSource? source;
+        try
+        {
+            observed = session.Position;
+            source = player.Source;
+        }
+        catch (COMException) { return; }
+        catch (ObjectDisposedException) { return; }
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            if (!closed && previewStream != null && Equals(source, previewStream.Source) &&
+                (observed - PreviewPosition).Duration() <= TimeSpan.FromMilliseconds(70))
+            {
+                viewportSeekPending = false;
+                UpdateViewportTransform();
+            }
+        });
+    }
+
+    private void OnPlayerMediaFailed(MediaPlayer sender, MediaPlayerFailedEventArgs e)
+    {
+        if (closed) return;
+        IMediaPlaybackSource? source;
+        string message;
+        try
+        {
+            source = sender.Source;
+            message = e.ErrorMessage;
+        }
+        catch (COMException) { return; }
+        catch (ObjectDisposedException) { return; }
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            if (closed || previewStream == null || !Equals(source, previewStream.Source)) return;
+            ClearProxy(holdPicture: true);
+            Status.Text = L("PreviewFailed") + " " + message;
+            UpdateTransport();
+        });
+    }
+
+    private static void RetirePreview(EditPreviewStream? stream)
+    {
+        if (stream == null) return;
+        // Stop buffering and drop sample memory immediately, then defer closing the WinRT
+        // MediaSource so MediaPlayer / RTMediaFrame finishes switching pipelines without RO_E_CLOSED.
+        stream.StopBuffering();
+        _ = Task.Run(async () =>
+        {
+            await Task.Delay(500).ConfigureAwait(false);
+            stream.Dispose();
+        });
+    }
+
     private void ClearProxy(bool holdPicture = false)
     {
         viewportSeekRevision++;
@@ -834,17 +912,23 @@ public sealed partial class ClipEditorWindow : Window
         pendingPreview?.StopBuffering();
         pendingPreview = null;
         if (!closed) CancelPreview.Visibility = Visibility.Collapsed;
-        player.Pause();
+        try { player.Pause(); }
+        catch (COMException) { }
+        catch (ObjectDisposedException) { }
         if (holdPicture && proxyOpened)
         {
+            var previousHeld = heldPreview;
             heldPreview = previewStream;
             heldPreview?.StopBuffering();
+            if (!ReferenceEquals(previousHeld, heldPreview)) RetirePreview(previousHeld);
         }
         else if (!holdPicture || previewStream != null)
         {
-            player.Source = null;
-            previewStream?.Dispose();
-            heldPreview?.Dispose();
+            try { player.Source = null; }
+            catch (COMException) { }
+            catch (ObjectDisposedException) { }
+            RetirePreview(previewStream);
+            RetirePreview(heldPreview);
             heldPreview = null;
         }
         proxyOpened = false;
@@ -853,17 +937,36 @@ public sealed partial class ClipEditorWindow : Window
 
     private async void OnClosed(object sender, WindowEventArgs e)
     {
-        closed = true;
-        AppWindow.Closing -= OnEditorClosing;
-        loc.LanguageChanged -= OnLanguageChanged;
-        lifetime.Cancel();
-        timer.Stop();
-        scrubTimer.Stop();
-        timelineDrawTimer.Stop();
-        ClearProxy();
-        Monitor.SetMediaPlayer(null);
-        player.Dispose();
-        await previewCache.DisposeAsync();
-        lifetime.Dispose();
+        try
+        {
+            closed = true;
+            AppWindow.Closing -= OnEditorClosing;
+            loc.LanguageChanged -= OnLanguageChanged;
+            try
+            {
+                player.MediaOpened -= OnPlayerMediaOpened;
+                player.MediaEnded -= OnPlayerMediaEnded;
+                player.PlaybackSession.SeekCompleted -= OnPlayerSeekCompleted;
+                player.MediaFailed -= OnPlayerMediaFailed;
+            }
+            catch (COMException) { }
+            catch (ObjectDisposedException) { }
+            lifetime.Cancel();
+            timer.Stop();
+            scrubTimer.Stop();
+            timelineDrawTimer.Stop();
+            ClearProxy();
+            Monitor.SetMediaPlayer(null);
+            // Give RTMediaFrame / MediaPlayerElement a beat to detach from the MediaPlayer before closing it.
+            await Task.Delay(200);
+            try { player.Dispose(); }
+            catch (COMException) { }
+            catch (ObjectDisposedException) { }
+            await previewCache.DisposeAsync();
+        }
+        catch (Exception ex)
+        {
+            Log.Error("Editor OnClosed", ex);
+        }
     }
 }

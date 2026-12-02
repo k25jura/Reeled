@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using System.Runtime.InteropServices.WindowsRuntime;
 using Reeled.Models.Editing;
 using Reeled.Services.Editing;
@@ -12,6 +13,7 @@ internal sealed class EditPreviewStream : IDisposable
     private readonly EditPreviewCache cache;
     private readonly CancellationTokenSource cancellation = new();
     private readonly CancellationToken token;
+    private readonly MediaStreamSource stream;
     private readonly int divisor;
     private readonly TimeSpan duration;
     private readonly object gate = new();
@@ -19,6 +21,8 @@ internal sealed class EditPreviewStream : IDisposable
     private TimeSpan warmStart = TimeSpan.MinValue;
     private TimeSpan initialPosition;
     private bool started;
+    private bool stopped;
+    private bool disposed;
     private Cursor video = new(), audio = new();
 
     private sealed class Cursor
@@ -49,7 +53,7 @@ internal sealed class EditPreviewStream : IDisposable
         picture.FrameRate.Denominator = 1000;
         picture.PixelAspectRatio.Numerator = picture.PixelAspectRatio.Denominator = 1;
         var sound = AudioEncodingProperties.CreatePcm(PreviewSamples.AudioRate, PreviewSamples.AudioChannels, 16);
-        var stream = new MediaStreamSource(new VideoStreamDescriptor(picture), new AudioStreamDescriptor(sound))
+        stream = new MediaStreamSource(new VideoStreamDescriptor(picture), new AudioStreamDescriptor(sound))
         {
             Duration = duration,
             CanSeek = true,
@@ -117,6 +121,7 @@ internal sealed class EditPreviewStream : IDisposable
         TimeSpan position;
         lock (gate)
         {
+            if (stopped || token.IsCancellationRequested) return;
             if (started && args.Request.StartPosition == null) return;
             position = args.Request.StartPosition.GetValueOrDefault(initialPosition);
             if (!started && position == TimeSpan.Zero) position = initialPosition;
@@ -124,14 +129,24 @@ internal sealed class EditPreviewStream : IDisposable
             video = new Cursor { Position = position };
             audio = new Cursor { Position = position };
         }
-        args.Request.SetActualStartPosition(position);
+        try { args.Request.SetActualStartPosition(position); }
+        catch (COMException) { return; }
+        catch (ObjectDisposedException) { return; }
         Warm(position);
     }
 
     private async void OnSampleRequested(MediaStreamSource sender, MediaStreamSourceSampleRequestedEventArgs args)
     {
-        var request = args.Request;
-        var deferral = request.GetDeferral();
+        MediaStreamSourceSampleRequest request;
+        MediaStreamSourceSampleRequestDeferral deferral;
+        try
+        {
+            request = args.Request;
+            deferral = request.GetDeferral();
+        }
+        catch (COMException) { return; }
+        catch (ObjectDisposedException) { return; }
+
         try
         {
             bool isVideo = request.StreamDescriptor is VideoStreamDescriptor;
@@ -139,6 +154,7 @@ internal sealed class EditPreviewStream : IDisposable
             TimeSpan position;
             lock (gate)
             {
+                if (stopped || token.IsCancellationRequested) return;
                 cursor = isVideo ? video : audio;
                 position = cursor.Position;
             }
@@ -148,7 +164,7 @@ internal sealed class EditPreviewStream : IDisposable
             var block = await GetWindow(start).ConfigureAwait(false);
             lock (gate)
             {
-                if (token.IsCancellationRequested || !ReferenceEquals(cursor, isVideo ? video : audio)) return;
+                if (stopped || token.IsCancellationRequested || !ReferenceEquals(cursor, isVideo ? video : audio)) return;
                 var sample = isVideo ? VideoSample(block, start, end, position) : AudioSample(block, start, end, position);
                 sample.Discontinuous = cursor.First;
                 cursor.First = false;
@@ -156,51 +172,79 @@ internal sealed class EditPreviewStream : IDisposable
                 request.Sample = sample;
             }
         }
-        catch (Exception) when (token.IsCancellationRequested) { }
+        catch (Exception) when (stopped || token.IsCancellationRequested) { }
+        catch (COMException) when (stopped || disposed) { }
+        catch (ObjectDisposedException) when (stopped || disposed) { }
         catch (Exception ex)
         {
             Helpers.Log.Error("Streaming editor preview", ex);
-            sender.NotifyError(MediaStreamSourceErrorStatus.FailedToOpenFile);
+            try { sender.NotifyError(MediaStreamSourceErrorStatus.FailedToOpenFile); }
+            catch (COMException) { }
+            catch (ObjectDisposedException) { }
         }
-        finally { deferral.Complete(); }
+        finally
+        {
+            try { deferral.Complete(); }
+            catch (COMException) { }
+            catch (ObjectDisposedException) { }
+        }
     }
 
     private static MediaStreamSample VideoSample(PreviewSamples block, TimeSpan start, TimeSpan end, TimeSpan position)
     {
-        long span = (end - start).Ticks;
+        long span = Math.Max(1, (end - start).Ticks);
         int count = block.Frames.Length;
-        long relative = (position - start).Ticks;
-        int index = (int)Math.Min(count - 1, ((relative + 1) * count - 1) / span);
+        long relative = Math.Max(0, (position - start).Ticks);
+        int index = Math.Clamp((int)(((relative + 1) * count - 1) / span), 0, count - 1);
         var (offset, length) = block.Frames[index];
         long next = span * (index + 1) / count;
         var sample = MediaStreamSample.CreateFromBuffer(block.Video.AsBuffer(offset, length), position);
         sample.KeyFrame = true;
-        sample.Duration = TimeSpan.FromTicks(next - relative);
+        sample.Duration = TimeSpan.FromTicks(Math.Max(1, next - relative));
         return sample;
     }
 
     private static MediaStreamSample AudioSample(PreviewSamples block, TimeSpan start, TimeSpan end, TimeSpan position)
     {
         int total = block.Audio.Length / PreviewSamples.BytesPerAudioFrame;
-        int index = Math.Min(total - 1, (int)Math.Round((position - start).TotalSeconds * PreviewSamples.AudioRate));
+        int index = Math.Clamp((int)Math.Round((position - start).TotalSeconds * PreviewSamples.AudioRate), 0, total - 1);
         int next = Math.Min(total, index + 1024);
         var nextTime = next == total ? end : start + TimeSpan.FromSeconds((double)next / PreviewSamples.AudioRate);
         var sample = MediaStreamSample.CreateFromBuffer(block.Audio.AsBuffer(index * PreviewSamples.BytesPerAudioFrame,
             (next - index) * PreviewSamples.BytesPerAudioFrame), position);
-        sample.Duration = nextTime - position;
+        sample.Duration = TimeSpan.FromTicks(Math.Max(1, (nextTime - position).Ticks));
         return sample;
     }
 
     public void StopBuffering()
     {
-        cancellation.Cancel();
-        lock (gate) windows.Clear();
+        lock (gate)
+        {
+            if (stopped) return;
+            stopped = true;
+            windows.Clear();
+        }
+        try
+        {
+            stream.Starting -= OnStarting;
+            stream.SampleRequested -= OnSampleRequested;
+        }
+        catch (COMException) { }
+        catch (ObjectDisposedException) { }
+        try { cancellation.Cancel(); }
+        catch (ObjectDisposedException) { }
     }
 
     public void Dispose()
     {
         StopBuffering();
-        Source.Dispose();
-        cancellation.Dispose();
+        lock (gate)
+        {
+            if (disposed) return;
+            disposed = true;
+        }
+        try { Source.Dispose(); }
+        catch (COMException) { }
+        catch (ObjectDisposedException) { }
     }
 }

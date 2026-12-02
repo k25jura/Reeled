@@ -253,13 +253,17 @@ public sealed partial class ClipEditorWindow
 
     private async void TimelineDividerReleased(object sender, PointerRoutedEventArgs e)
     {
-        if (e.Pointer.PointerId != timelineResizePointer) return;
-        timelineResizePointer = null;
-        TimelineDividerHighlight.Opacity = 0;
-        TimelineDivider.ReleasePointerCapture(e.Pointer);
-        var storage = LayoutStorage;
-        storage.CurrentSettings.EditorTimelineHeight = timelineHeight;
-        await storage.SaveSettingsAsync(storage.CurrentSettings);
+        try
+        {
+            if (e.Pointer.PointerId != timelineResizePointer) return;
+            timelineResizePointer = null;
+            TimelineDividerHighlight.Opacity = 0;
+            TimelineDivider.ReleasePointerCapture(e.Pointer);
+            var storage = LayoutStorage;
+            storage.CurrentSettings.EditorTimelineHeight = timelineHeight;
+            await storage.SaveSettingsAsync(storage.CurrentSettings);
+        }
+        catch (Exception ex) { Log.Error("Editor TimelineDividerReleased", ex); }
     }
 
     private void TimelineWheel(object sender, PointerRoutedEventArgs e)
@@ -438,58 +442,62 @@ public sealed partial class ClipEditorWindow
 
     private async void ShowPreciseTrim(FrameworkElement anchor, Point? position = null)
     {
-        var element = SelectedElement();
-        int selection = document.Selection;
-        int? track = selectedAudio;
-        var segment = document.Selected;
-        if (element == null && segment == null) return;
-        bool detached = false;
-        if (element == null && track is int index) element = document.EmbeddedAudio(selection, index);
-        if (element is { Kind: ElementKind.Audio } audio && audio.AudioSourceDuration == null)
+        try
         {
-            var duration = await AudioDurationAsync(audio);
-            if (closed || selection != document.Selection || track != selectedAudio ||
-                (track == null && SelectedElement()?.Id != audio.Id)) return;
-            if (duration.HasValue) element = audio with { AudioSourceDuration = duration };
-        }
-
-        var fields = new StackPanel { Width = 290, Spacing = 9, Tag = ItemHistoryScope("precise-trim") };
-        var heading = Label(L("ApplyTrim"));
-        heading.FontWeight = Microsoft.UI.Text.FontWeights.SemiBold;
-        fields.Children.Add(heading);
-        if (element != null)
-        {
-            var current = element;
-            var duration = document.Duration.TotalSeconds;
-            Parameter(fields, "ElementStart", current.Start.TotalSeconds, 0, duration, value =>
-                ApplyElementTrim(TimeSpan.FromSeconds(value), TimelineEditEdge.Move)?.Start.TotalSeconds);
-            Parameter(fields, "ElementLength", current.Length.TotalSeconds, .001, Math.Max(duration, current.Length.TotalSeconds), value =>
-                ApplyElementTrim(current.Start + TimeSpan.FromSeconds(value), TimelineEditEdge.End)?.Length.TotalSeconds);
-
-            EditElement? ApplyElementTrim(TimeSpan target, TimelineEditEdge edge)
+            var element = SelectedElement();
+            int selection = document.Selection;
+            int? track = selectedAudio;
+            var segment = document.Selected;
+            if (element == null && segment == null) return;
+            bool detached = false;
+            if (element == null && track is int index) element = document.EmbeddedAudio(selection, index);
+            if (element is { Kind: ElementKind.Audio } audio && audio.AudioSourceDuration == null)
             {
-                var updated = current.WithTimelineTiming(target, edge, document.Duration);
-                if (updated == current) return current;
-                if (track is int trackIndex && !detached)
-                {
-                    if (selection != document.Selection || !document.DetachAudio(selection, trackIndex, updated)) return null;
-                    detached = true;
-                    selectedElement = updated.Id;
-                    selectedAudio = null;
-                    transformSegment = null;
-                }
-                else document.PutElement(updated);
-                RefreshEdit(refreshInspector: false);
-                return current = updated;
+                var duration = await AudioDurationAsync(audio);
+                if (closed || selection != document.Selection || track != selectedAudio ||
+                    (track == null && SelectedElement()?.Id != audio.Id)) return;
+                if (duration.HasValue) element = audio with { AudioSourceDuration = duration };
             }
+
+            var fields = new StackPanel { Width = 290, Spacing = 9, Tag = ItemHistoryScope("precise-trim") };
+            var heading = Label(L("ApplyTrim"));
+            heading.FontWeight = Microsoft.UI.Text.FontWeights.SemiBold;
+            fields.Children.Add(heading);
+            if (element != null)
+            {
+                var current = element;
+                var duration = document.Duration.TotalSeconds;
+                Parameter(fields, "ElementStart", current.Start.TotalSeconds, 0, duration, value =>
+                    ApplyElementTrim(TimeSpan.FromSeconds(value), TimelineEditEdge.Move)?.Start.TotalSeconds);
+                Parameter(fields, "ElementLength", current.Length.TotalSeconds, .001, Math.Max(duration, current.Length.TotalSeconds), value =>
+                    ApplyElementTrim(current.Start + TimeSpan.FromSeconds(value), TimelineEditEdge.End)?.Length.TotalSeconds);
+
+                EditElement? ApplyElementTrim(TimeSpan target, TimelineEditEdge edge)
+                {
+                    var updated = current.WithTimelineTiming(target, edge, document.Duration);
+                    if (updated == current) return current;
+                    if (track is int trackIndex && !detached)
+                    {
+                        if (selection != document.Selection || !document.DetachAudio(selection, trackIndex, updated)) return null;
+                        detached = true;
+                        selectedElement = updated.Id;
+                        selectedAudio = null;
+                        transformSegment = null;
+                    }
+                    else document.PutElement(updated);
+                    RefreshEdit(refreshInspector: false);
+                    return current = updated;
+                }
+            }
+            else if (segment != null) AddTrimFields(segment, fields);
+            var flyout = new Flyout { Content = fields, Placement = FlyoutPlacementMode.TopEdgeAlignedLeft };
+            flyout.Closed += (_, _) => { if (detached && !closed) RefreshProjectPanel(); };
+            if (!anchor.IsLoaded) return;
+            if (position is Point point)
+                flyout.ShowAt(anchor, new FlyoutShowOptions { Position = point, Placement = flyout.Placement });
+            else flyout.ShowAt(anchor);
         }
-        else if (segment != null) AddTrimFields(segment, fields);
-        var flyout = new Flyout { Content = fields, Placement = FlyoutPlacementMode.TopEdgeAlignedLeft };
-        flyout.Closed += (_, _) => { if (detached && !closed) RefreshProjectPanel(); };
-        if (!anchor.IsLoaded) return;
-        if (position is Point point)
-            flyout.ShowAt(anchor, new FlyoutShowOptions { Position = point, Placement = flyout.Placement });
-        else flyout.ShowAt(anchor);
+        catch (Exception ex) { Log.Error("Editor ShowPreciseTrim", ex); }
     }
 
     private static void SetEditorTaskbarIdentity(nint hwnd)

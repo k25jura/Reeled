@@ -102,9 +102,8 @@ public sealed partial class ClipEditorWindow
         foreach (int index in audioLaneIndices)
         {
             if (segment != null && HasAudioTrack(segment, index)) BuildAudioControls(segment, index);
-            else
+            else if (document.Sequence.Segments.FirstOrDefault(part => HasAudioTrack(part, index)) is { } withTrack)
             {
-                var withTrack = document.Sequence.Segments.First(part => HasAudioTrack(part, index));
                 AddTrackLabel(TrackName(withTrack, withTrack.Tracks[index].StreamIndex), AudioHeight, sourceAudioTrack);
             }
         }
@@ -154,7 +153,7 @@ public sealed partial class ClipEditorWindow
             HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center }
     };
 
-    private double ElementLaneTop(EditElement item) => elementLanes[item.Id];
+    private double ElementLaneTop(EditElement item) => elementLanes.TryGetValue(item.Id, out var top) ? top : FilmTop;
 
     private Grid TrackCaption(string name, TrackAppearance appearance)
     {
@@ -310,9 +309,13 @@ public sealed partial class ClipEditorWindow
 
     private string TrackName(EditSegment s, int streamIndex)
     {
-        int index = s.Source.AudioStreams.IndexOf(s.Source.AudioStreams.First(a => a.StreamIndex == streamIndex));
-        string name = s.Source.AudioStreams[index].Name;
-        return string.IsNullOrWhiteSpace(name) ? string.Format(L("AudioTrack"), index + 1) : name;
+        for (int i = 0; i < s.Source.AudioStreams.Length; i++)
+        {
+            if (s.Source.AudioStreams[i].StreamIndex != streamIndex) continue;
+            string name = s.Source.AudioStreams[i].Name;
+            return string.IsNullOrWhiteSpace(name) ? string.Format(L("AudioTrack"), i + 1) : name;
+        }
+        return string.Format(L("AudioTrack"), streamIndex + 1);
     }
 
     private IEnumerable<ClipBookmark> Bookmarks(string path) =>
@@ -473,10 +476,14 @@ public sealed partial class ClipEditorWindow
 
     private async void ToggleTimelineSnap(object sender, RoutedEventArgs e)
     {
-        snapTimeline = Snap.IsChecked == true;
-        var storage = LayoutStorage;
-        storage.CurrentSettings.EditorTimelineSnap = snapTimeline;
-        await storage.SaveSettingsAsync(storage.CurrentSettings);
+        try
+        {
+            snapTimeline = Snap.IsChecked == true;
+            var storage = LayoutStorage;
+            storage.CurrentSettings.EditorTimelineSnap = snapTimeline;
+            await storage.SaveSettingsAsync(storage.CurrentSettings);
+        }
+        catch (Exception ex) { Log.Error("Editor ToggleTimelineSnap", ex); }
     }
 
     private void Place(FrameworkElement item, double x, double y)
@@ -760,33 +767,37 @@ public sealed partial class ClipEditorWindow
         };
         tile.PointerReleased += async (_, e) =>
         {
-            if (timelineItemPointer != e.Pointer.PointerId || original is not { } item) return;
-            var point = e.GetCurrentPoint(Lanes).Position;
-            double dx = point.X - origin.X, dy = point.Y - origin.Y;
-            TrackMovement(dx, dy);
-            bool dragged = moved;
-            int layerDelta = changingLayer ? LayerDrop(item, y + AudioHeight / 2 + dy).Delta : 0;
-            var expected = sequence;
-            var target = EditTarget(item, dx, !AltHeld());
-            var changedEdge = edge;
-            var audioDuration = dragged && changedEdge == TimelineEditEdge.End && item.Kind == ElementKind.Audio
-                ? AudioDurationAsync(item) : null;
-            Stop();
-            tile.ReleasePointerCapture(e.Pointer);
-            e.Handled = true;
-            Play.Focus(FocusState.Pointer);
-            if (!dragged) { select(); return; }
-            if (changingLayer)
+            try
             {
-                if (ReferenceEquals(expected, document.Sequence)) MoveTimelineLayer(item, layerDelta);
-                return;
+                if (timelineItemPointer != e.Pointer.PointerId || original is not { } item) return;
+                var point = e.GetCurrentPoint(Lanes).Position;
+                double dx = point.X - origin.X, dy = point.Y - origin.Y;
+                TrackMovement(dx, dy);
+                bool dragged = moved;
+                int layerDelta = changingLayer ? LayerDrop(item, y + AudioHeight / 2 + dy).Delta : 0;
+                var expected = sequence;
+                var target = EditTarget(item, dx, !AltHeld());
+                var changedEdge = edge;
+                var audioDuration = dragged && changedEdge == TimelineEditEdge.End && item.Kind == ElementKind.Audio
+                    ? AudioDurationAsync(item) : null;
+                Stop();
+                tile.ReleasePointerCapture(e.Pointer);
+                e.Handled = true;
+                Play.Focus(FocusState.Pointer);
+                if (!dragged) { select(); return; }
+                if (changingLayer)
+                {
+                    if (ReferenceEquals(expected, document.Sequence)) MoveTimelineLayer(item, layerDelta);
+                    return;
+                }
+                // A legacy project may need to probe the original audio before an end trim can extend it.
+                if (audioDuration != null) await audioDuration;
+                if (closed || timelineItemPointer.HasValue || !ReferenceEquals(expected, document.Sequence)) return;
+                var proposed = WithKnownAudioDuration(item).WithTimelineTiming(target, changedEdge, document.Duration);
+                if (proposed.Start != item.Start || proposed.Length != item.Length || proposed.SourceOffset != item.SourceOffset)
+                    commit(proposed);
             }
-            // A legacy project may need to probe the original audio before an end trim can extend it.
-            if (audioDuration != null) await audioDuration;
-            if (closed || timelineItemPointer.HasValue || !ReferenceEquals(expected, document.Sequence)) return;
-            var proposed = WithKnownAudioDuration(item).WithTimelineTiming(target, changedEdge, document.Duration);
-            if (proposed.Start != item.Start || proposed.Length != item.Length || proposed.SourceOffset != item.SourceOffset)
-                commit(proposed);
+            catch (Exception ex) { Log.Error("Editor timeline item release", ex); }
         };
         tile.PointerCaptureLost += (_, e) => { if (timelineItemPointer == e.Pointer.PointerId && original != null) Stop(); };
         tile.PointerCanceled += (_, e) =>

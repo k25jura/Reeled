@@ -386,6 +386,7 @@ public sealed partial class ClipEditorWindow
                 closeApproved = true;
                 Close();
             }
+            catch (Exception ex) { Log.Error("Editor OnEditorClosing", ex); }
             finally { projectDialogOpen = false; }
         })) projectDialogOpen = false;
     }
@@ -399,9 +400,17 @@ public sealed partial class ClipEditorWindow
         Activate();
     }
 
-    private async void SaveProjectClick(object sender, RoutedEventArgs e) => await SaveFromToolbarAsync(false);
+    private async void SaveProjectClick(object sender, RoutedEventArgs e)
+    {
+        try { await SaveFromToolbarAsync(false); }
+        catch (Exception ex) { Log.Error("Editor SaveProjectClick", ex); }
+    }
 
-    private async void SaveProjectAsClick(object sender, RoutedEventArgs e) => await SaveFromToolbarAsync(true);
+    private async void SaveProjectAsClick(object sender, RoutedEventArgs e)
+    {
+        try { await SaveFromToolbarAsync(true); }
+        catch (Exception ex) { Log.Error("Editor SaveProjectAsClick", ex); }
+    }
 
     private async Task SaveFromToolbarAsync(bool choosePath)
     {

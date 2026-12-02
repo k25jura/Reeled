@@ -630,6 +630,8 @@ public sealed partial class ClipEditorWindow
                     if (thumbnails.TryGetValue(key, out var bitmap)) picture.Source = bitmap;
                     else jobs.Add(() => LoadThumbnail(picture, media, item.SourceOffset, ct));
                 }
+                else if (viewportImages.TryGetValue(item.Value, out var loaded) && loaded.PixelWidth > 0)
+                    picture.Source = loaded;
                 else
                 {
                     if (!overlayThumbnails.TryGetValue(item.Value, out var bitmap))

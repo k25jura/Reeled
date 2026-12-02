@@ -44,7 +44,7 @@ public sealed partial class EditRenderer
         public string Position(string clock, int width, int height) =>
             $"x='(W-w)/2+({Expression(p => p.X, clock)})*{width}':y='(H-h)/2+({Expression(p => p.Y, clock)})*{height}'";
 
-        public string Transform(double reference, int canvasWidth, int canvasHeight, double nominalWidth, double nominalHeight)
+        public string Transform(double reference, int canvasWidth, int canvasHeight, double nominalWidth, double nominalHeight, string label)
         {
             string uniform = Expression(p => p.Scale / reference, "t");
             string x = Expression(p => p.ScaleX, "t"), y = Expression(p => p.ScaleY, "t");
@@ -67,11 +67,23 @@ public sealed partial class EditRenderer
                 filters += $",hflip=enable='gte({Expression(p => p.FlipX ? 1 : 0, "t", discrete: true)},0.5)'";
             if (keys.Any(key => key.Value.FlipY) || (keys.IsEmpty && fallback.FlipY))
                 filters += $",vflip=enable='gte({Expression(p => p.FlipY ? 1 : 0, "t", discrete: true)},0.5)'";
-            if (keys.Any(key => key.Value.Rotation != 0) || (keys.IsEmpty && fallback.Rotation != 0))
-                filters += $",rotate=a='({Expression(p => p.Rotation, "t")})*PI/180':ow='2*ceil(hypot(iw,ih)/2)':oh=ow:c=black@0";
+            string rotation = Expression(p => p.Rotation, "t");
+            if (rotation.Contains('t'))
+            {
+                var lowest = keys.Min(key => key.Value.Rotation);
+                var highest = keys.Max(key => key.Value.Rotation);
+                var sine = highest - lowest >= 180 || Math.Ceiling((lowest - 90) / 180) <= Math.Floor((highest - 90) / 180)
+                    ? 1 : Math.Max(Math.Abs(Math.Sin(lowest * Math.PI / 180)), Math.Abs(Math.Sin(highest * Math.PI / 180)));
+                filters += $",rotate=a='({rotation})*PI/180':ow='2*ceil(min(hypot(iw,ih),iw+ih*{Number(sine)})/2)':" +
+                    $"oh='2*ceil(min(hypot(iw,ih),ih+iw*{Number(sine)})/2)':c=black@0";
+            }
+            else if (rotation != "0")
+                filters += Rotate(Parse(rotation));
             string opacity = Expression(p => p.Opacity, "T");
             if (opacity != "1")
-                filters += opacity.Contains('T') ? $",format=gbrap,geq=r='r(X,Y)':g='g(X,Y)':b='b(X,Y)':a='alpha(X,Y)*({opacity})'" :
+                filters += opacity.Contains('T') ? $",split[{label}color][{label}mask];[{label}mask]alphaextract," +
+                    $"geq=lum='lum(X,Y)*if(eq(X,0),st(0,{opacity}),ld(0))':interpolation=nearest[{label}alpha];" +
+                    $"[{label}color][{label}alpha]alphamerge" :
                     $",colorchannelmixer=aa={opacity}";
             return filters;
         }

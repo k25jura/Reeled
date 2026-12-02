@@ -232,8 +232,10 @@ public sealed partial class EditRenderer
         InRange(appearance.Opacity, 0, 1) && InRange(appearance.StrokeWidth, .5, 48) && InRange(appearance.ShadowDistance, 1, 64) &&
         new[] { appearance.Fill, appearance.Stroke, appearance.Background, appearance.Shadow }.All(paint =>
             paint == null || paint.Color <= 0xffffff && paint.EndColor is not > 0xffffff && InRange(paint.Angle, 0, 360) &&
+            InRange(paint.Opacity, 0, 1) && InRange(paint.EndOpacity, 0, 1) &&
             !paint.Stops.IsDefault && paint.Stops.Length <= 8 && paint.Stops.All(stop => stop != null && stop.Color <= 0xffffff &&
-                stop.Position > 0 && stop.Position < 1) && paint.Stops.DistinctBy(stop => stop.Position).Count() == paint.Stops.Length);
+                stop.Position > 0 && stop.Position < 1 && InRange(stop.Opacity, 0, 1)) &&
+                paint.Stops.DistinctBy(stop => stop.Position).Count() == paint.Stops.Length);
 
     private static bool ValidMotion(System.Collections.Immutable.ImmutableArray<MotionKeyframe> keys, double minimum, double maximum) =>
         !keys.IsDefault && keys.Length <= 256 && keys.Select((key, index) => key != null && key.Value is { } pose &&
@@ -317,7 +319,7 @@ public sealed partial class EditRenderer
                 var allowance = PaintAllowance(s.Appearance, height);
                 string transform = custom ? MediaAppearance(s.Appearance with { Background = null }, height) +
                     motion.Transform(1, width, height, EffectDimension(s.Source.Width * scale, s.VideoEffects) + allowance,
-                        EffectDimension(s.Source.Height * scale, s.VideoEffects) + allowance)
+                        EffectDimension(s.Source.Height * scale, s.VideoEffects) + allowance, $"basepose{i}")
                     : Flip(fx.FlipX, fx.FlipY) + Rotate(fx.Rotation);
                 graph.Add($"{video}{transform}[picture{i}]");
                 var canvas = s.Appearance.Background is { } paint ? PaintCanvas(paint, width, height, fps, duration) :
@@ -394,7 +396,7 @@ public sealed partial class EditRenderer
                 int textWidth = Even(picture.Width * unit), textHeight = Even(picture.Height * unit);
                 string animatedTiming = motion.ChangesPicture ? $",tpad=stop_mode=clone:stop=-1,fps={fps},trim=duration={duration}" : "";
                 string transform = motion.Transform(item.Size, width, height, EffectDimension(textWidth, item.LayerEffects),
-                    EffectDimension(textHeight, item.LayerEffects));
+                    EffectDimension(textHeight, item.LayerEffects), $"pose{i}");
                 graph.Add($"[{input++}:v:0]format=rgba,scale={textWidth}:{textHeight}{effects}{animatedTiming}{transform}" +
                     $"{(motion.ChangesPicture ? shift : "")}[image{i}]");
             }
@@ -413,7 +415,7 @@ public sealed partial class EditRenderer
                     bool timed = item.Kind == ElementKind.Video || motion.ChangesPicture;
                     string hold = timed ? $",tpad=stop_mode=clone:stop=-1,fps={fps},trim=duration={duration}" : "";
                     graph.Add($"{inputLabel}{timing}format=rgba,scale={Even(width * item.Size)}:-2,setsar=1{effects}{MediaAppearance(item.Appearance, height)}{hold}" +
-                        $"{motion.Transform(item.Size, width, height, nominalWidth, nominalHeight)}{(timed ? shift : "")}[image{i}]");
+                        $"{motion.Transform(item.Size, width, height, nominalWidth, nominalHeight, $"pose{i}")}{(timed ? shift : "")}[image{i}]");
                 }
                 else
                     graph.Add($"{inputLabel}{timing}format=rgba,scale={Even(width * item.Size * item.ScaleX)}:-2{stretch},setsar=1{effects}{Flip(item.FlipX, item.FlipY)}{Rotate(item.Rotation)}" +

@@ -240,17 +240,34 @@ public sealed partial class ClipEditorWindow
                 await AppendFiles(files);
                 return;
             }
+            var failures = new List<string>();
             foreach (var file in files)
             {
                 if (closed) return;
                 var extension = Path.GetExtension(file.Path);
                 var kind = AudioExtensions.Contains(extension, StringComparer.OrdinalIgnoreCase) ? ElementKind.Audio :
                     ImageExtensions.Contains(extension, StringComparer.OrdinalIgnoreCase) ? ElementKind.Image : ElementKind.Video;
-                var media = kind == ElementKind.Video ? await renderer.ProbeAsync(file.Path, lifetime.Token) : null;
-                var duration = kind == ElementKind.Audio ? await renderer.ProbeAudioDurationAsync(file.Path, lifetime.Token)
-                    : media?.Duration ?? TimeSpan.FromSeconds(4);
-                if (!closed) AddElement(kind, file.Path, duration, media);
+                try
+                {
+                    if (kind == ElementKind.Image)
+                    {
+                        var picture = await DecodeAsync(await renderer.OverlayImageAsync(file.Path, 1024, lifetime.Token));
+                        if (picture.PixelWidth < 1 || picture.PixelHeight < 1) throw new InvalidDataException(L("InvalidOverlayImage"));
+                        if (!closed) CacheViewportImage(file.Path, picture);
+                    }
+                    var media = kind == ElementKind.Video ? await renderer.ProbeAsync(file.Path, lifetime.Token) : null;
+                    var duration = kind == ElementKind.Audio ? await renderer.ProbeAudioDurationAsync(file.Path, lifetime.Token)
+                        : media?.Duration ?? TimeSpan.FromSeconds(4);
+                    if (!closed) AddElement(kind, file.Path, duration, media);
+                }
+                catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { return; }
+                catch (Exception ex)
+                {
+                    Log.Error("Importing editor overlay", ex);
+                    failures.Add($"{file.Name} — {(kind == ElementKind.Image ? L("InvalidOverlayImage") : ex.Message)}");
+                }
             }
+            if (!closed && failures.Count > 0) Status.Text = string.Join(Environment.NewLine, failures);
         }
         catch (Exception ex) { if (!closed) Status.Text = ex.Message; }
         finally { projectDialogOpen = false; }
@@ -265,6 +282,7 @@ public sealed partial class ClipEditorWindow
             VisualMedia = media
         };
         document.PutElement(item);
+        RefreshTimelineLanes();
         SelectElement(item);
         RefreshEdit();
     }

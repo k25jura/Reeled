@@ -9,10 +9,13 @@ public sealed partial class EditRenderer
     public Task<byte[]> ThumbnailAsync(SourceMedia source, TimeSpan time, CancellationToken ct = default) =>
         FrameAsync(source, time, 240, 135, ct);
 
-    internal Task<byte[]> OverlayImageAsync(string path, int maxSize, CancellationToken ct) =>
-        CaptureAsync(Ffmpeg, ["-nostdin", "-v", "error", "-filter_threads", "1", "-threads", "1", "-i", path, "-map", "0:v:0",
+    internal async Task<byte[]> OverlayImageAsync(string path, int maxSize, CancellationToken ct)
+    {
+        var image = await CaptureAsync(Ffmpeg, ["-nostdin", "-v", "error", "-filter_threads", "1", "-threads", "1", "-i", path, "-map", "0:v:0",
             "-frames:v", "1", "-vf", $"scale=w='min(iw,{maxSize})':h='min(ih,{maxSize})':force_original_aspect_ratio=decrease,setsar=1,format=rgba",
-            "-c:v", "png", "-threads:v", "1", "-f", "image2pipe", "pipe:1"], ct);
+            "-c:v", "png", "-threads:v", "1", "-f", "image2pipe", "pipe:1"], ct).ConfigureAwait(false);
+        return image.Length > 0 ? image : throw new InvalidDataException("The image has no decodable picture.");
+    }
 
     public async Task<byte[]> FrameAsync(SourceMedia source, TimeSpan time, int width, int height, CancellationToken ct = default,
         VideoAdjustment? color = null, IReadOnlyList<ClipEffect>? effects = null)

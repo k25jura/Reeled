@@ -50,23 +50,30 @@ public sealed partial class ClipEditorWindow
             Still.Visibility == Visibility.Visible && Still.Source != null && !HasVisualEditsAtPlayhead();
         ViewportTransformSurface.IsHitTestVisible = hasVideo && !previewFullscreen && currentPicture && !scrubbing;
         VideoMat.Visibility = hasVideo ? Visibility.Visible : Visibility.Collapsed;
-        if (hasVideo) SizeVideoMat(CurrentViewportFrame());
-        var placement = inspectorVisualDragging ? inspectorPlacement ?? CurrentPlacement() : CurrentPlacement();
+        var frame = hasVideo ? CurrentViewportFrame() : default;
+        if (hasVideo) SizeVideoMat(frame);
+        if (!ViewportTransformSurface.IsHitTestVisible)
+        {
+            if (transformBox != null) transformBox.Visibility = Visibility.Collapsed;
+            return;
+        }
         var element = InspectorFrame.Visibility == Visibility.Visible && renderedInspectorCaption is { } caption &&
             caption.Id == selectedElement ? AtPlayhead(caption) : SelectedVisualAtPlayhead();
+        var placement = inspectorVisualDragging && inspectorPlacement != null ? inspectorPlacement :
+            element is { Kind: not ElementKind.Audio } && element.Start <= document.Position && document.Position < element.End
+                ? PlacementOf(element) : element == null ? CurrentPlacement() : null;
         bool haveDimensions = element?.Kind switch
         {
             ElementKind.Text => GetCaptionPreview(element) != null,
             ElementKind.Image => ViewportImage(element.Value).PixelWidth > 0,
             _ => true
         };
-        bool show = ViewportTransformSurface.IsHitTestVisible && placement != null && haveDimensions;
+        bool show = placement != null && haveDimensions;
         if (transformBox != null) transformBox.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
         if (!show || placement is null) return;
         aspectLockIcon.Glyph = placement.Locked ? "\uE72E" : "\uE785";
         if (displayedPlacement?.Locked != placement.Locked || ToolTipService.GetToolTip(AspectLock) == null)
             Describe(AspectLock, L(placement.Locked ? "UnlockAspect" : "LockAspect"));
-        var frame = CurrentViewportFrame();
         if (frame.Width > 1 && frame.Height > 1)
             DrawTransformBox(placement, frame, ElementSize(frame, element));
     }
@@ -134,10 +141,16 @@ public sealed partial class ClipEditorWindow
     private BitmapImage ViewportImage(string path)
     {
         if (viewportImages.TryGetValue(path, out var bitmap)) return bitmap;
-        if (viewportImages.Count >= 24) viewportImages.Remove(viewportImages.Keys.First());
-        viewportImages[path] = bitmap = new BitmapImage();
+        bitmap = new BitmapImage();
+        CacheViewportImage(path, bitmap);
         _ = LoadViewportImageAsync(path, bitmap);
         return bitmap;
+    }
+
+    private void CacheViewportImage(string path, BitmapImage bitmap)
+    {
+        if (viewportImages.Count >= 24 && !viewportImages.ContainsKey(path)) viewportImages.Remove(viewportImages.Keys.First());
+        viewportImages[path] = bitmap;
     }
 
     private async Task LoadViewportImageAsync(string path, BitmapImage bitmap, bool refreshViewport = true)
@@ -156,7 +169,6 @@ public sealed partial class ClipEditorWindow
         catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
         catch (Exception ex)
         {
-            if (refreshViewport && viewportImages.GetValueOrDefault(path) == bitmap) viewportImages.Remove(path);
             Helpers.Log.Error("Editor image dimensions", ex);
         }
     }

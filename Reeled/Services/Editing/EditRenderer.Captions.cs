@@ -94,41 +94,35 @@ public sealed partial class EditRenderer
             int neutral = Math.Min(source[i], Math.Min(source[i + 1], source[i + 2]));
             int red = source[i] - neutral, green = source[i + 1] - neutral, blue = source[i + 2] - neutral;
             int sum = red + green + blue;
-            uint a = green > 0 ? fill(x, y) : 0;
-            uint b = red > 0 ? border(x, y) : 0;
-            uint c = blue > 0 ? background(x, y) : 0;
-            uint d = sum == 0 ? shadow(x, y) : 0;
+            var a = green > 0 ? fill(x, y) : default;
+            var b = red > 0 ? border(x, y) : default;
+            var c = blue > 0 ? background(x, y) : default;
+            var d = sum == 0 ? shadow(x, y) : default;
+            double fillWeight = green * a.Opacity, borderWeight = red * b.Opacity, backgroundWeight = blue * c.Opacity;
+            double weighted = fillWeight + borderWeight + backgroundWeight;
             for (int channel = 0; channel < 3; channel++)
             {
                 int shift = 16 - 8 * channel;
                 uint Component(uint color) => color >> shift & 255;
-                result[j + channel] = (byte)(sum == 0 ? Component(d) :
-                    (Component(a) * green + Component(b) * red + Component(c) * blue) / sum);
+                result[j + channel] = (byte)(weighted == 0 ? Component(d.Color) :
+                    (Component(a.Color) * fillWeight + Component(b.Color) * borderWeight + Component(c.Color) * backgroundWeight) / weighted);
             }
-            result[j + 3] = source[i + 3];
+            result[j + 3] = (byte)Math.Round(source[i + 3] * (sum == 0 ? d.Opacity : weighted / sum));
         }
         return new(result, width, height);
 
-        Func<int, int, uint> Ramp(LayerPaint paint)
+        Func<int, int, (uint Color, double Opacity)> Ramp(LayerPaint paint)
         {
-            if (!paint.IsGradient) return (_, _) => paint.Color;
+            if (!paint.IsGradient) return (_, _) => (paint.Color, paint.Opacity);
             var stops = paint.Points().ToArray();
             var (dx, dy) = paint.Direction();
+            double horizontal = dx / (Math.Abs(dx) + Math.Abs(dy)) / Math.Max(1, width - 1);
+            double vertical = dy / (Math.Abs(dx) + Math.Abs(dy)) / Math.Max(1, inkHeight - 1);
+            double origin = .5 - .5 * (dx + dy) / (Math.Abs(dx) + Math.Abs(dy));
             return (x, y) =>
             {
-                double t = Math.Clamp(.5 + ((x / (double)Math.Max(1, width - 1) - .5) * dx +
-                    (y / (double)Math.Max(1, inkHeight - 1) - .5) * dy) / (Math.Abs(dx) + Math.Abs(dy)), 0, 1);
-                int next = 1;
-                while (next < stops.Length - 1 && t > stops[next].Position) next++;
-                var left = stops[next - 1];
-                var right = stops[next];
-                var part = (t - left.Position) / (right.Position - left.Position);
-                uint Channel(int shift)
-                {
-                    double a = left.Color >> shift & 255, b = right.Color >> shift & 255;
-                    return (uint)Math.Round(a + (b - a) * part) << shift;
-                }
-                return Channel(16) | Channel(8) | Channel(0);
+                double t = Math.Clamp(origin + x * horizontal + y * vertical, 0, 1);
+                return LayerPaint.Sample(t, stops);
             };
         }
     }

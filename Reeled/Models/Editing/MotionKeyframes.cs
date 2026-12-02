@@ -34,11 +34,18 @@ internal static class MotionKeyframes
     internal static MotionPose At(ImmutableArray<MotionKeyframe> keys, TimeSpan time, MotionPose fallback)
     {
         if (keys.IsDefaultOrEmpty) return fallback;
-        int next = 0;
-        while (next < keys.Length && keys[next].Time <= time) next++;
-        if (next == 0) return keys[0].Value;
+        if (time <= keys[0].Time) return keys[0].Value;
+        if (time >= keys[^1].Time) return keys[^1].Value;
+        int lo = 1, hi = keys.Length - 1;
+        while (lo < hi)
+        {
+            int middle = lo + (hi - lo) / 2;
+            if (keys[middle].Time <= time) lo = middle + 1;
+            else hi = middle;
+        }
+        int next = lo;
         var left = keys[next - 1];
-        if (next == keys.Length) return left.Value;
+        if (left.Value == keys[next].Value || left.Easing == KeyframeEasing.Hold || time == left.Time) return left.Value;
         var right = keys[next];
         double t = (time - left.Time) / (right.Time - left.Time);
         double eased = left.Easing switch

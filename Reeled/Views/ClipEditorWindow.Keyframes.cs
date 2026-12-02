@@ -158,15 +158,15 @@ public sealed partial class ClipEditorWindow
             if (x + 7 < left || x - 7 > right) continue;
             var mark = new Border
             {
-                Width = 17, Height = 16, Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
-                Child = new Polygon { Points = new PointCollection { new(5, 0), new(10, 5), new(5, 10), new(0, 5) },
+                Width = 19, Height = 18, Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
+                Child = new Polygon { Points = new PointCollection { new(7, 0), new(14, 7), new(7, 14), new(0, 7) },
                     HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
-                    Fill = Brush("AccentFillColorDefaultBrush"), Stroke = Brush("SolidBackgroundFillColorBaseBrush"),
-                    StrokeThickness = 1, IsHitTestVisible = false },
+                    Fill = Brush("AccentFillColorDefaultBrush"), Stroke = new SolidColorBrush(Microsoft.UI.Colors.Black),
+                    StrokeThickness = 1.5, IsHitTestVisible = false },
             };
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(mark, L("Keyframe"));
             Describe(mark, $"{L("Keyframe")} · {TimeLabel(state.Start + key.Time)} · {L("Easing" + key.Easing)}");
-            Place(mark, x - 8.5, top + height - 19);
+            Place(mark, Math.Max(left, x - 9.5), top + height - 17.5);
             BindKeyframe(mark, target, key);
         }
     }

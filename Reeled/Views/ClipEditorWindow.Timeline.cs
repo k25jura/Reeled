@@ -143,9 +143,16 @@ public sealed partial class ClipEditorWindow
         }
     }
 
-    private FontIcon EffectsMark() => new() { Glyph = "\uE790", FontSize = 12,
-        Foreground = Brush("AccentFillColorDefaultBrush"), HorizontalAlignment = HorizontalAlignment.Right,
-        VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = false };
+    private Border EffectsMark() => new()
+    {
+        Width = 23, Height = 17, Background = Brush("SolidBackgroundFillColorBaseBrush"),
+        BorderBrush = Brush("ControlStrongStrokeColorDefaultBrush"), BorderThickness = new Thickness(1),
+        CornerRadius = new CornerRadius(4), HorizontalAlignment = HorizontalAlignment.Right,
+        VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = false,
+        Child = new TextBlock { Text = "fx", FontFamily = new FontFamily("Segoe UI"), FontSize = 11,
+            FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Foreground = Brush("TextFillColorPrimaryBrush"),
+            HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center }
+    };
 
     private double ElementLaneTop(EditElement item) => elementLanes[item.Id];
 
@@ -662,10 +669,10 @@ public sealed partial class ClipEditorWindow
                 tile.Child = null;
                 tile.Child = new Grid { Children = { waveform, caption } };
             }
-            if (item.LayerEffects.Any(effect => effect.Enabled))
+            if (end - start >= 28 && item.LayerEffects.Any(effect => effect.Enabled))
             {
                 var caption = (FrameworkElement)tile.Child;
-                caption.Margin = new Thickness(0, 0, 16, 0);
+                caption.Margin = new Thickness(0, 0, 26, 0);
                 tile.Child = null;
                 tile.Child = new Grid { Children = { caption, EffectsMark() } };
             }
@@ -947,8 +954,8 @@ public sealed partial class ClipEditorWindow
                 DragPreview.Visibility = Visibility.Collapsed;
             };
             Place(dragSurface, visibleLeft, FilmTop);
-            if (segment.VideoEffects.Any(effect => effect.Enabled) && visibleWidth >= 16)
-                Place(EffectsMark(), visibleLeft + visibleWidth - 17, FilmTop + 4);
+            if (segment.VideoEffects.Any(effect => effect.Enabled) && visibleWidth >= 28)
+                Place(EffectsMark(), visibleLeft + visibleWidth - 26, FilmTop + 4);
             if (selected && (selectedAudio is null || linkedSelection) && width >= 24)
             {
                 if (x >= left) TrimHandle(segment, true, x);
@@ -975,8 +982,8 @@ public sealed partial class ClipEditorWindow
                 BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(3), Background = sourceAudioTrack.Clip,
                 IsHitTestVisible = false }, visibleLeft, y);
             Place(waveform, visibleLeft, y);
-            if (mix.AudioEffects.Any(effect => effect.Enabled) && visibleWidth >= 16)
-                Place(EffectsMark(), visibleLeft + visibleWidth - 17, y + 5);
+            if (mix.AudioEffects.Any(effect => effect.Enabled) && visibleWidth >= 28)
+                Place(EffectsMark(), visibleLeft + visibleWidth - 26, y + 5);
             double sourceStart = segment.In.TotalSeconds + (visibleLeft - x) / scale * segment.PlaybackRate;
             double secondsPerPixel = segment.PlaybackRate / scale;
             if (waveforms.TryGetValue((segment.Source.Path, mix.StreamIndex), out var cached))

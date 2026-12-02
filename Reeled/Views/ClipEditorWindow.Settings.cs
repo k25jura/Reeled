@@ -222,13 +222,15 @@ public sealed partial class ClipEditorWindow
 
     private static ComboBox SettingsChoice(params string[] items)
     {
-        var choice = new ComboBox { MinWidth = 0, HorizontalContentAlignment = HorizontalAlignment.Stretch,
+        var choice = new ComboBox { MinWidth = 0, MinHeight = 32, Padding = new Thickness(9, 3, 8, 3),
+            HorizontalContentAlignment = HorizontalAlignment.Stretch, VerticalContentAlignment = VerticalAlignment.Center,
             ItemTemplate = (DataTemplate)Microsoft.UI.Xaml.Markup.XamlReader.Load("""
                 <DataTemplate xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation">
-                    <TextBlock Text="{Binding}" TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis" />
+                    <TextBlock Text="{Binding}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
                 </DataTemplate>
                 """) };
         choice.ItemsSource = items;
+        choice.SelectionChanged += (_, _) => ToolTipService.SetToolTip(choice, choice.SelectedItem?.ToString());
         if (items.Length > 0) choice.SelectedIndex = 0;
         return choice;
     }

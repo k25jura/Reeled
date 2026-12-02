@@ -12,6 +12,15 @@ namespace Reeled.Helpers;
 internal static class EditorLauncher
 {
     internal const string ProjectExtension = ".reeledproject";
+    private static readonly HashSet<ClipEditorWindow> OpenWindows = new();
+    private static bool mainWindowClosed;
+
+    internal static bool HasOpenWindows => OpenWindows.Count > 0;
+
+    internal static void NotifyMainWindowClosed()
+    {
+        mainWindowClosed = true;
+    }
 
     internal static bool IsProjectFilePath(string path) =>
         Path.GetExtension(path).Equals(ProjectExtension, StringComparison.OrdinalIgnoreCase);
@@ -22,7 +31,17 @@ internal static class EditorLauncher
         var player = App.GetService<PlayerViewModel>();
         if (player.IsPlaying) player.TogglePlayPause();
         if (App.Window is MainWindow main) main.SetCursorHidden(false);
-        new ClipEditorWindow(clip, position, range, destination, projectPath).Activate();
+        var window = new ClipEditorWindow(clip, position, range, destination, projectPath);
+        OpenWindows.Add(window);
+        window.Closed += (_, _) =>
+        {
+            OpenWindows.Remove(window);
+            if (mainWindowClosed && OpenWindows.Count == 0)
+            {
+                try { Application.Current?.Exit(); } catch { }
+            }
+        };
+        window.Activate();
     }
 
     public static void ShowProjects(FrameworkElement anchor)

@@ -2,6 +2,7 @@ using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
+using System.Runtime.InteropServices.WindowsRuntime;
 using System.Security.Cryptography;
 using System.Text;
 using System.Threading;
@@ -270,14 +271,8 @@ public class ThumbnailService : IThumbnailService
             {
                 try
                 {
-                    var memStream = new InMemoryRandomAccessStream();
-                    using (var writer = new DataWriter(memStream))
-                    {
-                        writer.WriteBytes(bytes);
-                        await writer.StoreAsync();
-                        await writer.FlushAsync();
-                        writer.DetachStream();
-                    }
+                    using var memStream = new InMemoryRandomAccessStream();
+                    await memStream.WriteAsync(bytes.AsBuffer());
                     memStream.Seek(0);
 
                     var bitmap = new BitmapImage();

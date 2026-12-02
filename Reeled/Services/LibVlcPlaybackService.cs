@@ -48,9 +48,11 @@ public partial class LibVlcPlaybackService : ILibVlcPlaybackService
     public float Fps => _mediaPlayer?.Fps ?? 0f;
 
     private readonly List<MediaPlayer> _secondaryAudioPlayers = new();
+    private readonly List<Media> _secondaryMedias = new();
     private readonly Dictionary<int, MediaPlayer> _secondaryPlayersByTrack = new();
     private readonly List<int> _activeAudioTracks = new();
     private CancellationTokenSource? _secondaryAudioCts;
+    private CancellationTokenSource? _playingSyncCts;
     private long _lastSecondarySyncTimestamp;
 
     public IReadOnlyList<int> ActiveAudioTracks
@@ -174,6 +176,11 @@ public partial class LibVlcPlaybackService : ILibVlcPlaybackService
                 catch { }
             }
             _secondaryAudioPlayers.Clear();
+            foreach (var m in _secondaryMedias)
+            {
+                try { m.Dispose(); } catch { }
+            }
+            _secondaryMedias.Clear();
             _secondaryPlayersByTrack.Clear();
         }
     }
@@ -202,6 +209,7 @@ public partial class LibVlcPlaybackService : ILibVlcPlaybackService
                     media.AddOption(":no-sub-autodetect-file");
                     media.AddOption(":file-caching=150");
                     media.AddOption($":audio-track-id={trackId}");
+                    _secondaryMedias.Add(media);
                     slavePlayer.Media = media;
                     slavePlayer.Volume = _storedVolume;
                     slavePlayer.Mute = IsMuted;
@@ -537,6 +545,8 @@ public partial class LibVlcPlaybackService : ILibVlcPlaybackService
         if (_libVLC == null || _currentSwapChainOptions == null || !AreOptionsEqual(_currentSwapChainOptions, swapChainOptions))
         {
             int generation = ++_engineGeneration;
+            CancelPlayingSync();
+            StopSecondaryAudio();
             var oldPlayer = _mediaPlayer;
             var oldLibVlc = _libVLC;
             _libVLC = null;
@@ -620,14 +630,35 @@ public partial class LibVlcPlaybackService : ILibVlcPlaybackService
         return true;
     }
 
+    private CancellationToken ResetPlayingSync()
+    {
+        var next = new CancellationTokenSource();
+        var prev = Interlocked.Exchange(ref _playingSyncCts, next);
+        if (prev != null)
+        {
+            try { prev.Cancel(); prev.Dispose(); } catch { }
+        }
+        return next.Token;
+    }
+
+    private void CancelPlayingSync()
+    {
+        var prev = Interlocked.Exchange(ref _playingSyncCts, null);
+        if (prev != null)
+        {
+            try { prev.Cancel(); prev.Dispose(); } catch { }
+        }
+    }
+
     private void RegisterPlayerEvents(MediaPlayer player)
     {
-        player.PositionChanged += (s, e) => Dispatch(() => PositionChanged?.Invoke(e.Position));
+        player.PositionChanged += (s, e) => Dispatch(() => { if (!_isDisposed && ReferenceEquals(_mediaPlayer, player)) PositionChanged?.Invoke(e.Position); });
         player.TimeChanged += (s, e) => Dispatch(() =>
         {
-            if (_mediaPlayer != null && _storedPlaybackRate > 0.1f && Math.Abs(_mediaPlayer.Rate - _storedPlaybackRate) > 0.05f)
+            if (_isDisposed || !ReferenceEquals(_mediaPlayer, player)) return;
+            if (_storedPlaybackRate > 0.1f && Math.Abs(player.Rate - _storedPlaybackRate) > 0.05f)
             {
-                _mediaPlayer.SetRate(_storedPlaybackRate);
+                player.SetRate(_storedPlaybackRate);
             }
             lock (_secondaryAudioPlayers)
             {
@@ -647,63 +678,67 @@ public partial class LibVlcPlaybackService : ILibVlcPlaybackService
             }
             TimeChanged?.Invoke(e.Time);
         });
-        player.LengthChanged += (s, e) => Dispatch(() => LengthChanged?.Invoke(e.Length));
+        player.LengthChanged += (s, e) => Dispatch(() => { if (!_isDisposed && ReferenceEquals(_mediaPlayer, player)) LengthChanged?.Invoke(e.Length); });
         player.Playing += (s, e) => Dispatch(() =>
         {
-            if (_mediaPlayer != null)
+            if (_isDisposed || !ReferenceEquals(_mediaPlayer, player)) return;
+            ReapplySessionEffects();
+            ApplyAllVolumes();
+            player.Mute = _storedMute;
+            if (_storedPlaybackRate > 0.1f)
             {
-                ReapplySessionEffects();
-                ApplyAllVolumes();
-                _mediaPlayer.Mute = _storedMute;
-                if (_storedPlaybackRate > 0.1f)
-                {
-                    _mediaPlayer.SetRate(_storedPlaybackRate);
-                }
+                player.SetRate(_storedPlaybackRate);
             }
             PlaybackStarted?.Invoke();
             AudioTracksChanged?.Invoke();
             SubtitlesChanged?.Invoke();
-            Task.Delay(150).ContinueWith(_ => Dispatch(() =>
+
+            var token = ResetPlayingSync();
+            _ = Task.Run(async () =>
             {
-                if (_mediaPlayer != null && _mediaPlayer.IsPlaying)
+                try
                 {
-                    ApplyAllVolumes();
-                    _mediaPlayer.Mute = _storedMute;
-                    if (_storedPlaybackRate > 0.1f)
+                    await Task.Delay(150, token).ConfigureAwait(false);
+                    Dispatch(() =>
                     {
-                        _mediaPlayer.SetRate(_storedPlaybackRate);
-                    }
-                }
-            }));
-            Task.Delay(300).ContinueWith(_ => Dispatch(() =>
-            {
-                if (_mediaPlayer != null && _mediaPlayer.IsPlaying)
-                {
-                    if (_storedPlaybackRate > 0.1f && Math.Abs(_mediaPlayer.Rate - _storedPlaybackRate) > 0.05f)
+                        if (_isDisposed || token.IsCancellationRequested || !ReferenceEquals(_mediaPlayer, player) || !player.IsPlaying) return;
+                        ApplyAllVolumes();
+                        player.Mute = _storedMute;
+                        if (_storedPlaybackRate > 0.1f) player.SetRate(_storedPlaybackRate);
+                    });
+
+                    await Task.Delay(200, token).ConfigureAwait(false);
+                    Dispatch(() =>
                     {
-                        _mediaPlayer.SetRate(_storedPlaybackRate);
-                    }
+                        if (_isDisposed || token.IsCancellationRequested || !ReferenceEquals(_mediaPlayer, player)) return;
+                        if (player.IsPlaying && _storedPlaybackRate > 0.1f && Math.Abs(player.Rate - _storedPlaybackRate) > 0.05f)
+                            player.SetRate(_storedPlaybackRate);
+                        AudioTracksChanged?.Invoke();
+                        SubtitlesChanged?.Invoke();
+                    });
+
+                    await Task.Delay(450, token).ConfigureAwait(false);
+                    Dispatch(() =>
+                    {
+                        if (_isDisposed || token.IsCancellationRequested || !ReferenceEquals(_mediaPlayer, player)) return;
+                        AudioTracksChanged?.Invoke();
+                        SubtitlesChanged?.Invoke();
+                    });
+
+                    await Task.Delay(600, token).ConfigureAwait(false);
+                    Dispatch(() =>
+                    {
+                        if (_isDisposed || token.IsCancellationRequested || !ReferenceEquals(_mediaPlayer, player)) return;
+                        AudioTracksChanged?.Invoke();
+                        SubtitlesChanged?.Invoke();
+                    });
                 }
-            }));
-            Task.Delay(350).ContinueWith(_ => Dispatch(() =>
-            {
-                AudioTracksChanged?.Invoke();
-                SubtitlesChanged?.Invoke();
-            }));
-            Task.Delay(800).ContinueWith(_ => Dispatch(() =>
-            {
-                AudioTracksChanged?.Invoke();
-                SubtitlesChanged?.Invoke();
-            }));
-            Task.Delay(1400).ContinueWith(_ => Dispatch(() =>
-            {
-                AudioTracksChanged?.Invoke();
-                SubtitlesChanged?.Invoke();
-            }));
+                catch (OperationCanceledException) { }
+            }, token);
         });
-        player.Paused += (s, e) => Dispatch(() => PlaybackPaused?.Invoke());
-        player.Stopped += (s, e) => Dispatch(() => PlaybackStopped?.Invoke());
-        player.EndReached += (s, e) => Dispatch(() => MediaEnded?.Invoke());
+        player.Paused += (s, e) => Dispatch(() => { if (!_isDisposed && ReferenceEquals(_mediaPlayer, player)) PlaybackPaused?.Invoke(); });
+        player.Stopped += (s, e) => Dispatch(() => { if (!_isDisposed && ReferenceEquals(_mediaPlayer, player)) PlaybackStopped?.Invoke(); });
+        player.EndReached += (s, e) => Dispatch(() => { if (!_isDisposed && ReferenceEquals(_mediaPlayer, player)) MediaEnded?.Invoke(); });
     }
 
     private void Dispatch(Action action)
@@ -726,6 +761,7 @@ public partial class LibVlcPlaybackService : ILibVlcPlaybackService
 
         int generation = Interlocked.Increment(ref _playGeneration);
 
+        CancelPlayingSync();
         StopSecondaryAudio();
         lock (_secondaryAudioPlayers)
         {
@@ -806,6 +842,7 @@ public partial class LibVlcPlaybackService : ILibVlcPlaybackService
     {
         _pendingFilePath = null;
         Interlocked.Increment(ref _playGeneration);
+        CancelPlayingSync();
         StopSecondaryAudio();
 
         var player = _mediaPlayer;
@@ -881,6 +918,7 @@ public partial class LibVlcPlaybackService : ILibVlcPlaybackService
     {
         _pendingFilePath = null;
         Interlocked.Increment(ref _playGeneration);
+        CancelPlayingSync();
         StopSecondaryAudio();
         try
         {
@@ -1040,17 +1078,39 @@ public partial class LibVlcPlaybackService : ILibVlcPlaybackService
     {
         if (_isDisposed) return;
         _isDisposed = true;
+        Interlocked.Increment(ref _playGeneration);
+        CancelPlayingSync();
+        StopSecondaryAudio();
+
+        bool locked = false;
+        try
+        {
+            locked = _mediaLock.Wait(TimeSpan.FromSeconds(1));
+        }
+        catch { }
 
         try
         {
-            _mediaPlayer?.Stop();
-            _mediaPlayer?.Dispose();
-            _currentMedia?.Dispose();
-            _libVLC?.Dispose();
-            _warmLibVLC?.Dispose();
+            var player = Interlocked.Exchange(ref _mediaPlayer, null);
+            var media = Interlocked.Exchange(ref _currentMedia, null);
+            var libVlc = Interlocked.Exchange(ref _libVLC, null);
+            var warm = Interlocked.Exchange(ref _warmLibVLC, null);
+
+            try { player?.Stop(); } catch { }
+            try { player?.Dispose(); } catch { }
+            try { media?.Dispose(); } catch { }
+            try { libVlc?.Dispose(); } catch { }
+            try { warm?.Dispose(); } catch { }
         }
         catch (Exception)
         {
+        }
+        finally
+        {
+            if (locked)
+            {
+                try { _mediaLock.Release(); } catch { }
+            }
         }
     }
 }

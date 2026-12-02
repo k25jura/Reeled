@@ -327,13 +327,17 @@ public sealed partial class MainWindow : Window
             }
             catch { }
 
-            try
+            Helpers.EditorLauncher.NotifyMainWindowClosed();
+            if (!Helpers.EditorLauncher.HasOpenWindows)
             {
-                Microsoft.UI.Xaml.Application.Current?.Exit();
-            }
-            catch { }
+                try
+                {
+                    Microsoft.UI.Xaml.Application.Current?.Exit();
+                }
+                catch { }
 
-            Environment.Exit(0);
+                Environment.Exit(0);
+            }
         };
 
         // On the window root so keys arrive even when nothing inside has focus

@@ -39,8 +39,10 @@ public sealed class VideoGlass
         public required Backdrop.Surface Surface;
         public ContainerVisual? Container;
         public SpriteVisual? Sprite;
+        public CompositionSurfaceBrush? SurfaceBrush;
         public CompositionEffectBrush? Brush;
         public CompositionRoundedRectangleGeometry? ClipGeometry;
+        public CompositionGeometricClip? Clip;
         public EventHandler<object>? LayoutHandler;
         public System.Numerics.Vector2 LastSize;
         public System.Numerics.Vector2 LastOrigin;
@@ -294,11 +296,25 @@ public sealed class VideoGlass
         _panes.Remove(pane);
         host.SizeChanged -= OnHostSizeChanged;
         if (pane.LayoutHandler != null) host.LayoutUpdated -= pane.LayoutHandler;
-        ElementCompositionPreview.SetElementChildVisual(host, null);
-        pane.Brush?.Dispose();
-        pane.Sprite?.Dispose();
-        pane.Container?.Dispose();
+        DisposePaneVisuals(pane);
         UpdateTimer();
+    }
+
+    private static void DisposePaneVisuals(Pane pane)
+    {
+        ElementCompositionPreview.SetElementChildVisual(pane.Host, null);
+        pane.Brush?.Dispose();
+        pane.Brush = null;
+        pane.SurfaceBrush?.Dispose();
+        pane.SurfaceBrush = null;
+        pane.Sprite?.Dispose();
+        pane.Sprite = null;
+        pane.Clip?.Dispose();
+        pane.Clip = null;
+        pane.ClipGeometry?.Dispose();
+        pane.ClipGeometry = null;
+        pane.Container?.Dispose();
+        pane.Container = null;
     }
 
     private void OnHostSizeChanged(object sender, SizeChangedEventArgs e)
@@ -329,18 +345,16 @@ public sealed class VideoGlass
 
     private void Build(Pane pane)
     {
+        DisposePaneVisuals(pane);
         if (!IsAvailable || !Backdrop.IsEnabled)
         {
-            ElementCompositionPreview.SetElementChildVisual(pane.Host, null);
-            pane.Container = null;
-            pane.Sprite = null;
-            pane.Brush = null;
             return;
         }
 
         var surfaceBrush = _compositor.CreateSurfaceBrush(_mirror!.Surface);
         surfaceBrush.Stretch = CompositionStretch.Fill;
         surfaceBrush.BitmapInterpolationMode = CompositionBitmapInterpolationMode.Linear;
+        pane.SurfaceBrush = surfaceBrush;
 
         pane.Brush = _factory!.CreateBrush();
         pane.Brush.SetSourceParameter("Video", surfaceBrush);
@@ -352,7 +366,8 @@ public sealed class VideoGlass
         pane.Container = _compositor.CreateContainerVisual();
         pane.Container.Children.InsertAtTop(pane.Sprite);
         pane.ClipGeometry = _compositor.CreateRoundedRectangleGeometry();
-        pane.Container.Clip = _compositor.CreateGeometricClip(pane.ClipGeometry);
+        pane.Clip = _compositor.CreateGeometricClip(pane.ClipGeometry);
+        pane.Container.Clip = pane.Clip;
 
         ElementCompositionPreview.SetElementChildVisual(pane.Host, pane.Container);
         Sync(pane);

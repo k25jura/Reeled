@@ -85,7 +85,7 @@ public sealed partial class ClipEditorWindow
                 value = field.Value;
             }
             value = field.ShowDragValue(value + delta * step / (input.XamlRoot?.RasterizationScale ?? 1), increment);
-            preview?.Invoke(value);
+            preview?.Invoke(field.DragValue(value, increment));
             previous = point.X;
             int left = screen.X, right = screen.X + screen.Width - 1;
             if (wrap && screen.Width > 12 && (delta < 0 && point.X <= left + 1 || delta > 0 && point.X >= right - 1))
@@ -100,7 +100,7 @@ public sealed partial class ClipEditorWindow
             pointer = null;
             if (!dragging) return;
             dragging = false;
-            finishPreview?.Invoke(value != field.Value);
+            finishPreview?.Invoke(field.DragValue(value, increment) != field.Value);
             commit();
         }
 

@@ -18,10 +18,14 @@ public sealed record VideoAdjustment(double Brightness = 0, double Contrast = 1,
     double X = 0, double Y = 0, double Scale = 1)
 {
     public static VideoAdjustment Default { get; } = new();
+    internal const double MinimumAxisScale = .001;
+    internal const double MaximumAxisScale = 16;
     public double ScaleX { get; init; } = 1;
     public double ScaleY { get; init; } = 1;
     public double Rotation { get; init; }
     public bool AspectLocked { get; init; } = true;
+    public bool FlipX { get; init; }
+    public bool FlipY { get; init; }
 }
 
 public enum ElementKind { Audio, Image, Text, Video }
@@ -37,6 +41,10 @@ public sealed record CaptionStyle(CaptionFont Font = CaptionFont.SegoeUI, bool B
     public bool Uppercase { get; init; }
     public int LetterSpacing { get; init; }
     public int LineSpacing { get; init; } = 110;
+    public CaptionAlignment Alignment { get; init; } = CaptionAlignment.Center;
+    public bool Underline { get; init; }
+    public bool Strikeout { get; init; }
+    public int Baseline { get; init; }
     internal string FormatText(string text) => Uppercase ? text.ToUpperInvariant() : text;
     internal string Family => SystemFamily ?? (Font switch
     {
@@ -84,6 +92,11 @@ public sealed record EditElement(Guid Id, ElementKind Kind, string Value, TimeSp
     public double ScaleY { get; init; } = 1;
     public double Rotation { get; init; }
     public bool AspectLocked { get; init; } = true;
+    public bool FlipX { get; init; }
+    public bool FlipY { get; init; }
+    public LayerAppearance Appearance { get; init; } = LayerAppearance.Default;
+    public ImmutableArray<MotionKeyframe> Keyframes { get; init; } = [];
+    internal TimeSpan MotionOffset { get; init; }
     public TimeSpan End => Start + Length;
 
     internal EditElement WithTimelineTiming(TimeSpan target, TimelineEditEdge edge, TimeSpan duration)
@@ -104,7 +117,8 @@ public sealed record EditElement(Guid Id, ElementKind Kind, string Value, TimeSp
             var earliest = timed && available < Start ? Start - available : TimeSpan.Zero;
             var start = Clamp(target, earliest, end - minimum);
             return this with { Start = start, Length = end - start,
-                SourceOffset = timed ? SourceOffset + (start - Start) * PlaybackRate : SourceOffset };
+                SourceOffset = timed ? SourceOffset + (start - Start) * PlaybackRate : SourceOffset,
+                Keyframes = MotionKeyframes.Retime(Keyframes, start - Start) };
         }
 
         var latest = duration;
@@ -127,7 +141,11 @@ public sealed record EditCanvas(int Width = 0, int Height = 0, double FrameRate 
     public bool CustomResolution { get; init; }
 }
 
-public enum ClipEffectKind { Color, Monochrome, Blur, Mirror, Invert, Pixelate, RgbSplit, Echo, Reverb, Pitch, LowPass }
+public enum ClipEffectKind
+{
+    Color, Monochrome, Blur, Mirror, Invert, Pixelate, RgbSplit, Echo, Reverb, Pitch, LowPass,
+    Fisheye, Vignette, Sepia, Sharpen
+}
 
 public sealed record ClipEffect(ClipEffectKind Kind, double Amount = 1, double Contrast = 1,
     double Saturation = 1, bool Enabled = true)
@@ -143,6 +161,9 @@ public sealed record EditSegment(SourceMedia Source, TimeSpan In, TimeSpan Out, 
     public double PlaybackRate { get; init; } = 1;
     public bool InterpolateFrames { get; init; }
     public bool PreservePitch { get; init; } = true;
+    public LayerAppearance Appearance { get; init; } = LayerAppearance.Default;
+    public ImmutableArray<MotionKeyframe> Keyframes { get; init; } = [];
+    internal TimeSpan MotionOffset { get; init; }
     internal TimeSpan SourceDuration => Out - In;
     public TimeSpan Duration => PlaybackRate > 0 && double.IsFinite(PlaybackRate) ? SourceDuration / PlaybackRate : TimeSpan.Zero;
     internal TimeSpan SourceAt(TimeSpan timelineOffset) => In + timelineOffset * PlaybackRate;

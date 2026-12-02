@@ -37,7 +37,8 @@ internal static class PreviewWindow
                 var first = offset < readFrom ? readFrom - offset : TimeSpan.Zero;
                 var last = segmentEnd > end ? end - offset : segment.Duration;
                 parts.Add(segment with { In = segment.SourceAt(first),
-                    Out = last == segment.Duration ? segment.Out : segment.SourceAt(last) });
+                    Out = last == segment.Duration ? segment.Out : segment.SourceAt(last),
+                    Keyframes = MotionKeyframes.ForRange(segment.Keyframes, first, last), MotionOffset = first });
             }
             if (segmentEnd >= end) break;
             offset = segmentEnd;
@@ -47,6 +48,7 @@ internal static class PreviewWindow
             var first = item.Start < readFrom ? readFrom : item.Start;
             var last = item.End > end ? end : item.End;
             return item with { Start = first - readFrom, Length = last - first,
+                Keyframes = MotionKeyframes.ForRange(item.Keyframes, first - item.Start, last - item.Start), MotionOffset = first - item.Start,
                 SourceOffset = item.Kind is ElementKind.Audio or ElementKind.Video
                     ? item.SourceOffset + (first - item.Start) * item.PlaybackRate : item.SourceOffset };
         });

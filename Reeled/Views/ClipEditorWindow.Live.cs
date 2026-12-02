@@ -25,6 +25,7 @@ public sealed partial class ClipEditorWindow
     private bool inspectorVisualDragging;
     private EditElement? inspectorCaption;
     private Placement? inspectorPlacement;
+    private double? inspectorOpacity;
     private EditSequence? inspectorDraft;
     private CancellationTokenSource? inspectorFrameRequest;
 
@@ -38,15 +39,23 @@ public sealed partial class ClipEditorWindow
             CharacterSpacing = style.LetterSpacing, LineHeight = fontSize * style.LineSpacing / 100,
             FontWeight = style.Bold ? Microsoft.UI.Text.FontWeights.Bold : Microsoft.UI.Text.FontWeights.Normal,
             FontStyle = style.Italic ? Windows.UI.Text.FontStyle.Italic : Windows.UI.Text.FontStyle.Normal,
-            Foreground = new SolidColorBrush(Windows.UI.Color.FromArgb(255, (byte)(rgb >> 16), (byte)(rgb >> 8), (byte)rgb)),
-            TextAlignment = TextAlignment.Center
+            Foreground = item.Appearance.HideCaptionFill ? new SolidColorBrush(Microsoft.UI.Colors.Transparent) :
+                PaintBrush(item.Appearance.Fill ?? new LayerPaint(rgb)),
+            TextDecorations = (style.Underline ? Windows.UI.Text.TextDecorations.Underline : Windows.UI.Text.TextDecorations.None) |
+                (style.Strikeout ? Windows.UI.Text.TextDecorations.Strikethrough : Windows.UI.Text.TextDecorations.None),
+            TextAlignment = style.Alignment switch { CaptionAlignment.Left => TextAlignment.Left,
+                CaptionAlignment.Right => TextAlignment.Right, _ => TextAlignment.Center }
         };
     }
 
     private IEnumerable<EditElement> VisibleViewportLayers() => document.Sequence.Elements.Where(item =>
-        item.Kind != ElementKind.Audio && item.Start <= document.Position && document.Position < item.End);
+        item.Kind != ElementKind.Audio && item.Start <= document.Position && document.Position < item.End).Select(AtPlayhead);
 
-    private static Placement PlacementOf(EditElement item) => new(item.X, item.Y, item.ScaleX, item.ScaleY, item.Rotation, item.AspectLocked);
+    private static Placement PlacementOf(EditElement item) => new(item.X, item.Y, item.ScaleX, item.ScaleY, item.Rotation,
+        item.AspectLocked, item.FlipX, item.FlipY);
+
+    private static Placement PlacementOf(VideoAdjustment fx) => new(fx.X, fx.Y, fx.ScaleX, fx.ScaleY, fx.Rotation,
+        fx.AspectLocked, fx.FlipX, fx.FlipY);
 
     private static Rect BoundsOf(Rect frame, Size size, Placement placement) => new(
         frame.X + (.5 + placement.X) * frame.Width - size.Width * placement.Width / 2,
@@ -84,8 +93,8 @@ public sealed partial class ClipEditorWindow
         int index = document.At(document.Position);
         if (index >= 0 && document.Sequence.Segments[index] is { VideoRemoved: false } segment)
         {
-            var fx = segment.Effects;
-            if (Contains(ElementSize(frame, null, segment), new(fx.X, fx.Y, fx.ScaleX, fx.ScaleY, fx.Rotation, fx.AspectLocked)))
+            var resolved = AtPlayhead(segment, index);
+            if (Contains(ElementSize(frame, null, resolved), PlacementOf(resolved.Effects)))
                 return null;
         }
         return layers.Where(item => item.BehindVideo).Reverse().FirstOrDefault(item => Contains(ElementSize(frame, item), PlacementOf(item)));
@@ -109,7 +118,7 @@ public sealed partial class ClipEditorWindow
         var index = document.At(position);
         var overlays = VisibleViewportLayers().ToArray();
         foreach (var overlay in overlays.Where(item => item.Kind == ElementKind.Image)) ViewportImage(overlay.Value);
-        var video = index >= 0 && !sequence.Segments[index].VideoRemoved ? sequence.Segments[index] : null;
+        var video = index >= 0 && !sequence.Segments[index].VideoRemoved ? AtPlayhead(sequence.Segments[index], index) : null;
         using var request = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
         liveRequest = request;
         try
@@ -132,7 +141,11 @@ public sealed partial class ClipEditorWindow
             if (request.IsCancellationRequested || document.Position != position ||
                 document.Sequence != sequence && !keepLiveUntilRendered) return;
             liveFrame = new(sequence, position, video, image, overlayFrames);
-            if (livePlacement is { } pending) ShowLivePreview(pending);
+            if (livePlacement is { } pending)
+            {
+                ShowLivePreview(pending);
+                UpdateViewportTransform();
+            }
         }
         catch (OperationCanceledException) when (request.IsCancellationRequested) { }
         catch (Exception ex) { Log.Error("Editor transform preview", ex); }
@@ -154,7 +167,11 @@ public sealed partial class ClipEditorWindow
                 PositionLiveScene();
                 return;
             }
-            if (picture != null) ApplyLivePlacement(picture, placement);
+            if (picture != null)
+            {
+                if (inspectorOpacity.HasValue) picture.Visual.Opacity = inspectorOpacity.Value;
+                ApplyLivePlacement(picture, placement);
+            }
             return;
         }
         else
@@ -168,8 +185,8 @@ public sealed partial class ClipEditorWindow
             if (frame.Video is { } video)
             {
                 var fx = video.Effects;
-                AddPicture(null, new Image { Source = frame.Image, Stretch = Stretch.Fill },
-                    new(fx.X, fx.Y, fx.ScaleX, fx.ScaleY, fx.Rotation, fx.AspectLocked));
+                AddPicture(null, new Image { Source = frame.Image, Stretch = Stretch.Fill, Opacity = video.Appearance.Opacity },
+                    PlacementOf(fx));
             }
             foreach (var item in layers.Where(item => !item.BehindVideo)) AddLayer(item);
             LiveViewport.Visibility = Visibility.Visible;
@@ -184,6 +201,7 @@ public sealed partial class ClipEditorWindow
                 ElementKind.Video => new Image { Source = frame.OverlayFrames.GetValueOrDefault(item.Id), Stretch = Stretch.Fill },
                 _ => new Viewbox { Stretch = Stretch.Fill, Child = ViewportCaption(inspectorCaption is { } draft && draft.Id == item.Id ? draft : item, 40) }
             };
+            view.Opacity = item.Appearance.Opacity;
             AddPicture(item, view, PlacementOf(item));
         }
 
@@ -209,6 +227,7 @@ public sealed partial class ClipEditorWindow
         foreach (var picture in livePictures)
         {
             var placement = picture.Element?.Id == liveElement ? changed : picture.Original;
+            if (picture.Element?.Id == liveElement && inspectorOpacity.HasValue) picture.Visual.Opacity = inspectorOpacity.Value;
             var element = inspectorCaption != null && inspectorCaption.Id == picture.Element?.Id ? inspectorCaption : picture.Element;
             var size = ElementSize(local, element, active.Video);
             Canvas.SetLeft(picture.Visual, (local.Width - size.Width) / 2);
@@ -222,8 +241,8 @@ public sealed partial class ClipEditorWindow
     private void ApplyLivePlacement(LivePicture picture, Placement placement)
     {
         var transform = (CompositeTransform)picture.Visual.RenderTransform;
-        transform.ScaleX = placement.Width;
-        transform.ScaleY = placement.Height;
+        transform.ScaleX = placement.Width * (placement.FlipX ? -1 : 1);
+        transform.ScaleY = placement.Height * (placement.FlipY ? -1 : 1);
         transform.Rotation = placement.Angle;
         transform.TranslateX = placement.X * LiveScene.Width;
         transform.TranslateY = placement.Y * LiveScene.Height;
@@ -239,7 +258,7 @@ public sealed partial class ClipEditorWindow
         if (!TryStartInspectorPreview()) return;
         double sizeRatio = draft.Scale / original.Scale;
         inspectorPlacement = new(draft.X, draft.Y, draft.ScaleX * sizeRatio, draft.ScaleY * sizeRatio,
-            draft.Rotation, draft.AspectLocked);
+            draft.Rotation, draft.AspectLocked, draft.FlipX, draft.FlipY);
         ShowLivePreview(inspectorPlacement);
         UpdateViewportTransform();
     }
@@ -247,10 +266,17 @@ public sealed partial class ClipEditorWindow
     private void PreviewInspectorCaption(EditElement draft)
     {
         if (!TryStartInspectorPreview()) return;
-        inspectorCaption = draft;
-        inspectorPlacement = PlacementOf(draft);
+        inspectorCaption = AtPlayhead(draft);
+        inspectorPlacement = PlacementOf(inspectorCaption);
         ShowLivePreview(inspectorPlacement);
         UpdateViewportTransform();
+    }
+
+    private void PreviewInspectorOpacity(double value)
+    {
+        if (!TryStartInspectorPreview() || CurrentPlacement() is not { } placement) return;
+        inspectorOpacity = value;
+        ShowLivePreview(inspectorPlacement = placement);
     }
 
     private void PreviewInspectorFrame(EditSequence draft)
@@ -359,6 +385,7 @@ public sealed partial class ClipEditorWindow
         livePlacement = null;
         inspectorPlacement = null;
         inspectorCaption = null;
+        inspectorOpacity = null;
         inspectorVisualDragging = false;
         inspectorDraft = null;
         inspectorFrameRequest?.Cancel();

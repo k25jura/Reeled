@@ -382,6 +382,7 @@ public sealed partial class ClipEditorWindow : Window
     private void RefreshView(bool refreshInspector = true)
     {
         RefreshTimelineLanes();
+        FitTimelineToTracks();
         if (SelectedElement() == null) selectedElement = null;
         if (selectedAudio is int track && (document.Selected is not { } segment || track >= segment.Tracks.Length ||
             segment.Tracks[track].IsDetached)) selectedAudio = null;
@@ -506,6 +507,7 @@ public sealed partial class ClipEditorWindow : Window
         document.Seek(time);
         SeekPreview();
         UpdateTransport();
+        RefreshMotionInspector();
     }
 
     private void SeekPreview()
@@ -583,6 +585,7 @@ public sealed partial class ClipEditorWindow : Window
         CancelStill();
         SeekPreview();
         UpdateTransport();
+        RefreshMotionInspector();
     }
 
     private bool HasVisualEditsAtPlayhead()
@@ -590,6 +593,8 @@ public sealed partial class ClipEditorWindow : Window
         int index = document.At(document.Position);
         return index < 0 || (document.Sequence.Segments[index].VideoRemoved ||
             document.Sequence.Segments[index].Effects with { AspectLocked = true } != VideoAdjustment.Default ||
+            document.Sequence.Segments[index].Appearance != LayerAppearance.Default ||
+            !document.Sequence.Segments[index].Keyframes.IsEmpty ||
             document.Sequence.Segments[index].VideoEffects.Any(effect => effect.Enabled) ||
             document.Sequence.Elements.Any(item => item.Kind != ElementKind.Audio &&
                 item.Start <= document.Position && item.End > document.Position));

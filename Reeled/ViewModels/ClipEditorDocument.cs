@@ -89,7 +89,8 @@ internal sealed class ClipEditorDocument
     public void SetPlayback(double speed, bool interpolate, bool preservePitch)
     {
         if (Selected is not { } segment) return;
-        var updated = segment with { PlaybackRate = speed, InterpolateFrames = interpolate, PreservePitch = preservePitch };
+        var updated = segment with { PlaybackRate = speed, InterpolateFrames = interpolate, PreservePitch = preservePitch,
+            Keyframes = MotionKeyframes.Retime(segment.Keyframes, TimeSpan.Zero, segment.PlaybackRate / speed) };
         if (updated != segment) Commit(Sequence.Segments.SetItem(Selection, updated), Selection, Position);
     }
 
@@ -103,6 +104,12 @@ internal sealed class ClipEditorDocument
     {
         if (Selected is { } current && current.Effects != effects)
             Commit(Sequence.Segments.SetItem(Selection, current with { Effects = effects }), Selection, Position);
+    }
+
+    public void PutSegment(int index, EditSegment updated)
+    {
+        if (index >= 0 && index < Sequence.Segments.Length && Sequence.Segments[index] != updated)
+            Commit(Sequence.Segments.SetItem(index, updated), Selection, Position);
     }
 
     public void PutElement(EditElement element)
@@ -203,8 +210,11 @@ internal sealed class ClipEditorDocument
         var segment = Sequence.Segments[i];
         var cut = segment.SourceAt(Position - StartOf(i));
         if (cut <= segment.In || cut >= segment.Out) return false;
-        var segments = Sequence.Segments.SetItem(i, segment with { Out = cut })
-            .Insert(i + 1, segment with { In = cut });
+        var at = (cut - segment.In) / segment.PlaybackRate;
+        var segments = Sequence.Segments.SetItem(i, segment with { Out = cut,
+                Keyframes = MotionKeyframes.ForRange(segment.Keyframes, TimeSpan.Zero, at) })
+            .Insert(i + 1, segment with { In = cut,
+                Keyframes = MotionKeyframes.Retime(MotionKeyframes.ForRange(segment.Keyframes, at, segment.Duration), at) });
         Commit(segments, i + 1, Position);
         return true;
     }
@@ -214,7 +224,7 @@ internal sealed class ClipEditorDocument
         if (Selected is not { } s || start < TimeSpan.Zero || end > s.Source.Duration || end <= start ||
             (s.In == start && s.Out == end)) return false;
         var offset = StartOf(Selection);
-        var updated = s with { In = start, Out = end };
+        var updated = s with { In = start, Out = end, Keyframes = MotionKeyframes.Retime(s.Keyframes, (start - s.In) / s.PlaybackRate) };
         var position = Position >= offset + s.Duration ? Position + updated.Duration - s.Duration :
             Position < offset ? Position : offset + TimeSpan.FromTicks(Math.Clamp(
                 ((s.SourceAt(Position - offset) - start) / s.PlaybackRate).Ticks, 0, updated.Duration.Ticks));

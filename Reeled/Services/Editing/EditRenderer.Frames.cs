@@ -45,10 +45,21 @@ public sealed partial class EditRenderer
                 ClipEffectKind.Invert => ",negate=negate_alpha=0",
                 ClipEffectKind.Pixelate => $",pixelize=w={(int)effect.Amount}:h={(int)effect.Amount}",
                 ClipEffectKind.RgbSplit => $",rgbashift=rh={(int)effect.Amount}:bh={-(int)effect.Amount}",
+                ClipEffectKind.Fisheye when effect.Amount > 0 => $",lenscorrection=k1={Number(-.65 * effect.Amount)}:k2={Number(.15 * effect.Amount)}",
+                ClipEffectKind.Vignette when effect.Amount > 0 => $",vignette=angle={Number(Math.PI * effect.Amount / 2)}",
+                ClipEffectKind.Sepia => Sepia(effect.Amount),
+                ClipEffectKind.Sharpen when effect.Amount > 0 => $",unsharp=5:5:{Number(2 * effect.Amount)}",
                 _ => ""
             });
         }
         return filters.ToString();
+
+        static string Sepia(double amount) => ",colorchannelmixer=" + string.Join(":", new[]
+        {
+            1 - amount + .393 * amount, .769 * amount, .189 * amount, 0,
+            .349 * amount, 1 - amount + .686 * amount, .168 * amount, 0,
+            .272 * amount, .534 * amount, 1 - amount + .131 * amount, 0
+        }.Select(Number));
     }
 
     /// <summary>Returns absolute peak amplitude in equal time bins for one unmixed source stream.</summary>

@@ -10,9 +10,12 @@ public sealed partial class ClipEditorWindow
 {
     private DropDownButton FontPicker(string selected, Action<string> apply)
     {
-        var name = new TextBlock { Text = selected, TextTrimming = TextTrimming.CharacterEllipsis };
+        var button = EditorDropDown(selected);
+        var name = (TextBlock)button.Content;
+        name.MaxLines = 2;
+        name.TextTrimming = TextTrimming.CharacterEllipsis;
         var flyout = new Flyout { Placement = Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.Left };
-        var button = new DropDownButton { Content = name, Flyout = flyout, HorizontalAlignment = HorizontalAlignment.Stretch };
+        button.Flyout = flyout;
         AutomationProperties.SetName(button, L("FontFamily"));
         flyout.Opening += (_, _) =>
         {

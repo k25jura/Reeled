@@ -30,7 +30,8 @@ internal sealed class EditPreviewCache(EditRenderer renderer) : IAsyncDisposable
                     { AudioEffects = [.. t.AudioEffects.Where(effect => effect.Enabled)] }).ToImmutableArray();
             var normalized = segment with { Tracks = audible, Effects = segment.Effects with { AspectLocked = true },
                 VideoEffects = [.. segment.VideoEffects.Where(effect => effect.Enabled)] };
-            if (pieces.Count > 0 && pieces[^1] is { } previous && previous.Source.Path == segment.Source.Path &&
+            if (pieces.Count > 0 && pieces[^1] is { } previous && segment.Keyframes.IsEmpty && previous.Keyframes.IsEmpty &&
+                previous.Appearance == normalized.Appearance && previous.Source.Path == segment.Source.Path &&
                 previous.Out == segment.In && previous.Effects == normalized.Effects && SameMix(previous.Tracks, audible) &&
                 previous.VideoRemoved == normalized.VideoRemoved && previous.PlaybackRate == normalized.PlaybackRate &&
                 previous.PreservePitch == normalized.PreservePitch && previous.InterpolateFrames == normalized.InterpolateFrames &&
@@ -50,6 +51,7 @@ internal sealed class EditPreviewCache(EditRenderer renderer) : IAsyncDisposable
                 $"{piece.In.Ticks}:{piece.Out.Ticks}:{piece.VideoRemoved}:{Number(piece.PlaybackRate)}:" +
                 $"{piece.PreservePitch}:{piece.InterpolateFrames}:{piece.Effects}:{mix}");
             key.AppendLine(EffectSignature(piece.VideoEffects));
+            key.AppendLine(MotionSignature(piece.Appearance, piece.Keyframes, piece.MotionOffset));
         }
         var elements = sequence.Elements.Where(item => item.Kind != ElementKind.Audio ||
             (!item.AudioMuted && (!soloAddedAudio || item.AudioSolo) && item.Gain > 0)).ToImmutableArray();
@@ -59,8 +61,9 @@ internal sealed class EditPreviewCache(EditRenderer renderer) : IAsyncDisposable
             key.AppendLine($"{item.Kind}:{item.Start.Ticks}:{item.Length.Ticks}:{item.SourceOffset.Ticks}:{item.AudioStreamIndex}:" +
                 $"{Number(item.X)}:{Number(item.Y)}:{Number(item.Size)}:{Number(item.Gain)}:" +
                 $"{Number(item.ScaleX)}:{Number(item.ScaleY)}:{Number(item.Rotation)}:{item.TextStyle ?? CaptionStyle.Default}:" +
-                $"{item.VisualMedia?.VideoStreamIndex}:{Number(item.PlaybackRate)}:{item.InterpolateFrames}:{item.PreservePitch}:{item.BehindVideo}:" +
+                $"{item.VisualMedia?.VideoStreamIndex}:{Number(item.PlaybackRate)}:{item.InterpolateFrames}:{item.PreservePitch}:{item.BehindVideo}:{item.FlipX}:{item.FlipY}:" +
                 $"{EffectSignature(item.LayerEffects)}:{asset.Length}:{asset}");
+            key.AppendLine(MotionSignature(item.Appearance, item.Keyframes, item.MotionOffset));
         }
         var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(key.ToString())));
         return new(hash, options, sequence with { Segments = pieces.ToImmutable(), Elements = elements,
@@ -70,6 +73,9 @@ internal sealed class EditPreviewCache(EditRenderer renderer) : IAsyncDisposable
     private static bool SameMix(ImmutableArray<TrackMix> left, ImmutableArray<TrackMix> right) => left.Length == right.Length &&
         left.Zip(right).All(pair => pair.First.StreamIndex == pair.Second.StreamIndex && pair.First.Gain == pair.Second.Gain &&
             pair.First.AudioEffects.SequenceEqual(pair.Second.AudioEffects));
+
+    private static string MotionSignature(LayerAppearance appearance, ImmutableArray<MotionKeyframe> keys, TimeSpan offset) =>
+        $"{appearance}:{(keys.IsEmpty ? "" : $"{offset.Ticks}:{string.Join("|", keys)}")}";
 
     private static string EffectSignature(IEnumerable<ClipEffect> effects) => string.Join(";", effects.Where(effect => effect.Enabled)
         .Select(effect => $"{effect.Kind}:{Number(effect.Amount)}:{Number(effect.Contrast)}:{Number(effect.Saturation)}"));

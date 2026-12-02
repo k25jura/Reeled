@@ -17,6 +17,8 @@ public sealed partial class ClipEditorWindow
 {
     private ILocalStorageService LayoutStorage => App.GetService<ILocalStorageService>();
     private double timelineHeight;
+    private bool fitTimelineOnLoad;
+    private double previousLaneHeight;
     private bool previewFullscreen;
     private uint? scrubPointer;
     private uint? timelineResizePointer;
@@ -154,6 +156,20 @@ public sealed partial class ClipEditorWindow
 
     private void UpdateTimelinePanelHeight()
     {
+        if (fitTimelineOnLoad && Root.ActualHeight > 0) FitTimelineToTracks(openingProject: true);
+        TimelineRow.Height = new GridLength(previewFullscreen ? 0 : Math.Clamp(timelineHeight, 110, MaximumTimelineHeight));
+    }
+
+    private void FitTimelineToTracks(bool openingProject = false)
+    {
+        var laneHeight = document.Duration > TimeSpan.Zero ? TimelineContentHeight : 0;
+        bool grew = laneHeight > previousLaneHeight;
+        previousLaneHeight = laneHeight;
+        if ((!openingProject && !grew) || laneHeight <= 0) return;
+        if (Root.ActualHeight <= 0) { fitTimelineOnLoad = true; return; }
+        fitTimelineOnLoad = false;
+        double target = Math.Min(Math.Max(laneHeight + 86, 150), MaximumTimelineHeight);
+        if (openingProject || target > timelineHeight) timelineHeight = target;
         TimelineRow.Height = new GridLength(previewFullscreen ? 0 : Math.Clamp(timelineHeight, 110, MaximumTimelineHeight));
     }
 
@@ -351,6 +367,9 @@ public sealed partial class ClipEditorWindow
         });
         AddEditorMenuItem(menu, "ApplyTrim", "\uE78A", () =>
             ShowPreciseTrim(TimelineScroll, position), "Ctrl+T");
+        if (SelectedMotionTarget() is { } motion)
+            AddEditorMenuItem(menu, "AddKeyframe", "\u25C6", () => ToggleKeyframe(motion, addOnly: true)).Icon =
+                new FontIcon { Glyph = "\u25C6", FontFamily = new FontFamily("Segoe UI") };
         menu.Items.Add(new MenuFlyoutSeparator());
 
         if (element != null)

@@ -681,6 +681,7 @@ public sealed partial class ClipEditorWindow
             };
             Place(tile, start, y);
             if (selected) DrawItemTrimGrips(item.Start.TotalSeconds * scale, item.End.TotalSeconds * scale, left, right, y);
+            if (item.Kind != ElementKind.Audio) DrawKeyframes(new MotionTarget(item.Id), y, AudioHeight, left, right);
         }
     }
 
@@ -953,6 +954,7 @@ public sealed partial class ClipEditorWindow
                 if (x >= left) TrimHandle(segment, true, x);
                 if (x + width <= right) TrimHandle(segment, false, x + width - 8);
             }
+            DrawKeyframes(new MotionTarget(null, index), FilmTop, FilmHeight, left, right);
         }
 
         for (int lane = 0; lane < audioLaneIndices.Length; lane++)

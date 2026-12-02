@@ -115,6 +115,7 @@ public sealed partial class ClipEditorWindow
         var state = (document.Sequence, activeProjectTab, document.Selection, selectedAudio, selectedElement, linkedSelection);
         if (shownProjectPanel == state) return;
         shownProjectPanel = state;
+        updateKeyframeButtons = null;
         ProjectContent.Children.Clear();
         switch (activeProjectTab)
         {
@@ -474,6 +475,8 @@ public sealed partial class ClipEditorWindow
         projectPath = path;
         cleanSequence = sequence;
         document.Load(sequence);
+        RefreshTimelineLanes();
+        FitTimelineToTracks(openingProject: true);
         hasTimelineScale = false;
         UpdateProjectTitle();
         RefreshEdit();

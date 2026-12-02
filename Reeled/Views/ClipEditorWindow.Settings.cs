@@ -220,8 +220,18 @@ public sealed partial class ClipEditorWindow
 
     private static readonly string[] ExportFormats = ["MP4 · H.264", "WebM · VP9"];
 
-    private static ComboBox SettingsChoice(params string[] items) => new()
-        { ItemsSource = items, SelectedIndex = 0, MinWidth = 0, HorizontalContentAlignment = HorizontalAlignment.Stretch };
+    private static ComboBox SettingsChoice(params string[] items)
+    {
+        var choice = new ComboBox { MinWidth = 0, HorizontalContentAlignment = HorizontalAlignment.Stretch,
+            ItemTemplate = (DataTemplate)Microsoft.UI.Xaml.Markup.XamlReader.Load("""
+                <DataTemplate xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation">
+                    <TextBlock Text="{Binding}" TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis" />
+                </DataTemplate>
+                """) };
+        choice.ItemsSource = items;
+        if (items.Length > 0) choice.SelectedIndex = 0;
+        return choice;
+    }
 
     private static bool EvenDimension(double value) => value % 2 == 0;
 
@@ -307,13 +317,13 @@ public sealed partial class ClipEditorWindow
         var rateRows = Enumerable.Range(0, 3).Select(_ => new StackPanel { Spacing = 6, Tag = encoding.Tag }).ToArray();
         foreach (var row in rateRows) encoding.Children.Add(row);
         var quality = Parameter(rateRows[0], "ExportQuality", exportDraft.Quality ?? 23, 0, 51,
-            value => exportDraft.Quality = Math.Round(value));
+            value => exportDraft.Quality = Math.Round(value), increment: 1);
         var bitrate = Parameter(rateRows[1], "ExportVideoBitrate", exportDraft.VideoBitrate ?? Math.Clamp(prefs.CustomVideoKbps / 1000d, .03, 500),
             .03, 500, value => exportDraft.VideoBitrate = value);
         var size = Parameter(rateRows[2], "ExportSize", exportDraft.TargetSize ?? Math.Clamp(prefs.TargetSizeMb, .1, 100000),
             .1, 100000, value => exportDraft.TargetSize = value);
         var audio = Parameter(encoding, "ExportAudioBitrate", exportDraft.AudioBitrate ?? 160, 8, 512,
-            value => exportDraft.AudioBitrate = Math.Round(value));
+            value => exportDraft.AudioBitrate = Math.Round(value), increment: 1);
         Hint(rateRows[0], "QualityHint");
         Hint(rateRows[1], "BitrateHint");
         Hint(rateRows[2], "SizeHint");

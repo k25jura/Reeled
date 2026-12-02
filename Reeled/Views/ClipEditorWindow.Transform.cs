@@ -10,7 +10,8 @@ namespace Reeled.Views;
 
 public sealed partial class ClipEditorWindow
 {
-    private sealed record Placement(double X, double Y, double Width, double Height, double Angle, bool Locked);
+    private sealed record Placement(double X, double Y, double Width, double Height, double Angle, bool Locked,
+        bool FlipX = false, bool FlipY = false);
     private sealed record Grip(int X = 0, int Y = 0, bool Rotate = false);
     private sealed record TransformGesture(uint Pointer, Grip Grip, Point Origin, Rect Frame, Rect Box, Placement Start);
     private TransformGesture? transformGesture;
@@ -27,11 +28,11 @@ public sealed partial class ClipEditorWindow
     {
         if (SelectedElement() is { } item)
             return item.Kind != ElementKind.Audio && item.Start <= document.Position && document.Position < item.End
-                ? new(item.X, item.Y, item.ScaleX, item.ScaleY, item.Rotation, item.AspectLocked) : null;
+                ? PlacementOf(AtPlayhead(item)) : null;
         if (transformSegment is not int index || index != document.Selection || index != document.At(document.Position) ||
             document.Selected is not { VideoRemoved: false } segment || selectedAudio != null) return null;
-        var fx = segment.Effects;
-        return new(fx.X, fx.Y, fx.ScaleX, fx.ScaleY, fx.Rotation, fx.AspectLocked);
+        var fx = AtPlayhead(segment, index).Effects;
+        return PlacementOf(fx);
     }
 
     private void TransformViewportResized(object sender, SizeChangedEventArgs e)
@@ -59,7 +60,7 @@ public sealed partial class ClipEditorWindow
             Describe(AspectLock, L(placement.Locked ? "UnlockAspect" : "LockAspect"));
         var frame = CurrentViewportFrame();
         if (frame.Width > 1 && frame.Height > 1)
-            DrawTransformBox(placement, frame, ElementSize(frame, inspectorVisualDragging ? inspectorCaption ?? SelectedElement() : SelectedElement()));
+            DrawTransformBox(placement, frame, ElementSize(frame, inspectorVisualDragging && inspectorCaption != null ? inspectorCaption : SelectedVisualAtPlayhead()));
     }
 
     private void SizeVideoMat(Rect frame)
@@ -112,7 +113,7 @@ public sealed partial class ClipEditorWindow
             }
             return size;
         }
-        var segment = video ?? document.Selected!;
+        var segment = video ?? AtPlayhead(document.Selected!, document.Selection);
         double fit = Math.Min(frame.Width / segment.Source.Width, frame.Height / segment.Source.Height) * segment.Effects.Scale;
         return new Size(segment.Source.Width * fit, segment.Source.Height * fit);
     }
@@ -243,7 +244,7 @@ public sealed partial class ClipEditorWindow
     {
         if (transformGesture is not { } gesture || e.Pointer.PointerId != gesture.Pointer) return;
         var value = TransformAt(gesture, e.GetCurrentPoint(ViewportTransformSurface).Position);
-        var baseSize = new Size(gesture.Box.Width / gesture.Start.Width, gesture.Box.Height / gesture.Start.Height);
+        var baseSize = ElementSize(gesture.Frame, SelectedVisualAtPlayhead());
         DrawTransformBox(value, gesture.Frame, baseSize);
         ShowLivePreview(value);
         e.Handled = true;
@@ -267,14 +268,26 @@ public sealed partial class ClipEditorWindow
         double angle = start.Angle * Math.PI / 180;
         double localX = dx * Math.Cos(angle) + dy * Math.Sin(angle);
         double localY = dy * Math.Cos(angle) - dx * Math.Sin(angle);
-        double width = 1 + 2 * grip.X * localX / gesture.Box.Width;
-        double height = 1 + 2 * grip.Y * localY / gesture.Box.Height;
+        double width = 1 + grip.X * localX / gesture.Box.Width;
+        double height = 1 + grip.Y * localY / gesture.Box.Height;
+        bool flipX = width < 0, flipY = height < 0;
+        double widthMagnitude = Math.Abs(width), heightMagnitude = Math.Abs(height);
         if (start.Locked)
         {
-            double factor = Math.Abs(width - 1) >= Math.Abs(height - 1) ? width : height;
-            width = height = Math.Clamp(factor, .1 / Math.Min(start.Width, start.Height), 3 / Math.Max(start.Width, start.Height));
+            double factor = Math.Abs(width - 1) >= Math.Abs(height - 1) ? widthMagnitude : heightMagnitude;
+            widthMagnitude = heightMagnitude = Math.Clamp(factor, VideoAdjustment.MinimumAxisScale / Math.Min(start.Width, start.Height),
+                VideoAdjustment.MaximumAxisScale / Math.Max(start.Width, start.Height));
         }
-        return start with { Width = Math.Clamp(start.Width * width, .1, 3), Height = Math.Clamp(start.Height * height, .1, 3) };
+        double scaleX = Math.Clamp(start.Width * widthMagnitude, VideoAdjustment.MinimumAxisScale, VideoAdjustment.MaximumAxisScale);
+        double scaleY = Math.Clamp(start.Height * heightMagnitude, VideoAdjustment.MinimumAxisScale, VideoAdjustment.MaximumAxisScale);
+        double centerX = grip.X * gesture.Box.Width * ((flipX ? -scaleX : scaleX) / start.Width - 1) / 2;
+        double centerY = grip.Y * gesture.Box.Height * ((flipY ? -scaleY : scaleY) / start.Height - 1) / 2;
+        return start with
+        {
+            X = Math.Clamp(start.X + (centerX * Math.Cos(angle) - centerY * Math.Sin(angle)) / gesture.Frame.Width, -1, 1),
+            Y = Math.Clamp(start.Y + (centerX * Math.Sin(angle) + centerY * Math.Cos(angle)) / gesture.Frame.Height, -1, 1),
+            Width = scaleX, Height = scaleY, FlipX = start.FlipX ^ flipX, FlipY = start.FlipY ^ flipY
+        };
     }
 
     private void EndViewportTransform(object sender, PointerRoutedEventArgs e)
@@ -312,13 +325,19 @@ public sealed partial class ClipEditorWindow
 
     private void CommitTransform(Placement placement)
     {
-        if (SelectedElement() is { } item)
-            document.PutElement(item with { X = placement.X, Y = placement.Y, ScaleX = placement.Width,
-                ScaleY = placement.Height, Rotation = placement.Angle, AspectLocked = placement.Locked });
-        else if (document.Selected is { } segment)
-            document.SetEffects(segment.Effects with { X = placement.X, Y = placement.Y, ScaleX = placement.Width,
-                ScaleY = placement.Height, Rotation = placement.Angle, AspectLocked = placement.Locked });
+        if (SelectedMotionTarget() is not { } target || ReadMotion(target) is not { } state) return;
+        if (SelectedElement() is { } item && placement.Locked != item.AspectLocked)
+            document.PutElement(item with { AspectLocked = placement.Locked });
+        else if (target.Layer == null && document.Selected is { } segment && placement.Locked != segment.Effects.AspectLocked)
+            document.SetEffects(segment.Effects with { AspectLocked = placement.Locked });
+        SavePose(target, MotionKeyframes.At(state.Keys, document.Position - state.Start, state.Base) with
+        {
+            X = placement.X, Y = placement.Y, ScaleX = placement.Width, ScaleY = placement.Height,
+            Rotation = placement.Angle, FlipX = placement.FlipX, FlipY = placement.FlipY
+        }, refresh: false);
         if (keepLiveUntilRendered) committedLiveSequence = document.Sequence;
         RefreshEdit();
     }
+
+    private EditElement? SelectedVisualAtPlayhead() => SelectedElement() is { } item ? AtPlayhead(item) : null;
 }

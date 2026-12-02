@@ -115,7 +115,7 @@ public sealed partial class ClipEditorWindow
         row.ColumnDefinitions.Add(valueColumn);
         row.SizeChanged += (_, e) =>
         {
-            var next = Math.Min(width, e.NewSize.Width * .53);
+            var next = Math.Min(width, e.NewSize.Width * (control is ComboBox or DropDownButton ? .64 : .53));
             if (Math.Abs(valueColumn.Width.Value - next) > .5) valueColumn.Width = new GridLength(next);
         };
         row.Children.Add(new TextBlock { Text = name, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center,
@@ -451,7 +451,7 @@ public sealed partial class ClipEditorWindow
                 Style(current => current with { Baseline = (int)Math.Round(value) });
                 return Math.Round(value);
             }, increment: 1);
-            Parameter(text.Fields, "LetterSpacing", style.LetterSpacing / 10d, 0, 75, spacing =>
+            Parameter(text.Fields, "LetterSpacing", style.LetterSpacing / 10d, -50, 75, spacing =>
             {
                 Style(current => current with { LetterSpacing = (int)Math.Round(spacing * 10) });
                 return spacing;
@@ -689,12 +689,18 @@ public sealed partial class ClipEditorWindow
                     ClipEffectKind.Blur => ("BlurRadius", 0d, 30d, 1d),
                     ClipEffectKind.Pixelate => ("BlockSize", 2d, 80d, 1d),
                     ClipEffectKind.RgbSplit => ("ChannelOffset", 0d, 24d, 1d),
-                    ClipEffectKind.Fisheye => ("EffectAmount", 0d, 100d, 100d),
+                    ClipEffectKind.Fisheye => ("FisheyeDirection", -100d, 100d, 100d),
                     ClipEffectKind.Pitch => ("Semitones", -12d, 12d, 1d),
                     ClipEffectKind.LowPass => ("CutoffFrequency", 100d, 16000d, 1d),
                     _ => ("EffectAmount", 0d, 100d, 100d)
                 };
                 EffectParameter(label, effect.Amount * scale, min, max, (current, value) => current with { Amount = value / scale });
+                if (effect.Kind is ClipEffectKind.Blur or ClipEffectKind.Fisheye)
+                {
+                    var expand = new CheckBox { Content = L("ExpandEffectBounds"), IsChecked = effect.ExpandBounds };
+                    expand.Click += (_, _) => Modify(current => current with { ExpandBounds = expand.IsChecked == true });
+                    group.Fields.Children.Add(expand);
+                }
             }
 
             void EffectParameter(string label, double initial, double min, double max, Func<ClipEffect, double, ClipEffect> change)
@@ -800,7 +806,8 @@ public sealed partial class ClipEditorWindow
 
     private static DropDownButton EditorDropDown(string text) => new()
     {
-        Content = new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center },
-        MinWidth = 0, HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch
+        Content = new TextBlock { Text = text, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center },
+        MinWidth = 0, MinHeight = 32, Padding = new Thickness(9, 3, 8, 3), HorizontalAlignment = HorizontalAlignment.Stretch,
+        HorizontalContentAlignment = HorizontalAlignment.Stretch, VerticalContentAlignment = VerticalAlignment.Center
     };
 }

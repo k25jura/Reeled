@@ -137,6 +137,20 @@ public sealed partial class ClipEditorWindow : Window
                 UpdateTransport();
             });
         };
+        player.PlaybackSession.SeekCompleted += (session, _) =>
+        {
+            var observed = session.Position;
+            var source = player.Source;
+            DispatcherQueue.TryEnqueue(() =>
+            {
+                if (!closed && previewStream != null && Equals(source, previewStream.Source) &&
+                    (observed - PreviewPosition).Duration() <= TimeSpan.FromMilliseconds(70))
+                {
+                    viewportSeekPending = false;
+                    UpdateViewportTransform();
+                }
+            });
+        };
         player.MediaFailed += (sender, e) =>
         {
             var source = sender.Source;
@@ -500,6 +514,8 @@ public sealed partial class ClipEditorWindow : Window
 
     private bool playWhenReady;
     private bool mixAwaitingPlayback;
+    private bool viewportSeekPending;
+    private int viewportSeekRevision;
 
     private void SeekTo(TimeSpan time)
     {
@@ -516,11 +532,27 @@ public sealed partial class ClipEditorWindow : Window
         {
             CancelStill();
             Still.Visibility = Visibility.Collapsed;
-            player.PlaybackSession.Position = PreviewPosition;
+            SeekPreviewDecoder();
             FinishLivePreview(previewStream!);
         }
         else
             RefreshPreview();
+    }
+
+    private async void SeekPreviewDecoder()
+    {
+        int revision = ++viewportSeekRevision;
+        var target = PreviewPosition;
+        viewportSeekPending = (player.PlaybackSession.Position - target).Duration() > TimeSpan.FromMilliseconds(20);
+        player.PlaybackSession.Position = target;
+        if (!viewportSeekPending) return;
+        // Some paused decoders report the destination without raising a seek-completed event.
+        await Task.Delay(180);
+        if (!closed && revision == viewportSeekRevision && viewportSeekPending)
+        {
+            viewportSeekPending = false;
+            UpdateViewportTransform();
+        }
     }
 
     private void BeginScrub()
@@ -652,6 +684,7 @@ public sealed partial class ClipEditorWindow : Window
         var resume = playWhenReady;
         ClearProxy(holdPicture: hasMedia);
         playWhenReady = resume && hasMedia;
+        UpdateViewportTransform();
         if (!hasMedia || closed)
         {
             CancelStill();
@@ -770,7 +803,7 @@ public sealed partial class ClipEditorWindow : Window
         return image;
     }
 
-    private static async Task<BitmapImage> DecodeAsync(byte[] bytes)
+    private static async Task<BitmapImage> DecodeAsync(byte[] bytes, BitmapImage? target = null)
     {
         using var stream = new InMemoryRandomAccessStream();
         using (var writer = new DataWriter(stream))
@@ -780,7 +813,7 @@ public sealed partial class ClipEditorWindow : Window
             writer.DetachStream();
         }
         stream.Seek(0);
-        var image = new BitmapImage();
+        var image = target ?? new BitmapImage();
         await image.SetSourceAsync(stream);
         return image;
     }
@@ -793,6 +826,8 @@ public sealed partial class ClipEditorWindow : Window
 
     private void ClearProxy(bool holdPicture = false)
     {
+        viewportSeekRevision++;
+        viewportSeekPending = false;
         playWhenReady = false;
         previewRequest?.Cancel();
         previewRequest = null;

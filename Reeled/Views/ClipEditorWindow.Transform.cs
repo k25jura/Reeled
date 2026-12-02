@@ -45,14 +45,22 @@ public sealed partial class ClipEditorWindow
     {
         if (closed || transformGesture != null) return;
         bool hasVideo = document.Duration > TimeSpan.Zero;
-        bool currentPicture = OpenedBlockContainsPosition() || LiveViewport.Visibility == Visibility.Visible && !heldLivePicture ||
+        bool currentPicture = OpenedBlockContainsPosition() && !viewportSeekPending || LiveViewport.Visibility == Visibility.Visible && !heldLivePicture ||
             InspectorFrame.Visibility == Visibility.Visible ||
             Still.Visibility == Visibility.Visible && Still.Source != null && !HasVisualEditsAtPlayhead();
         ViewportTransformSurface.IsHitTestVisible = hasVideo && !previewFullscreen && currentPicture && !scrubbing;
         VideoMat.Visibility = hasVideo ? Visibility.Visible : Visibility.Collapsed;
         if (hasVideo) SizeVideoMat(CurrentViewportFrame());
         var placement = inspectorVisualDragging ? inspectorPlacement ?? CurrentPlacement() : CurrentPlacement();
-        bool show = ViewportTransformSurface.IsHitTestVisible && placement != null;
+        var element = InspectorFrame.Visibility == Visibility.Visible && renderedInspectorCaption is { } caption &&
+            caption.Id == selectedElement ? AtPlayhead(caption) : SelectedVisualAtPlayhead();
+        bool haveDimensions = element?.Kind switch
+        {
+            ElementKind.Text => GetCaptionPreview(element) != null,
+            ElementKind.Image => ViewportImage(element.Value).PixelWidth > 0,
+            _ => true
+        };
+        bool show = ViewportTransformSurface.IsHitTestVisible && placement != null && haveDimensions;
         if (transformBox != null) transformBox.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
         if (!show || placement is null) return;
         aspectLockIcon.Glyph = placement.Locked ? "\uE72E" : "\uE785";
@@ -60,7 +68,7 @@ public sealed partial class ClipEditorWindow
             Describe(AspectLock, L(placement.Locked ? "UnlockAspect" : "LockAspect"));
         var frame = CurrentViewportFrame();
         if (frame.Width > 1 && frame.Height > 1)
-            DrawTransformBox(placement, frame, ElementSize(frame, inspectorVisualDragging && inspectorCaption != null ? inspectorCaption : SelectedVisualAtPlayhead()));
+            DrawTransformBox(placement, frame, ElementSize(frame, element));
     }
 
     private void SizeVideoMat(Rect frame)
@@ -102,6 +110,11 @@ public sealed partial class ClipEditorWindow
                 return new Size(width, ViewportImage(item.Value) is { PixelWidth: > 0, PixelHeight: > 0 } imageSource
                     ? width * imageSource.PixelHeight / imageSource.PixelWidth : width);
             }
+            if (GetCaptionPreview(item) is { } rendered)
+            {
+                double unit = frame.Height * item.Size / Reeled.Services.Editing.CaptionAss.FontSize;
+                return new Size(rendered.Width * unit, rendered.Height * unit);
+            }
             double fontSize = Math.Max(2, frame.Height * item.Size);
             var key = (item.Value, fontSize, item.TextStyle);
             if (!captionSizes.TryGetValue(key, out var size))
@@ -122,7 +135,7 @@ public sealed partial class ClipEditorWindow
     {
         if (viewportImages.TryGetValue(path, out var bitmap)) return bitmap;
         if (viewportImages.Count >= 24) viewportImages.Remove(viewportImages.Keys.First());
-        viewportImages[path] = bitmap = new BitmapImage { DecodePixelWidth = 1024 };
+        viewportImages[path] = bitmap = new BitmapImage();
         _ = LoadViewportImageAsync(path, bitmap);
         return bitmap;
     }
@@ -131,16 +144,21 @@ public sealed partial class ClipEditorWindow
     {
         try
         {
-            var file = await Windows.Storage.StorageFile.GetFileFromPathAsync(path);
-            using var stream = await file.OpenReadAsync();
-            await bitmap.SetSourceAsync(stream);
+            var bytes = await renderer.OverlayImageAsync(path, refreshViewport ? 1024 : 96, lifetime.Token);
+            if (closed) return;
+            await DecodeAsync(bytes, bitmap);
             if (!closed && refreshViewport)
             {
                 UpdateViewportTransform();
                 if (LiveViewport.Visibility == Visibility.Visible) PositionLiveScene();
             }
         }
-        catch (Exception ex) { Helpers.Log.Error("Editor image dimensions", ex); }
+        catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
+        catch (Exception ex)
+        {
+            if (refreshViewport && viewportImages.GetValueOrDefault(path) == bitmap) viewportImages.Remove(path);
+            Helpers.Log.Error("Editor image dimensions", ex);
+        }
     }
 
     private void DrawTransformBox(Placement placement, Rect frame, Size baseSize)

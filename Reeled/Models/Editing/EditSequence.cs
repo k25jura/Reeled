@@ -62,13 +62,6 @@ public sealed record CaptionStyle(CaptionFont Font = CaptionFont.SegoeUI, bool B
         _ => 0xFFFFFF
     });
 
-    internal string FileName => Font switch
-    {
-        CaptionFont.Arial => Bold ? Italic ? "arialbi.ttf" : "arialbd.ttf" : Italic ? "ariali.ttf" : "arial.ttf",
-        CaptionFont.Georgia => Bold ? Italic ? "georgiaz.ttf" : "georgiab.ttf" : Italic ? "georgiai.ttf" : "georgia.ttf",
-        CaptionFont.Consolas => Bold ? Italic ? "consolaz.ttf" : "consolab.ttf" : Italic ? "consolai.ttf" : "consola.ttf",
-        _ => Bold ? Italic ? "segoeuiz.ttf" : "segoeuib.ttf" : Italic ? "segoeuii.ttf" : "segoeui.ttf"
-    };
 }
 
 internal enum TimelineEditEdge { Move, Start, End }
@@ -150,6 +143,7 @@ public enum ClipEffectKind
 public sealed record ClipEffect(ClipEffectKind Kind, double Amount = 1, double Contrast = 1,
     double Saturation = 1, bool Enabled = true)
 {
+    public bool ExpandBounds { get; init; }
     internal bool IsAudio => Kind is ClipEffectKind.Echo or ClipEffectKind.Reverb or ClipEffectKind.Pitch or ClipEffectKind.LowPass;
 }
 

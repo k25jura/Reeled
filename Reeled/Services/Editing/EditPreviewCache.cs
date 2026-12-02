@@ -75,10 +75,10 @@ internal sealed class EditPreviewCache(EditRenderer renderer) : IAsyncDisposable
             pair.First.AudioEffects.SequenceEqual(pair.Second.AudioEffects));
 
     private static string MotionSignature(LayerAppearance appearance, ImmutableArray<MotionKeyframe> keys, TimeSpan offset) =>
-        $"{appearance}:{(keys.IsEmpty ? "" : $"{offset.Ticks}:{string.Join("|", keys)}")}";
+        $"{System.Text.Json.JsonSerializer.Serialize(appearance)}:{(keys.IsEmpty ? "" : $"{offset.Ticks}:{string.Join("|", keys)}")}";
 
     private static string EffectSignature(IEnumerable<ClipEffect> effects) => string.Join(";", effects.Where(effect => effect.Enabled)
-        .Select(effect => $"{effect.Kind}:{Number(effect.Amount)}:{Number(effect.Contrast)}:{Number(effect.Saturation)}"));
+        .Select(effect => $"{effect.Kind}:{Number(effect.Amount)}:{Number(effect.Contrast)}:{Number(effect.Saturation)}:{effect.ExpandBounds}"));
 
     private static string Revision(string path)
     {

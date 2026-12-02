@@ -7,12 +7,18 @@ public sealed partial class EditRenderer
 {
     private static string Channel(LayerPaint paint, int shift)
     {
-        int first = (int)(paint.Color >> shift & 255);
-        if (paint.EndColor is not uint stop) return Number(first);
-        int change = (int)(stop >> shift & 255) - first;
-        double radians = paint.Angle * Math.PI / 180;
-        double x = Math.Round(Math.Cos(radians), 5), y = Math.Round(Math.Sin(radians), 5);
-        return $"{first}+({change})*clip(0.5+((X/max(1,W-1)-0.5)*({Number(x)})+(Y/max(1,H-1)-0.5)*({Number(y)}))/{Number(Math.Abs(x) + Math.Abs(y))},0,1)";
+        if (!paint.IsGradient) return Number(paint.Color >> shift & 255);
+        var (dx, dy) = paint.Direction();
+        double x = Math.Round(dx, 5), y = Math.Round(dy, 5);
+        var t = $"clip(0.5+((X/max(1,W-1)-0.5)*({Number(x)})+(Y/max(1,H-1)-0.5)*({Number(y)}))/{Number(Math.Abs(x) + Math.Abs(y))},0,1)";
+        var points = paint.Points().ToArray();
+        var result = Number(points[^1].Color >> shift & 255);
+        for (int i = points.Length - 2; i >= 0; i--)
+        {
+            double a = points[i].Color >> shift & 255, b = points[i + 1].Color >> shift & 255;
+            result = $"if(lt({t},{Number(points[i + 1].Position)}),{Number(a)}+({Number(b - a)})*({t}-{Number(points[i].Position)})/{Number(points[i + 1].Position - points[i].Position)},{result})";
+        }
+        return result;
     }
 
     private static string PaintPixels(Func<string, int, string> channel, string alpha = "alpha(X,Y)") =>
@@ -23,21 +29,6 @@ public sealed partial class EditRenderer
         string color = $"color=c=0x{paint.Color:X6}:s={width}x{height}";
         return paint.EndColor.HasValue ? $"{color}:r=1:d=1{PaintPixels((_, shift) => Channel(paint, shift), "255")}," +
             $"tpad=stop_mode=clone:stop=-1,fps={fps},trim=duration={duration}" : $"{color}:r={fps}:d={duration}";
-    }
-
-    private static string CaptionAppearance(LayerAppearance appearance, CaptionStyle style)
-    {
-        if (!CaptionAss.UsesPaint(appearance)) return "";
-        var fill = appearance.Fill ?? new LayerPaint(style.Rgb);
-        var outline = appearance.Stroke ?? new LayerPaint(0);
-        var background = appearance.Background ?? new LayerPaint(0);
-        var shadow = appearance.Shadow ?? new LayerPaint(0);
-        // ASS renders each part of the glyph into a channel so its paint can use the same gradient as media layers.
-        return PaintPixels((_, shift) =>
-        {
-            const string sum = "(r(X,Y)+g(X,Y)+b(X,Y))";
-            return $"if(gt({sum},0),(({Channel(outline, shift)})*r(X,Y)+({Channel(fill, shift)})*g(X,Y)+({Channel(background, shift)})*b(X,Y))/max(1,{sum}),{Channel(shadow, shift)})";
-        });
     }
 
     private static string MediaAppearance(LayerAppearance appearance, int canvasHeight)

@@ -123,7 +123,7 @@ public sealed partial class EditRenderer
         }
     }
 
-    private static async Task<List<string>> BuildRenderArgumentsAsync(EditSequence sequence, ExportOptions options,
+    private async Task<List<string>> BuildRenderArgumentsAsync(EditSequence sequence, ExportOptions options,
         string working, CancellationToken ct, bool pictureOnly = false)
     {
         Directory.CreateDirectory(working);
@@ -140,28 +140,22 @@ public sealed partial class EditRenderer
         var elements = sequence.Elements.Where(item => item.Start < timelineDuration &&
             (item.Kind != ElementKind.Audio || (!item.AudioMuted && (!soloAddedAudio || item.AudioSolo) && item.Gain > 0)))
             .OrderBy(item => item.Kind != ElementKind.Audio && !item.BehindVideo).ToArray();
+        var pictures = new Dictionary<int, CaptionPicture>();
         foreach (var (item, index) in elements.Select((item, index) => (item, index)))
         {
             if (item.Kind == ElementKind.Text)
             {
-                var style = item.TextStyle ?? CaptionStyle.Default;
-                if (CaptionAss.Required(style, item.Appearance))
-                {
-                    var (width, height, _) = FrameSize(sequence.PrimarySource, options.Width, options.Height, options.FrameRate);
-                    await File.WriteAllTextAsync(Path.Combine(working, $"caption{index}.ass"), CaptionAss.Create(item, width, height), ct).ConfigureAwait(false);
-                    continue;
-                }
-                var fonts = Environment.GetFolderPath(Environment.SpecialFolder.Fonts);
-                var font = Path.Combine(fonts, style.FileName);
-                if (!File.Exists(font)) font = Path.Combine(fonts, CaptionStyle.Default.FileName);
-                File.Copy(font, Path.Combine(working, $"font{index}.ttf"));
-                await File.WriteAllTextAsync(Path.Combine(working, $"text{index}.txt"), style.FormatText(item.Value), ct).ConfigureAwait(false);
+                var picture = await CaptionPictureAsync(item, ct).ConfigureAwait(false);
+                var path = Path.Combine(working, $"caption{index}.pam");
+                await picture.WritePamAsync(path, ct).ConfigureAwait(false);
+                pictures.Add(index, picture);
+                args.AddRange(["-i", path]);
             }
             else if (item.Kind is ElementKind.Audio or ElementKind.Video)
                 args.AddRange(["-ss", Number(item.SourceOffset.TotalSeconds), "-t", Number(item.Length.TotalSeconds * item.PlaybackRate), "-i", item.Value]);
-            else args.AddRange(["-i", item.Value]);
+            else args.AddRange(["-threads", "1", "-i", item.Value]);
         }
-        string graph = BuildGraph(sequence, options, elements);
+        string graph = BuildGraph(sequence, options, elements, pictures);
         if (pictureOnly) graph += ";[audio]anullsink";
         await File.WriteAllTextAsync(graphFile, graph, ct).ConfigureAwait(false);
         args.AddRange(["-/filter_complex", graphFile]);
@@ -220,7 +214,7 @@ public sealed partial class EditRenderer
             {
                 if (item.Value.Length > 2000) throw new ArgumentException("A text layer is too long.");
                 if (item.TextStyle is { } style && (style.SystemFamily is { Length: > 255 } || style.CustomRgb is > 0xffffff ||
-                    style.LetterSpacing is < 0 or > 750 || style.LineSpacing is < 70 or > 250 ||
+                    style.LetterSpacing is < -500 or > 750 || style.LineSpacing is < 70 or > 250 ||
                     !Enum.IsDefined(style.Alignment) || style.Baseline is < -200 or > 200))
                     throw new ArgumentException("A text layer has invalid font properties.");
                 continue;
@@ -237,7 +231,9 @@ public sealed partial class EditRenderer
     private static bool ValidAppearance(LayerAppearance appearance) => appearance != null &&
         InRange(appearance.Opacity, 0, 1) && InRange(appearance.StrokeWidth, .5, 48) && InRange(appearance.ShadowDistance, 1, 64) &&
         new[] { appearance.Fill, appearance.Stroke, appearance.Background, appearance.Shadow }.All(paint =>
-            paint == null || paint.Color <= 0xffffff && paint.EndColor is not > 0xffffff && InRange(paint.Angle, 0, 360));
+            paint == null || paint.Color <= 0xffffff && paint.EndColor is not > 0xffffff && InRange(paint.Angle, 0, 360) &&
+            !paint.Stops.IsDefault && paint.Stops.Length <= 8 && paint.Stops.All(stop => stop != null && stop.Color <= 0xffffff &&
+                stop.Position > 0 && stop.Position < 1) && paint.Stops.DistinctBy(stop => stop.Position).Count() == paint.Stops.Length);
 
     private static bool ValidMotion(System.Collections.Immutable.ImmutableArray<MotionKeyframe> keys, double minimum, double maximum) =>
         !keys.IsDefault && keys.Length <= 256 && keys.Select((key, index) => key != null && key.Value is { } pose &&
@@ -248,7 +244,8 @@ public sealed partial class EditRenderer
     {
         ClipEffectKind.Color => InRange(effect.Amount, -1, 1) && InRange(effect.Contrast, 0, 2) && InRange(effect.Saturation, 0, 2),
         ClipEffectKind.Monochrome or ClipEffectKind.Echo or ClipEffectKind.Reverb => InRange(effect.Amount, 0, 1),
-        ClipEffectKind.Fisheye or ClipEffectKind.Vignette or ClipEffectKind.Sepia or ClipEffectKind.Sharpen => InRange(effect.Amount, 0, 1),
+        ClipEffectKind.Fisheye => InRange(effect.Amount, -1, 1),
+        ClipEffectKind.Vignette or ClipEffectKind.Sepia or ClipEffectKind.Sharpen => InRange(effect.Amount, 0, 1),
         ClipEffectKind.Blur => InRange(effect.Amount, 0, 30),
         ClipEffectKind.Pixelate => InRange(effect.Amount, 2, 80),
         ClipEffectKind.RgbSplit => InRange(effect.Amount, 0, 24),
@@ -284,7 +281,7 @@ public sealed partial class EditRenderer
         }
     }
 
-    private static string BuildGraph(EditSequence sequence, ExportOptions options, EditElement[] elements)
+    private static string BuildGraph(EditSequence sequence, ExportOptions options, EditElement[] elements, Dictionary<int, CaptionPicture> pictures)
     {
         var segments = sequence.Segments;
         bool soloAddedAudio = sequence.HasSoloedAddedAudio;
@@ -303,12 +300,12 @@ public sealed partial class EditRenderer
             string preroll = Number(VideoReadPreroll(s).TotalSeconds);
             double scale = Math.Min((double)width / s.Source.Width, (double)height / s.Source.Height);
             var fx = s.Effects;
-            bool custom = !s.Keyframes.IsEmpty || s.Appearance != LayerAppearance.Default;
+            bool custom = !s.Keyframes.IsEmpty || s.Appearance != LayerAppearance.Default || s.VideoEffects.Any(ExtendsPicture);
             var motion = new MotionFilter(s.Keyframes, MotionPose.From(s), s.MotionOffset);
             string filters = VideoFilters(fx, s.VideoEffects);
             string video = $"[{i}:{s.Source.VideoStreamIndex}]settb=AVTB,setpts=(PTS-{preroll}/TB)/{Number(s.PlaybackRate)}," +
                 $"scale={Even(s.Source.Width * scale * (custom ? 1 : fx.Scale * fx.ScaleX))}:{Even(s.Source.Height * scale * (custom ? 1 : fx.Scale * fx.ScaleY))}," +
-                $"setsar=1,format=yuv420p{filters},tpad=stop_mode=clone:stop=-1," +
+                $"setsar=1,format={(s.VideoEffects.Any(ExtendsPicture) ? "rgba" : "yuv420p")}{filters},tpad=stop_mode=clone:stop=-1," +
                 (s.InterpolateFrames ? $"framerate=fps={fps}:interp_start=0:interp_end=255," : "") +
                 $"fps={fps}:start_time=0,trim=duration={duration},settb=AVTB{baseFormat}";
             if (s.VideoRemoved)
@@ -319,7 +316,8 @@ public sealed partial class EditRenderer
             {
                 var allowance = PaintAllowance(s.Appearance, height);
                 string transform = custom ? MediaAppearance(s.Appearance with { Background = null }, height) +
-                    motion.Transform(1, width, height, s.Source.Width * scale + allowance, s.Source.Height * scale + allowance)
+                    motion.Transform(1, width, height, EffectDimension(s.Source.Width * scale, s.VideoEffects) + allowance,
+                        EffectDimension(s.Source.Height * scale, s.VideoEffects) + allowance)
                     : Flip(fx.FlipX, fx.FlipY) + Rotate(fx.Rotation);
                 graph.Add($"{video}{transform}[picture{i}]");
                 var canvas = s.Appearance.Background is { } paint ? PaintCanvas(paint, width, height, fps, duration) :
@@ -391,26 +389,14 @@ public sealed partial class EditRenderer
             var clock = $"(t-{Number(item.Start.TotalSeconds)})";
             if (item.Kind == ElementKind.Text)
             {
-                var style = item.TextStyle ?? CaptionStyle.Default;
-                int fontSize = Math.Max(2, (int)Math.Round(height * item.Size));
-                uint color = style.Rgb;
-                string draw = $"drawtext=fontfile=font{i}.ttf:textfile=text{i}.txt:expansion=none:fontcolor=0x{color:X6}:" +
-                    $"fontsize={fontSize}:borderw={Math.Max(1, (int)Math.Round(height / 540d))}:bordercolor={(color == 0 ? "white" : "black")}";
-                bool useAss = CaptionAss.Required(style, item.Appearance);
-                if (!custom && !useAss && effects.Length == 0 && item.ScaleX == 1 && item.ScaleY == 1 && item.Rotation == 0 && !item.FlipX && !item.FlipY)
-                {
-                    graph.Add($"{videoLabel}{draw}:x=(w-tw)/2+({Number(item.X * width)}):" +
-                        $"y=(h-th)/2+({Number(item.Y * height)}):{enable}{next}");
-                    videoLabel = next;
-                    continue;
-                }
-                // Render the caption once, then reuse its transparent surface for every output frame.
-                var caption = useAss ? $"ass=caption{i}.ass:alpha=1{CaptionAppearance(item.Appearance, style)}" : $"{draw}:x=(w-tw)/2:y=(h-th)/2";
-                string animatedTiming = motion.ChangesPicture ? $",fps={fps},tpad=stop_mode=clone:stop=-1,trim=duration={duration}" : "";
-                string transform = custom ?
-                    animatedTiming + motion.Transform(item.Size, width, height, width, height) + (motion.ChangesPicture ? shift : "") :
-                    $",scale={Even(width * item.ScaleX)}:{Even(height * item.ScaleY)}{Flip(item.FlipX, item.FlipY)}{Rotate(item.Rotation)}";
-                graph.Add($"color=c=black@0:s={width}x{height}:r=1:d=1,format=rgba,{caption}{effects}{transform}[image{i}]");
+                var picture = pictures[i];
+                var unit = height * item.Size / CaptionAss.FontSize;
+                int textWidth = Even(picture.Width * unit), textHeight = Even(picture.Height * unit);
+                string animatedTiming = motion.ChangesPicture ? $",tpad=stop_mode=clone:stop=-1,fps={fps},trim=duration={duration}" : "";
+                string transform = motion.Transform(item.Size, width, height, EffectDimension(textWidth, item.LayerEffects),
+                    EffectDimension(textHeight, item.LayerEffects));
+                graph.Add($"[{input++}:v:0]format=rgba,scale={textWidth}:{textHeight}{effects}{animatedTiming}{transform}" +
+                    $"{(motion.ChangesPicture ? shift : "")}[image{i}]");
             }
             else
             {
@@ -421,18 +407,19 @@ public sealed partial class EditRenderer
                 if (custom)
                 {
                     var allowance = PaintAllowance(item.Appearance, height);
-                    var nominalWidth = width * item.Size + allowance;
-                    var nominalHeight = item.VisualMedia is { } visual ? width * item.Size * visual.Height / visual.Width + allowance : height * 3d;
+                    var nominalWidth = EffectDimension(width * item.Size, item.LayerEffects) + allowance;
+                    var nominalHeight = item.VisualMedia is { } visual ?
+                        EffectDimension(width * item.Size * visual.Height / visual.Width, item.LayerEffects) + allowance : height * 3d;
                     bool timed = item.Kind == ElementKind.Video || motion.ChangesPicture;
                     string hold = timed ? $",tpad=stop_mode=clone:stop=-1,fps={fps},trim=duration={duration}" : "";
-                    graph.Add($"{inputLabel}{timing}scale={Even(width * item.Size)}:-2{effects}{MediaAppearance(item.Appearance, height)}{hold}" +
+                    graph.Add($"{inputLabel}{timing}format=rgba,scale={Even(width * item.Size)}:-2,setsar=1{effects}{MediaAppearance(item.Appearance, height)}{hold}" +
                         $"{motion.Transform(item.Size, width, height, nominalWidth, nominalHeight)}{(timed ? shift : "")}[image{i}]");
                 }
                 else
-                    graph.Add($"{inputLabel}{timing}scale={Even(width * item.Size * item.ScaleX)}:-2{stretch}{effects}{Flip(item.FlipX, item.FlipY)}{Rotate(item.Rotation)}" +
+                    graph.Add($"{inputLabel}{timing}format=rgba,scale={Even(width * item.Size * item.ScaleX)}:-2{stretch},setsar=1{effects}{Flip(item.FlipX, item.FlipY)}{Rotate(item.Rotation)}" +
                         (item.Kind == ElementKind.Video ? shift : "") + $"[image{i}]");
             }
-            graph.Add($"{videoLabel}[image{i}]overlay={motion.Position(clock, width, height)}:{enable}{next}");
+            graph.Add($"{videoLabel}[image{i}]overlay={motion.Position(clock, width, height)}:eof_action=repeat:repeatlast=1:{enable}{next}");
             videoLabel = next;
         }
         PlaceBase();

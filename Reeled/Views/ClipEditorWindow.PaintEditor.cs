@@ -1,6 +1,5 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
-using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Shapes;
@@ -13,20 +12,29 @@ namespace Reeled.Views;
 
 public sealed partial class ClipEditorWindow
 {
-    private FrameworkElement PaintEditor(LayerPaint initial, Action<LayerPaint> commit)
+    private FrameworkElement PaintEditor(LayerPaint initial, Action<LayerPaint> previewPaint, Action<LayerPaint> commit)
     {
         const double width = 254, inset = 12, handleWidth = 24;
         const int start = -1, end = -2;
         var paint = initial;
         uint endColor = paint.EndColor ?? (paint.Color ^ 0xffffff);
-        var fields = new StackPanel { Width = width, Spacing = 8 };
+        int? editingStop = null;
+        Polygon? activeHandleArrow = null;
+
+        // Zero-spacing root so Motion.Reveal sections animate cleanly with zero end-of-animation snap.
+        var fields = new StackPanel { Width = width, Spacing = 0 };
         var toolbar = new Grid { ColumnSpacing = 4 };
         toolbar.ColumnDefinitions.Add(new ColumnDefinition());
         toolbar.ColumnDefinitions.Add(new ColumnDefinition());
         toolbar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        var solid = new Button { Content = L("SolidPaint"), HorizontalAlignment = HorizontalAlignment.Stretch, MinWidth = 0 };
-        var gradient = new Button { Content = L("Gradient"), HorizontalAlignment = HorizontalAlignment.Stretch, MinWidth = 0 };
-        var add = new Button { Content = new FontIcon { Glyph = "\uE710", FontSize = 14 }, Width = 32, Padding = new Thickness(0) };
+        var solid = new Button { Content = L("SolidPaint"), HorizontalAlignment = HorizontalAlignment.Stretch, MinWidth = 0, Height = 32 };
+        var gradient = new Button { Content = L("Gradient"), HorizontalAlignment = HorizontalAlignment.Stretch, MinWidth = 0, Height = 32 };
+        var add = new Button
+        {
+            Content = new FontIcon { Glyph = "\uE710", FontSize = 14 },
+            Width = 32, Height = 32, MinWidth = 32, MinHeight = 32,
+            Padding = new Thickness(0), VerticalAlignment = VerticalAlignment.Stretch
+        };
         Describe(add, L("AddColorStop"));
         Grid.SetColumn(gradient, 1);
         Grid.SetColumn(add, 2);
@@ -51,42 +59,68 @@ public sealed partial class ClipEditorWindow
         Grid.SetColumnSpan(swatch, 16);
         Grid.SetRowSpan(swatch, 2);
         backdrop.Children.Add(swatch);
-        var surface = new Canvas { Height = 48, Width = width };
+        var surface = new Canvas { Height = paint.IsGradient ? 48 : 28, Width = width, Margin = new Thickness(0, 8, 0, 0) };
         Canvas.SetLeft(backdrop, inset);
         surface.Children.Add(backdrop);
         fields.Children.Add(surface);
-        var angles = new StackPanel();
+
+        var angles = new StackPanel
+        {
+            Padding = new Thickness(0, 8, 0, 0),
+            Visibility = paint.IsGradient ? Visibility.Visible : Visibility.Collapsed,
+            Opacity = paint.IsGradient ? 1 : 0
+        };
+        ClipAnimatedBody(angles);
         Parameter(angles, "GradientAngle", paint.Angle, 0, 360, angle =>
         {
             Save(paint with { Angle = angle });
             return angle;
-        }, increment: 1);
+        }, preview: angle => Preview(paint with { Angle = angle }), increment: 1);
         fields.Children.Add(angles);
 
-        var colorPanel = new StackPanel { Spacing = 9, Visibility = Visibility.Collapsed };
+        var colorPanel = new StackPanel
+        {
+            Spacing = 8,
+            Padding = new Thickness(0, 8, 0, 0),
+            Visibility = Visibility.Collapsed,
+            Opacity = 0
+        };
+        ClipAnimatedBody(colorPanel);
         fields.Children.Add(colorPanel);
-        var solidHit = new Button { Width = swatch.Width, Height = swatch.Height, Padding = new Thickness(0),
-            Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent), BorderThickness = new Thickness(0) };
+
+        var solidHit = new Button
+        {
+            Width = swatch.Width, Height = swatch.Height, Padding = new Thickness(0),
+            Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent), BorderThickness = new Thickness(0)
+        };
         Canvas.SetLeft(solidHit, inset);
         Describe(solidHit, L("EditPaintColor"));
-        solidHit.Click += (_, _) => OpenColor(start);
+        solidHit.Click += (_, _) =>
+        {
+            if (editingStop == start && colorPanel.Visibility == Visibility.Visible) CloseColor(animate: true);
+            else OpenColor(start, animate: true);
+        };
         solid.Click += (_, _) => SetMode(false);
         gradient.Click += (_, _) => SetMode(true);
         add.Click += (_, _) => AddStop();
+
         RebuildHandles();
+        // Open the color picker immediately in Solid mode so editing starts with zero extra clicks.
+        if (!paint.IsGradient) OpenColor(start, animate: false);
 
         void SetMode(bool useGradient)
         {
             if (paint.IsGradient == useGradient)
             {
-                if (!useGradient) OpenColor(start);
+                if (!useGradient && colorPanel.Visibility != Visibility.Visible) OpenColor(start, animate: true);
                 return;
             }
-            CloseColor();
             if (paint.EndColor is uint color) endColor = color;
             Save(paint with { EndColor = useGradient ? endColor : null });
+            Motion.Reveal(angles, useGradient);
             RebuildHandles();
-            if (!useGradient) OpenColor(start);
+            if (!useGradient) OpenColor(start, animate: true);
+            else CloseColor(animate: true);
         }
 
         PaintStop Read(int index) => index switch
@@ -102,6 +136,12 @@ public sealed partial class ClipEditorWindow
             end => paint with { EndColor = stop.Color, EndOpacity = stop.Opacity },
             _ => paint with { Stops = paint.Stops.SetItem(index, stop) }
         };
+
+        void Preview(LayerPaint next)
+        {
+            swatch.Background = PaintBrush(next);
+            previewPaint(next);
+        }
 
         void Save(LayerPaint next)
         {
@@ -120,19 +160,20 @@ public sealed partial class ClipEditorWindow
             var (color, opacity) = LayerPaint.Sample(position, points);
             Save(paint with { Stops = paint.Stops.Add(new(position, color, opacity)) });
             RebuildHandles();
-            OpenColor(paint.Stops.Length - 1);
+            OpenColor(paint.Stops.Length - 1, animate: true);
         }
 
         void RebuildHandles()
         {
             surface.Children.Clear();
             surface.Children.Add(backdrop);
+            activeHandleArrow = null;
             swatch.Background = PaintBrush(paint);
             solid.Style = (Style)Application.Current.Resources[paint.IsGradient ? "DefaultButtonStyle" : "AccentButtonStyle"];
             gradient.Style = (Style)Application.Current.Resources[paint.IsGradient ? "AccentButtonStyle" : "DefaultButtonStyle"];
-            add.Visibility = angles.Visibility = paint.IsGradient ? Visibility.Visible : Visibility.Collapsed;
+            add.Visibility = paint.IsGradient ? Visibility.Visible : Visibility.Collapsed;
             add.IsEnabled = paint.Stops.Length < 8;
-            surface.Height = paint.IsGradient ? 48 : 29;
+            surface.Height = paint.IsGradient ? 48 : 28;
             if (!paint.IsGradient) { surface.Children.Add(solidHit); return; }
             AddHandle(start);
             for (int index = 0; index < paint.Stops.Length; index++) AddHandle(index);
@@ -142,15 +183,22 @@ public sealed partial class ClipEditorWindow
         void AddHandle(int index)
         {
             var original = Read(index);
+            bool selected = editingStop == index;
             var arrow = new Polygon
             {
                 Points = new PointCollection { new(0, 15), new(0, 7), new(7, 0), new(14, 7), new(14, 15) },
                 Fill = new SolidColorBrush(PaintColor(original.Color)),
-                Stroke = Brush("TextFillColorPrimaryBrush"), StrokeThickness = 1.4, IsHitTestVisible = false
+                Stroke = Brush(selected ? "AccentFillColorDefaultBrush" : "TextFillColorPrimaryBrush"),
+                StrokeThickness = selected ? 2 : 1.4,
+                IsHitTestVisible = false
             };
-            var handle = new Button { Content = arrow, Width = handleWidth, Height = 22, MinWidth = 0, MinHeight = 0,
+            if (selected) activeHandleArrow = arrow;
+            var handle = new Button
+            {
+                Content = arrow, Width = handleWidth, Height = 22, MinWidth = 0, MinHeight = 0,
                 Padding = new Thickness(0), BorderThickness = new Thickness(0),
-                Style = (Style)Application.Current.Resources["SubtleButtonStyle"] };
+                Style = (Style)Application.Current.Resources["SubtleButtonStyle"]
+            };
             Describe(handle, $"{L("EditColorStop")} · {original.Position:P0}");
             var marker = new Grid { Children = { handle } };
             PlaceHandle(original.Position);
@@ -160,10 +208,13 @@ public sealed partial class ClipEditorWindow
             uint? pointer = null;
             var origin = 0d;
             double position = original.Position;
-            handle.Click += (_, _) => OpenColor(index);
+            handle.Click += (_, _) => ToggleStopColor(index);
             if (index < 0) return;
-            var dragTarget = new Border { Width = handleWidth, Height = 22,
-                Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent) };
+            var dragTarget = new Border
+            {
+                Width = handleWidth, Height = 22,
+                Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent)
+            };
             marker.Children.Add(dragTarget);
             CursorHelper.SetElementCursor(dragTarget, Microsoft.UI.Input.InputSystemCursor.Create(Microsoft.UI.Input.InputSystemCursorShape.SizeWestEast));
             dragTarget.PointerPressed += (_, e) =>
@@ -185,7 +236,7 @@ public sealed partial class ClipEditorWindow
                 dragging = true;
                 position = Candidate(original.Position + dx / (width - 2 * inset));
                 PlaceHandle(position);
-                swatch.Background = PaintBrush(Replace(index, original with { Position = position }));
+                Preview(Replace(index, original with { Position = position }));
                 e.Handled = true;
             };
             dragTarget.PointerReleased += (_, e) =>
@@ -196,9 +247,8 @@ public sealed partial class ClipEditorWindow
                 if (dragging)
                 {
                     Save(Replace(index, original with { Position = position }));
-                    CloseColor();
                 }
-                else OpenColor(index);
+                else ToggleStopColor(index);
                 e.Handled = true;
             };
             dragTarget.PointerCaptureLost += (_, e) =>
@@ -206,12 +256,11 @@ public sealed partial class ClipEditorWindow
                 if (pointer != e.Pointer.PointerId) return;
                 pointer = null;
                 PlaceHandle(Read(index).Position);
-                swatch.Background = PaintBrush(paint);
+                Preview(paint);
             };
             handle.KeyDown += (_, e) =>
             {
                 if (e.Key is not (VirtualKey.Left or VirtualKey.Right)) return;
-                CloseColor();
                 var stop = Read(index);
                 double next = Candidate(stop.Position + (e.Key == VirtualKey.Left ? -.01 : .01));
                 Save(Replace(index, stop with { Position = next }));
@@ -232,53 +281,128 @@ public sealed partial class ClipEditorWindow
             }
         }
 
-        void CloseColor()
+        void ToggleStopColor(int index)
         {
-            colorPanel.Visibility = Visibility.Collapsed;
-            colorPanel.Children.Clear();
-            swatch.Background = PaintBrush(paint);
+            if (editingStop == index && colorPanel.Visibility == Visibility.Visible)
+                CloseColor(animate: true);
+            else
+                OpenColor(index, animate: true);
         }
 
-        void OpenColor(int index)
+        void CloseColor(bool animate)
         {
-            CloseColor();
+            editingStop = null;
+            if (paint.IsGradient) RebuildHandles();
+            if (!animate || colorPanel.Visibility != Visibility.Visible)
+            {
+                colorPanel.Visibility = Visibility.Collapsed;
+                colorPanel.Opacity = 0;
+                colorPanel.Children.Clear();
+                return;
+            }
+            Motion.Reveal(colorPanel, false, () =>
+            {
+                if (editingStop == null) colorPanel.Children.Clear();
+            });
+        }
+
+        void OpenColor(int index, bool animate)
+        {
+            bool wasVisible = colorPanel.Visibility == Visibility.Visible;
+            editingStop = index;
+            if (paint.IsGradient) RebuildHandles();
             var stop = Read(index);
             var picker = new ColorPad(width);
             picker.SetColor(PaintColor(stop.Color));
-            var opacity = new Slider { Header = L("ColorOpacity"), Maximum = 100, StepFrequency = 1, Value = stop.Opacity * 100 };
-            var commands = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5, HorizontalAlignment = HorizontalAlignment.Right };
-            var apply = new Button { Content = L("Apply"), Style = (Style)Application.Current.Resources["AccentButtonStyle"] };
-            var cancel = new Button { Content = loc["Common_Cancel"] };
-            commands.Children.Add(cancel);
-            commands.Children.Add(apply);
+
+            var opacityRow = new Grid { ColumnSpacing = 6 };
+            opacityRow.ColumnDefinitions.Add(new ColumnDefinition());
+            opacityRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            var opacityLabel = new TextBlock
+            {
+                Text = L("ColorOpacity"),
+                FontSize = 12,
+                Foreground = Brush("TextFillColorSecondaryBrush"),
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            opacityRow.Children.Add(opacityLabel);
             if (index >= 0)
-                commands.Children.Insert(0, InspectorButton("Remove", "\uE74D", () =>
+            {
+                var removeStop = InspectorButton("Remove", "\uE74D", () =>
                 {
                     Save(paint with { Stops = paint.Stops.RemoveAt(index) });
-                    CloseColor();
+                    CloseColor(animate: true);
                     RebuildHandles();
-                }));
+                });
+                Grid.SetColumn(removeStop, 1);
+                opacityRow.Children.Add(removeStop);
+            }
+
+            var opacity = new Slider
+            {
+                Minimum = 0, Maximum = 100, StepFrequency = 1,
+                Value = Math.Round(stop.Opacity * 100),
+                Margin = new Thickness(0, -4, 0, 0)
+            };
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(opacity, L("ColorOpacity"));
+
+            colorPanel.Children.Clear();
             colorPanel.Children.Add(picker);
+            colorPanel.Children.Add(opacityRow);
             colorPanel.Children.Add(opacity);
-            colorPanel.Children.Add(commands);
-            colorPanel.Visibility = Visibility.Visible;
-            picker.ColorChanged += _ => Preview();
-            opacity.ValueChanged += (_, _) => Preview();
-            cancel.Click += (_, _) => CloseColor();
-            apply.Click += (_, _) =>
+
+            bool draggingOpacity = false;
+            opacity.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler((_, _) => draggingOpacity = true), true);
+            opacity.AddHandler(UIElement.PointerCaptureLostEvent, new PointerEventHandler((_, _) =>
+            {
+                if (!draggingOpacity) return;
+                draggingOpacity = false;
+                CommitCurrent();
+            }), true);
+
+            picker.ColorChanged += _ => PreviewCurrent();
+            picker.ColorCommitted += _ => CommitCurrent();
+            opacity.ValueChanged += (_, _) =>
+            {
+                if (draggingOpacity) PreviewCurrent();
+                else CommitCurrent();
+            };
+
+            if (!wasVisible)
+            {
+                if (animate) Motion.Reveal(colorPanel, true);
+                else
+                {
+                    colorPanel.Visibility = Visibility.Visible;
+                    colorPanel.Opacity = 1;
+                }
+            }
+
+            void PreviewCurrent()
+            {
+                var draft = Draft();
+                if (activeHandleArrow != null)
+                    activeHandleArrow.Fill = new SolidColorBrush(PaintColor(draft.Color));
+                Preview(Replace(index, draft));
+            }
+
+            void CommitCurrent()
             {
                 var current = Draft();
                 if (index == end) endColor = current.Color;
+                if (activeHandleArrow != null)
+                    activeHandleArrow.Fill = new SolidColorBrush(PaintColor(current.Color));
                 Save(Replace(index, current));
-                CloseColor();
-                RebuildHandles();
-            };
+            }
 
-            void Preview() => swatch.Background = PaintBrush(Replace(index, Draft()));
             PaintStop Draft()
             {
                 var color = picker.Color;
-                return stop with { Color = (uint)(color.R << 16 | color.G << 8 | color.B), Opacity = opacity.Value / 100 };
+                return Read(index) with
+                {
+                    Color = (uint)(color.R << 16 | color.G << 8 | color.B),
+                    Opacity = Math.Clamp(opacity.Value / 100.0, 0, 1)
+                };
             }
         }
 

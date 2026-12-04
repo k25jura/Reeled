@@ -60,6 +60,7 @@
   "Editor_AlignRight": "Праворуч",
   "Editor_Baseline": "Зсув рядка (%)",
   "Editor_FontSizePercent": "Розмір шрифту (%)",
+  "Editor_FontSizePx": "Розмір шрифту (px)",
   "Editor_Keyframes": "Ключові кадри",
   "Editor_Keyframe": "Ключовий кадр",
   "Editor_AddKeyframe": "Додати ключовий кадр на позиції курсора",

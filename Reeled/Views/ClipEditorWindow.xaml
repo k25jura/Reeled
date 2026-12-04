@@ -168,8 +168,21 @@
                 <AppBarSeparator/>
                 <AppBarButton x:Name="Split" Icon="Cut" Click="SplitClick" Style="{StaticResource EditorTimelineButtonStyle}"/>
                 <AppBarButton x:Name="Remove" Icon="Delete" Click="RemoveClick" Style="{StaticResource EditorTimelineButtonStyle}"/>
+                <AppBarToggleButton x:Name="LinkSelection" Width="36" MinWidth="0" IsChecked="True" Click="LinkSelectionClick">
+                    <AppBarToggleButton.Icon><FontIcon Glyph="&#xE71B;" FontSize="15"/></AppBarToggleButton.Icon>
+                </AppBarToggleButton>
+                <AppBarSeparator/>
                 <AppBarButton x:Name="Earlier" Icon="Back" Click="EarlierClick" Style="{StaticResource EditorTimelineButtonStyle}"/>
                 <AppBarButton x:Name="Later" Icon="Forward" Click="LaterClick" Style="{StaticResource EditorTimelineButtonStyle}"/>
+                <AppBarButton x:Name="LayerUp" Click="LayerUpClick" Style="{StaticResource EditorTimelineButtonStyle}">
+                    <AppBarButton.Icon><FontIcon Glyph="&#xE70E;" FontSize="14"/></AppBarButton.Icon>
+                </AppBarButton>
+                <AppBarButton x:Name="LayerDown" Click="LayerDownClick" Style="{StaticResource EditorTimelineButtonStyle}">
+                    <AppBarButton.Icon><FontIcon Glyph="&#xE70D;" FontSize="14"/></AppBarButton.Icon>
+                </AppBarButton>
+                <AppBarButton x:Name="AddKeyframeButton" Click="AddKeyframeClick" Style="{StaticResource EditorTimelineButtonStyle}">
+                    <AppBarButton.Icon><PathIcon Data="M 8,2 L 14,8 L 8,14 L 2,8 Z"/></AppBarButton.Icon>
+                </AppBarButton>
                 <AppBarSeparator/>
                 <AppBarToggleButton x:Name="Snap" Width="36" MinWidth="0" IsChecked="True" Click="ToggleTimelineSnap">
                     <AppBarToggleButton.Icon><FontIcon Glyph="&#xE718;" FontSize="16"/></AppBarToggleButton.Icon>

@@ -224,7 +224,7 @@ public sealed partial class ClipEditorWindow
         }
         var field = new InspectorNumber(input, value, min, max, apply, history);
         var actions = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-        var reset = InspectorButton("ResetValue", "\uE72B", field.RestorePrevious);
+        var reset = InspectorButton("ResetValue", "\uE7A7", field.RestorePrevious);
         Describe(reset, $"{L("ResetValue")} · {L(key)}");
         actions.Children.Add(reset);
         var group = new Grid { ColumnSpacing = 3 };
@@ -246,12 +246,25 @@ public sealed partial class ClipEditorWindow
         {
             if (Root.XamlRoot is { } root && !ReferenceEquals(FocusManager.GetFocusedElement(root), input)) Commit();
         };
+        double step = key is "CanvasWidth" or "CanvasHeight" ? 2 : Math.Min(1, (max - min) / 200);
+        double keyStep = key is "CanvasWidth" or "CanvasHeight" ? 2 : increment > 0 ? increment : Math.Max(0.5, step);
         input.KeyDown += (_, e) =>
         {
             if (e.Key == VirtualKey.Enter) { Commit(); input.SelectAll(); e.Handled = true; }
             else if (e.Key == VirtualKey.Escape) { field.RevertDraft(); e.Handled = true; }
+            else if (e.Key is VirtualKey.Up or VirtualKey.Down)
+            {
+                bool shift = Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Shift)
+                    .HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
+                double delta = (e.Key == VirtualKey.Up ? 1 : -1) * keyStep * (shift ? 10 : 1);
+                double next = Math.Clamp(field.Value + delta, min, max);
+                if (key is "CanvasWidth" or "CanvasHeight") next = Math.Round(next / 2) * 2;
+                field.ShowDragValue(next, key is "CanvasWidth" or "CanvasHeight" ? 2 : increment);
+                Commit();
+                input.SelectAll();
+                e.Handled = true;
+            }
         };
-        double step = key is "CanvasWidth" or "CanvasHeight" ? 2 : Math.Min(1, (max - min) / 200);
         BindNumericDrag(input, dragSurface, field, step, key is "CanvasWidth" or "CanvasHeight" ? 2 : increment, Commit,
             preview, finishPreview);
         return field;
@@ -334,8 +347,12 @@ public sealed partial class ClipEditorWindow
                 if (Current() is not { } current) return;
                 document.PutSegment(selection, current with { Appearance = appearance });
                 RefreshInspectorEdit();
+            }, preview: appearance =>
+            {
+                if (Current() is { } clip && document.At(document.Position) == selection)
+                    PreviewInspectorFrame(document.Sequence with { Segments = document.Sequence.Segments.SetItem(selection, clip with { Appearance = appearance }) });
             });
-            var motion = InspectorSection(ProjectContent, L("Transform"), "\uE740");
+            var motion = InspectorSection(ProjectContent, L("Transform"), "\uE7C2");
             BuildKeyframeControls(motion, target);
             BuildTransformFields(motion.Fields, AtPlayhead(segment, selection).Effects, CurrentEffects, SetEffects, 10, 300);
             BuildOpacity(motion, target);
@@ -376,7 +393,7 @@ public sealed partial class ClipEditorWindow
         title.FontWeight = Microsoft.UI.Text.FontWeights.SemiBold;
         var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 3 };
         Button trim = null!;
-        trim = InspectorButton("ApplyTrim", "\uE78A", () => ShowPreciseTrim(trim));
+        trim = InspectorButton("ApplyTrim", "\uE7A8", () => ShowPreciseTrim(trim));
         Describe(trim, ShortcutTip("ApplyTrim", "Ctrl+T"));
         actions.Children.Add(trim);
         actions.Children.Add(InspectorButton("Remove", "\uE74D", () => RemoveClick(this, new RoutedEventArgs())));
@@ -414,11 +431,10 @@ public sealed partial class ClipEditorWindow
             return;
         }
 
-        StackPanel? captionFields = null;
+        var target = new MotionTarget(item.Id);
         if (item.Kind == ElementKind.Text)
         {
             var text = InspectorSection(ProjectContent, L("Text"), "\uE8D2");
-            captionFields = text.Fields;
             var style = item.TextStyle ?? CaptionStyle.Default;
             var value = new TextBox { Text = item.Value, AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MaxLength = 2000 };
             AutomationProperties.SetName(value, L("Text"));
@@ -427,6 +443,23 @@ public sealed partial class ClipEditorWindow
             value.LostFocus += (_, _) => CommitText();
             AddParameter(text.Fields, L("FontFamily"), FontPicker(style.Family,
                 family => Style(current => current with { SystemFamily = family })), 148);
+            var (_, canvasHeight, _) = EffectiveFrame(document.Sequence.Canvas, document.Sequence.PrimarySource);
+            double pxCanvas = Math.Max(100, canvasHeight);
+            double minPx = Math.Max(8, Math.Round(pxCanvas * 0.01));
+            double initialPx = Math.Clamp(Math.Round(AtPlayhead(item).Size * pxCanvas), minPx, pxCanvas);
+            Parameter(text.Fields, "FontSizePx", initialPx, minPx, pxCanvas, px =>
+            {
+                if (Current() is not { } current) return null;
+                double clamped = Math.Round(px);
+                var fx = TransformOf(AtPlayhead(current)) with { Scale = clamped / pxCanvas };
+                SavePose(target, ApplyAdjustment(MotionPose.From(AtPlayhead(current)), fx));
+                return clamped;
+            }, preview: px =>
+            {
+                if (Current() is not { } current) return;
+                var fx = TransformOf(AtPlayhead(current));
+                PreviewInspectorTransform(fx, fx with { Scale = px / pxCanvas });
+            }, finishPreview: FinishInspectorPreview, increment: 1);
             var styles = InspectorHeading(text.Fields, L("FontStyle"));
             InspectorToggle(styles, "Bold", "\uE8DD", style.Bold, on => Style(current => current with { Bold = on }));
             InspectorToggle(styles, "Italic", "\uE8DB", style.Italic, on => Style(current => current with { Italic = on }));
@@ -480,9 +513,13 @@ public sealed partial class ClipEditorWindow
         }
 
         BuildAppearance(() => Current()?.Appearance, appearance => Update(current => current with { Appearance = appearance }),
-            item.Kind == ElementKind.Text ? item.TextStyle ?? CaptionStyle.Default : null);
-        var target = new MotionTarget(item.Id);
-        var motion = InspectorSection(ProjectContent, L("Transform"), "\uE740", key: "layer-transform");
+            item.Kind == ElementKind.Text ? item.TextStyle ?? CaptionStyle.Default : null,
+            preview: appearance =>
+            {
+                if (Current() is { } current && current.Start <= document.Position && document.Position < current.End)
+                    PreviewInspectorFrame(document.Sequence with { Elements = document.Sequence.Elements.Replace(current, current with { Appearance = appearance }) });
+            });
+        var motion = InspectorSection(ProjectContent, L("Transform"), "\uE7C2", key: "layer-transform");
         motion.Actions.Children.Add(InspectorButton("BringToFront", "\uE74A", () => MoveVisualLayer(item.Id, true)));
         motion.Actions.Children.Add(InspectorButton("SendToBack", "\uE74B", () => MoveVisualLayer(item.Id, false)));
         BuildKeyframeControls(motion, target);
@@ -493,7 +530,7 @@ public sealed partial class ClipEditorWindow
                 if (current.AspectLocked != adjustment.AspectLocked)
                     Update(value => value with { AspectLocked = adjustment.AspectLocked });
                 SavePose(target, ApplyAdjustment(MotionPose.From(AtPlayhead(current)), adjustment));
-            }, 1, 100, captionFields);
+            }, 1, 100, includeUniformScale: item.Kind != ElementKind.Text);
         BuildOpacity(motion, target);
         if (item.Kind == ElementKind.Video)
         {
@@ -553,7 +590,7 @@ public sealed partial class ClipEditorWindow
             FlipX = item.FlipX, FlipY = item.FlipY };
 
     private void BuildTransformFields(StackPanel fields, VideoAdjustment start, Func<VideoAdjustment?> current,
-        Action<VideoAdjustment> apply, double min, double max, StackPanel? captionFields = null)
+        Action<VideoAdjustment> apply, double min, double max, bool includeUniformScale = true)
     {
         InspectorHeading(fields, L("PositionGroup"), divider: false);
         TransformNumber("AxisXPercent", start.X * 100, -100, 100, (fx, value) => fx with { X = value / 100 }, true);
@@ -561,8 +598,8 @@ public sealed partial class ClipEditorWindow
         var scale = InspectorHeading(fields, L("ScaleGroup"));
         InspectorToggle(scale, "LockAspect", "\uE785", start.AspectLocked,
             on => { if (current() is { } fx) apply(fx with { AspectLocked = on }); }, "\uE72E", "UnlockAspect");
-        TransformNumber(captionFields == null ? "Scale" : "FontSizePercent", start.Scale * 100, min, max,
-            (fx, value) => fx with { Scale = value / 100 }, captionFields == null, captionFields);
+        if (includeUniformScale)
+            TransformNumber("Scale", start.Scale * 100, min, max, (fx, value) => fx with { Scale = value / 100 }, true);
         InspectorNumber? x = null;
         InspectorNumber? y = null;
         x = ScaleAxis("AxisXPercent", "scale-x", start.ScaleX * 100, true);
@@ -645,8 +682,8 @@ public sealed partial class ClipEditorWindow
             var group = InspectorSection(ProjectContent, EffectName(effect.Kind), EffectGlyph(effect.Kind), key: EffectKey(index),
                 collapsible: effect.Kind is not (ClipEffectKind.Mirror or ClipEffectKind.Invert));
             InspectorToggle(group.Actions, "EffectEnabled", "\uE7E8", effect.Enabled, on => Modify(current => current with { Enabled = on }));
-            if (index > 0) group.Actions.Children.Add(InspectorButton("Earlier", "\uE74A", () => Reorder(-1)));
-            if (index + 1 < stack.Length) group.Actions.Children.Add(InspectorButton("Later", "\uE74B", () => Reorder(1)));
+            if (index > 0) group.Actions.Children.Add(InspectorButton("Earlier", "\uE70E", () => Reorder(-1)));
+            if (index + 1 < stack.Length) group.Actions.Children.Add(InspectorButton("Later", "\uE70D", () => Reorder(1)));
             group.Actions.Children.Add(InspectorButton("Remove", "\uE74D", () =>
             {
                 if (Current() is not { } effects || position >= effects.Length) return;
@@ -791,7 +828,20 @@ public sealed partial class ClipEditorWindow
     private static string EffectGlyph(ClipEffectKind kind) => kind switch
     {
         ClipEffectKind.Color => "\uE790",
+        ClipEffectKind.Monochrome => "\uE7A1",
         ClipEffectKind.Blur => "\uE91B",
+        ClipEffectKind.Mirror => "\uE8AB",
+        ClipEffectKind.Invert => "\uE895",
+        ClipEffectKind.Sepia => "\uE706",
+        ClipEffectKind.Sharpen => "\uE734",
+        ClipEffectKind.Vignette => "\uE7B3",
+        ClipEffectKind.Pixelate => "\uE80A",
+        ClipEffectKind.RgbSplit => "\uE81E",
+        ClipEffectKind.Fisheye => "\uE722",
+        ClipEffectKind.Echo => "\uE767",
+        ClipEffectKind.Reverb => "\uE7F6",
+        ClipEffectKind.Pitch => "\uE8D6",
+        ClipEffectKind.LowPass => "\uE9E9",
         _ => "\uE793"
     };
 
@@ -807,7 +857,8 @@ public sealed partial class ClipEditorWindow
     private static DropDownButton EditorDropDown(string text) => new()
     {
         Content = new TextBlock { Text = text, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center },
-        MinWidth = 0, MinHeight = 32, Padding = new Thickness(9, 3, 8, 3), HorizontalAlignment = HorizontalAlignment.Stretch,
-        HorizontalContentAlignment = HorizontalAlignment.Stretch, VerticalContentAlignment = VerticalAlignment.Center
+        MinWidth = 0, MinHeight = 32, Padding = new Thickness(9, 3, 8, 3), CornerRadius = new CornerRadius(6),
+        HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch,
+        VerticalContentAlignment = VerticalAlignment.Center
     };
 }

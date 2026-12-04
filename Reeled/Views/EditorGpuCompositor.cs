@@ -267,29 +267,33 @@ internal sealed class EditorGpuCompositor : IDisposable
         }
     }
 
-    private sealed record CaptionGpuEntry(CanvasBitmap Bitmap, int Width, int Height);
+    private sealed record CaptionGpuEntry(CanvasBitmap Bitmap, int Width, int Height, string Text);
 
     private readonly EditRenderer renderer;
     private readonly DispatcherQueue dispatcher;
     private readonly Action requestInvalidate;
+    private readonly Action? onAssetBoundsUpdated;
     private readonly CancellationTokenSource lifetime = new();
     private readonly Dictionary<string, VideoSlot> videoSlots = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, CanvasBitmap> imageBitmaps = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> loadingImages = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<(string, CaptionStyle, LayerAppearance), CaptionGpuEntry> captionBitmaps = new();
+    private readonly Dictionary<Guid, CaptionGpuEntry> lastCaptionByElement = new();
     private readonly HashSet<(string, CaptionStyle, LayerAppearance)> loadingCaptions = new();
 
     private CanvasRenderTarget? sceneTarget;
     private int sceneWidth, sceneHeight;
-    private CanvasBitmap? fisheyeMap;
+    private readonly Dictionary<int, CanvasBitmap> fisheyeMaps = new();
     private bool invalidateQueued;
     private bool disposed;
 
-    public EditorGpuCompositor(EditRenderer renderer, DispatcherQueue dispatcher, Action requestInvalidate)
+    public EditorGpuCompositor(EditRenderer renderer, DispatcherQueue dispatcher, Action requestInvalidate,
+        Action? onAssetBoundsUpdated = null)
     {
         this.renderer = renderer;
         this.dispatcher = dispatcher;
         this.requestInvalidate = requestInvalidate;
+        this.onAssetBoundsUpdated = onAssetBoundsUpdated;
     }
 
     private void NotifyFrameReady()
@@ -309,14 +313,19 @@ internal sealed class EditorGpuCompositor : IDisposable
         sceneTarget?.Dispose();
         sceneTarget = null;
         sceneWidth = sceneHeight = 0;
-        fisheyeMap?.Dispose();
-        fisheyeMap = null;
+        foreach (var map in fisheyeMaps.Values) map.Dispose();
+        fisheyeMaps.Clear();
         foreach (var slot in videoSlots.Values) slot.ReleaseGpuResources();
         foreach (var bmp in imageBitmaps.Values) bmp.Dispose();
         imageBitmaps.Clear();
         loadingImages.Clear();
-        foreach (var cap in captionBitmaps.Values) cap.Bitmap.Dispose();
+        var disposedCaps = new HashSet<CanvasBitmap>();
+        foreach (var cap in captionBitmaps.Values)
+            if (disposedCaps.Add(cap.Bitmap)) cap.Bitmap.Dispose();
         captionBitmaps.Clear();
+        foreach (var cap in lastCaptionByElement.Values)
+            if (disposedCaps.Add(cap.Bitmap)) cap.Bitmap.Dispose();
+        lastCaptionByElement.Clear();
         loadingCaptions.Clear();
     }
 
@@ -328,7 +337,9 @@ internal sealed class EditorGpuCompositor : IDisposable
     public bool TryGetCaptionBounds(EditElement item, out int width, out int height)
     {
         var key = CaptionKey(item);
-        if (captionBitmaps.TryGetValue(key, out var entry))
+        if (captionBitmaps.TryGetValue(key, out var entry) ||
+            (lastCaptionByElement.TryGetValue(item.Id, out entry) &&
+             string.Equals(entry.Text, item.Value, StringComparison.Ordinal)))
         {
             width = entry.Width;
             height = entry.Height;
@@ -556,6 +567,7 @@ internal sealed class EditorGpuCompositor : IDisposable
             var capKey = CaptionKey(item);
             if (captionBitmaps.TryGetValue(capKey, out var cap))
             {
+                lastCaptionByElement[item.Id] = cap;
                 double unit = canvasH * pose.Scale / CaptionAss.FontSize;
                 double w = cap.Width * unit;
                 double h = cap.Height * unit;
@@ -567,7 +579,22 @@ internal sealed class EditorGpuCompositor : IDisposable
             else
             {
                 EnsureCaptionLoaded(device, item, capKey);
-                DrawFallbackCaption(ds, device, item, pose, canvasW, canvasH);
+                // Keep the previous rendered caption anchored cleanly in place while style/font re-renders
+                // so text never jumps out of its selection box during formatting changes.
+                if (lastCaptionByElement.TryGetValue(item.Id, out var previous) &&
+                    string.Equals(previous.Text, item.Value, StringComparison.Ordinal))
+                {
+                    double unit = canvasH * pose.Scale / CaptionAss.FontSize;
+                    double w = previous.Width * unit;
+                    double h = previous.Height * unit;
+                    DrawLayerBitmap(ds, device, previous.Bitmap, w, h, canvasW, canvasH,
+                        pose, VideoAdjustment.Default, item.LayerEffects, LayerAppearance.Default with { Opacity = pose.Opacity },
+                        isCaption: true);
+                }
+                else
+                {
+                    DrawFallbackCaption(ds, device, item, pose, canvasW, canvasH);
+                }
             }
             return;
         }
@@ -649,14 +676,27 @@ internal sealed class EditorGpuCompositor : IDisposable
                 if (next != null) current = next;
             }
 
+            // Apply horizontal/vertical flip inside the effect graph rather than via negative
+            // scale on ds.Transform, avoiding Direct2D's negative-determinant effect clipping bug.
+            if (pose.FlipX || pose.FlipY)
+            {
+                var flip = new Transform2DEffect
+                {
+                    Source = current,
+                    TransformMatrix = Matrix3x2.CreateScale(pose.FlipX ? -1f : 1f, pose.FlipY ? -1f : 1f,
+                        new Vector2(layerW / 2f, layerH / 2f))
+                };
+                disposables.Add(flip);
+                current = flip;
+            }
+
             float centerX = (float)((0.5 + pose.X) * canvasW);
             float centerY = (float)((0.5 + pose.Y) * canvasH);
             float rad = (float)(pose.Rotation * Math.PI / 180.0);
 
-            // Transform maps [0..layerW, 0..layerH] centered at (centerX, centerY) with rotation & flip
+            // Rigid positive-determinant transform mapping [0..layerW, 0..layerH] centered at (centerX, centerY)
             var transform =
                 Matrix3x2.CreateTranslation(-layerW / 2f, -layerH / 2f) *
-                Matrix3x2.CreateScale(pose.FlipX ? -1f : 1f, pose.FlipY ? -1f : 1f) *
                 Matrix3x2.CreateRotation(rad) *
                 Matrix3x2.CreateTranslation(centerX, centerY);
 
@@ -758,7 +798,21 @@ internal sealed class EditorGpuCompositor : IDisposable
                 return inv;
 
             case ClipEffectKind.Sepia when fx.Amount > 0:
-                var sepia = new SepiaEffect { Source = input, Intensity = (float)Math.Clamp(fx.Amount, 0, 1) };
+                // Linear blend from identity to standard sepia matrix, matching FFmpeg colorchannelmixer exactly.
+                float sa = (float)Math.Clamp(fx.Amount, 0, 1);
+                var sepia = new ColorMatrixEffect
+                {
+                    Source = input,
+                    ClampOutput = true,
+                    ColorMatrix = new Matrix5x4
+                    {
+                        M11 = 1f - sa + 0.393f * sa, M12 = 0.349f * sa,             M13 = 0.272f * sa,             M14 = 0,
+                        M21 = 0.769f * sa,           M22 = 1f - sa + 0.686f * sa,   M23 = 0.534f * sa,             M24 = 0,
+                        M31 = 0.189f * sa,           M32 = 0.168f * sa,             M33 = 1f - sa + 0.131f * sa,   M34 = 0,
+                        M41 = 0,                     M42 = 0,                       M43 = 0,                       M44 = 1,
+                        M51 = 0,                     M52 = 0,                       M53 = 0,                       M54 = 0
+                    }
+                };
                 disposables.Add(sepia);
                 return sepia;
 
@@ -822,11 +876,17 @@ internal sealed class EditorGpuCompositor : IDisposable
                 return cropRgb;
 
             case ClipEffectKind.Fisheye when fx.Amount != 0:
-                var map = EnsureFisheyeMap(device);
-                var scaledMap = new ScaleEffect
+                float effW = fx.ExpandBounds ? layerW * 1.5f : layerW;
+                float effH = fx.ExpandBounds ? layerH * 1.5f : layerH;
+                float padX = (effW - layerW) / 2f;
+                float padY = (effH - layerH) / 2f;
+                var map = EnsureFisheyeMap(device, effW / Math.Max(1f, effH));
+                var scaledMap = new Transform2DEffect
                 {
                     Source = map,
-                    Scale = new Vector2(layerW / (float)map.Size.Width, layerH / (float)map.Size.Height),
+                    TransformMatrix =
+                        Matrix3x2.CreateScale(effW / (float)map.Size.Width, effH / (float)map.Size.Height) *
+                        Matrix3x2.CreateTranslation(-padX, -padY),
                     InterpolationMode = CanvasImageInterpolation.Linear
                 };
                 var disp = new DisplacementMapEffect
@@ -835,11 +895,19 @@ internal sealed class EditorGpuCompositor : IDisposable
                     Displacement = scaledMap,
                     XChannelSelect = EffectChannelSelect.Red,
                     YChannelSelect = EffectChannelSelect.Green,
-                    Amount = (float)(fx.Amount * Math.Max(layerW, layerH) * 0.22)
+                    Amount = (float)(fx.Amount * Math.Max(effW, effH) / 1.8)
+                };
+                // Crop strictly to the displacement map domain so transparent pixels outside the map
+                // (where R=G=0 -> offset -0.5*Amount) never generate a shifted ghost copy.
+                var cropFish = new CropEffect
+                {
+                    Source = disp,
+                    SourceRectangle = new Rect(-padX, -padY, effW, effH)
                 };
                 disposables.Add(scaledMap);
                 disposables.Add(disp);
-                return disp;
+                disposables.Add(cropFish);
+                return cropFish;
 
             default:
                 return null;
@@ -869,21 +937,33 @@ internal sealed class EditorGpuCompositor : IDisposable
         };
     }
 
-    private CanvasBitmap EnsureFisheyeMap(ICanvasResourceCreator device)
+    private CanvasBitmap EnsureFisheyeMap(ICanvasResourceCreator device, float aspect)
     {
-        if (fisheyeMap != null) return fisheyeMap;
+        int bucket = Math.Clamp((int)Math.Round(aspect * 100f), 10, 1000);
+        if (fisheyeMaps.TryGetValue(bucket, out var existing)) return existing;
+        if (fisheyeMaps.Count >= 6)
+        {
+            var oldest = fisheyeMaps.Keys.First();
+            fisheyeMaps[oldest].Dispose();
+            fisheyeMaps.Remove(oldest);
+        }
         const int size = 128;
+        double a = bucket / 100.0;
+        double halfW = a >= 1.0 ? 1.0 : a;
+        double halfH = a >= 1.0 ? 1.0 / a : 1.0;
+        double r2Max = halfW * halfW + halfH * halfH;
         var pixels = new byte[size * size * 4];
         for (int y = 0; y < size; y++)
         {
-            double ny = (y / (double)(size - 1)) * 2.0 - 1.0;
+            double offY = ((y / (double)(size - 1)) * 2.0 - 1.0) * halfH;
             for (int x = 0; x < size; x++)
             {
-                double nx = (x / (double)(size - 1)) * 2.0 - 1.0;
-                double r2 = nx * nx + ny * ny;
-                double factor = r2 * (0.65 - 0.15 * r2);
-                double dx = Math.Clamp(0.5 + nx * factor * 0.5, 0, 1);
-                double dy = Math.Clamp(0.5 + ny * factor * 0.5, 0, 1);
+                double offX = ((x / (double)(size - 1)) * 2.0 - 1.0) * halfW;
+                double r2 = (offX * offX + offY * offY) / r2Max;
+                // Matches FFmpeg lenscorrection=k1=-0.65*amount:k2=0.15*amount with 1.8x encoding gain
+                double k = (-0.65 * r2 + 0.15 * r2 * r2) * 0.9;
+                double dx = Math.Clamp(0.5 + offX * k, 0, 1);
+                double dy = Math.Clamp(0.5 + offY * k, 0, 1);
                 int idx = (y * size + x) * 4;
                 pixels[idx] = (byte)Math.Round(dx * 255);     // R -> X displacement
                 pixels[idx + 1] = (byte)Math.Round(dy * 255); // G -> Y displacement
@@ -891,7 +971,7 @@ internal sealed class EditorGpuCompositor : IDisposable
                 pixels[idx + 3] = 255;
             }
         }
-        return fisheyeMap = CanvasBitmap.CreateFromBytes(device, pixels, size, size, DirectXPixelFormat.R8G8B8A8UIntNormalized);
+        return fisheyeMaps[bucket] = CanvasBitmap.CreateFromBytes(device, pixels, size, size, DirectXPixelFormat.R8G8B8A8UIntNormalized);
     }
 
     private static ICanvasBrush CreatePaintBrush(ICanvasResourceCreator device, LayerPaint paint, Rect bounds, double alphaScale = 1.0)
@@ -923,7 +1003,7 @@ internal sealed class EditorGpuCompositor : IDisposable
         EditElement item, MotionPose pose, int canvasW, int canvasH)
     {
         var style = item.TextStyle ?? CaptionStyle.Default;
-        float fontSize = Math.Max(4f, (float)(canvasH * pose.Scale));
+        float fontSize = Math.Max(4f, (float)(canvasH * pose.Scale * 0.78));
         using var format = new CanvasTextFormat
         {
             FontFamily = style.Family,
@@ -936,12 +1016,13 @@ internal sealed class EditorGpuCompositor : IDisposable
                 CaptionAlignment.Right => CanvasHorizontalAlignment.Right,
                 _ => CanvasHorizontalAlignment.Center
             },
-            VerticalAlignment = CanvasVerticalAlignment.Center,
+            WordWrapping = CanvasWordWrapping.NoWrap,
             LineSpacing = fontSize * (float)(style.LineSpacing / 100.0)
         };
         string text = style.FormatText(item.Value);
-        using var layout = new CanvasTextLayout(device, text, format, canvasW, canvasH);
-        var bounds = layout.LayoutBounds;
+        using var layout = new CanvasTextLayout(device, text, format, float.PositiveInfinity, float.PositiveInfinity);
+        var bounds = layout.DrawBounds;
+        if (bounds.Width < 0.5 || bounds.Height < 0.5) bounds = layout.LayoutBounds;
         float centerX = (float)((0.5 + pose.X) * canvasW);
         float centerY = (float)((0.5 + pose.Y) * canvasH);
         float rad = (float)(pose.Rotation * Math.PI / 180.0);
@@ -1000,6 +1081,7 @@ internal sealed class EditorGpuCompositor : IDisposable
                 imageBitmaps[path] = bitmap;
                 loadingImages.Remove(path);
                 requestInvalidate();
+                onAssetBoundsUpdated?.Invoke();
             });
         }
         catch (OperationCanceledException) { }
@@ -1034,12 +1116,22 @@ internal sealed class EditorGpuCompositor : IDisposable
                     if (captionBitmaps.Count >= 16)
                     {
                         var oldestKey = captionBitmaps.Keys.First();
-                        captionBitmaps[oldestKey].Bitmap.Dispose();
+                        var evicted = captionBitmaps[oldestKey];
                         captionBitmaps.Remove(oldestKey);
+                        // Don't dispose if still pinned as the latest fallback for an active element
+                        if (!lastCaptionByElement.Values.Contains(evicted))
+                            evicted.Bitmap.Dispose();
                     }
-                    if (captionBitmaps.TryGetValue(key, out var prev)) prev.Bitmap.Dispose();
-                    captionBitmaps[key] = new(bmp, picture.Width, picture.Height);
+                    if (captionBitmaps.TryGetValue(key, out var prev) && !lastCaptionByElement.Values.Contains(prev))
+                        prev.Bitmap.Dispose();
+                    var entry = new CaptionGpuEntry(bmp, picture.Width, picture.Height, item.Value);
+                    captionBitmaps[key] = entry;
+                    if (lastCaptionByElement.TryGetValue(item.Id, out var prevElem) &&
+                        !captionBitmaps.Values.Contains(prevElem) && !ReferenceEquals(prevElem, entry))
+                        prevElem.Bitmap.Dispose();
+                    lastCaptionByElement[item.Id] = entry;
                     requestInvalidate();
+                    onAssetBoundsUpdated?.Invoke();
                 }
                 catch (Exception ex) { Log.Error("EditorGpuCompositor.UploadCaption", ex); }
                 finally { loadingCaptions.Remove(key); }

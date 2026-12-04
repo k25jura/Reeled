@@ -101,14 +101,26 @@ public sealed partial class ClipEditorWindow
         row.Children.Add(timer);
         row.Children.Add(InspectorButton("PreviousKeyframe", "\uE76B", () => Jump(-1), enabled));
         var diamond = InspectorButton("ToggleKeyframe", "\uE735", () => ToggleKeyframe(target));
-        var marker = new TextBlock { FontSize = 15, VerticalAlignment = VerticalAlignment.Center };
+        var marker = new Polygon
+        {
+            Points = new PointCollection { new(6, 0), new(12, 6), new(6, 12), new(0, 6) },
+            Width = 12, Height = 12,
+            StrokeThickness = 1.4,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+            IsHitTestVisible = false
+        };
         diamond.Content = marker;
         row.Children.Add(diamond);
         row.Children.Add(InspectorButton("NextKeyframe", "\uE76C", () => Jump(1), enabled));
         updateKeyframeButtons = () =>
         {
             if (ReadMotion(target) is not { } state) return;
-            marker.Text = state.Keys.Any(key => key.Time == KeyTime(document.Position, state.Start, state.Length)) ? "◆" : "◇";
+            bool active = state.Keys.Any(key => key.Time == KeyTime(document.Position, state.Start, state.Length));
+            var accentBrush = Brush("AccentFillColorDefaultBrush");
+            var inkBrush = Brush("TextFillColorPrimaryBrush");
+            marker.Fill = active ? accentBrush : new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+            marker.Stroke = active ? accentBrush : inkBrush;
         };
         updateKeyframeButtons();
 

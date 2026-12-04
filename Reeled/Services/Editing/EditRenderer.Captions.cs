@@ -16,18 +16,26 @@ public sealed partial class EditRenderer
         }
     }
 
+    private sealed record CaptionMask(byte[] Source, int Stride, int Rows, int Left, int Top, int Right, int Bottom);
+
+    private readonly record struct CaptionMaskKey(string Text, CaptionStyle GeometryStyle, bool HasStroke, double StrokeWidth,
+        bool HasBackground, bool HasShadow, double ShadowDistance, bool HideCaptionFill);
+
     private readonly Dictionary<(string Text, CaptionStyle Style, LayerAppearance Appearance), Task<CaptionPicture>> captionPictures = [];
+    private readonly Dictionary<CaptionMaskKey, Task<CaptionMask>> captionMasks = [];
 
     internal async Task<CaptionPicture> CaptionPictureAsync(EditElement item, CancellationToken ct)
     {
-        var key = (item.Value, item.TextStyle ?? CaptionStyle.Default, item.Appearance with { Opacity = 1 });
+        var style = item.TextStyle ?? CaptionStyle.Default;
+        var appearance = item.Appearance with { Opacity = 1 };
+        var key = (item.Value, style, appearance);
         Task<CaptionPicture> task;
         lock (captionPictures)
         {
             if (!captionPictures.TryGetValue(key, out task!))
             {
-                if (captionPictures.Count >= 12) captionPictures.Remove(captionPictures.Keys.First());
-                captionPictures[key] = task = RenderCaptionAsync(key.Value, key.Item2, key.Item3);
+                if (captionPictures.Count >= 16) captionPictures.Remove(captionPictures.Keys.First());
+                captionPictures[key] = task = RenderCaptionWithCachedMaskAsync(key.Value, key.Item2, key.Item3);
             }
         }
         try { return await task.WaitAsync(ct).ConfigureAwait(false); }
@@ -39,7 +47,33 @@ public sealed partial class EditRenderer
         }
     }
 
-    private static async Task<CaptionPicture> RenderCaptionAsync(string text, CaptionStyle style, LayerAppearance appearance)
+    private async Task<CaptionPicture> RenderCaptionWithCachedMaskAsync(string text, CaptionStyle style, LayerAppearance appearance)
+    {
+        var maskKey = new CaptionMaskKey(text, style with { Color = CaptionColor.White, CustomRgb = null, Baseline = 0 },
+            appearance.Stroke != null, appearance.Stroke != null ? appearance.StrokeWidth : 0,
+            appearance.Background != null, appearance.Shadow != null, appearance.Shadow != null ? appearance.ShadowDistance : 0,
+            appearance.HideCaptionFill);
+        Task<CaptionMask> maskTask;
+        lock (captionMasks)
+        {
+            if (!captionMasks.TryGetValue(maskKey, out maskTask!))
+            {
+                if (captionMasks.Count >= 16) captionMasks.Remove(captionMasks.Keys.First());
+                captionMasks[maskKey] = maskTask = RenderCaptionMaskAsync(text, style, appearance);
+            }
+        }
+        CaptionMask mask;
+        try { mask = await maskTask.ConfigureAwait(false); }
+        catch
+        {
+            lock (captionMasks)
+                if (captionMasks.TryGetValue(maskKey, out var current) && current == maskTask) captionMasks.Remove(maskKey);
+            throw;
+        }
+        return PaintCaption(mask, style, appearance);
+    }
+
+    private static async Task<CaptionMask> RenderCaptionMaskAsync(string text, CaptionStyle style, LayerAppearance appearance)
     {
         const int font = CaptionAss.FontSize;
         var lines = style.FormatText(text).ReplaceLineEndings("\n").Split('\n');
@@ -58,29 +92,31 @@ public sealed partial class EditRenderer
                 $"color=black@0:s={width}x{height}:r=1,format=rgba", "-vf", "ass=caption.ass:alpha=1",
                 "-frames:v", "1", "-pix_fmt", "rgba", "-c:v", "rawvideo", "-threads:v", "1", "-f", "rawvideo", "pipe:1"],
                 limit.Token, work).ConfigureAwait(false);
-            return PaintCaption(rgba, width, height, style, appearance);
+            if (rgba.Length != height * width * 4) throw new InvalidDataException("The caption mask has an unexpected size.");
+            ReadOnlySpan<byte> src = rgba;
+            int left = width, top = height, right = -1, bottom = -1;
+            for (int y = 0; y < height; y++)
+            {
+                int rowStart = y * width * 4;
+                for (int x = 0; x < width; x++)
+                {
+                    if (src[rowStart + x * 4 + 3] == 0) continue;
+                    if (x < left) left = x;
+                    if (x > right) right = x;
+                    if (y < top) top = y;
+                    bottom = y;
+                }
+            }
+            return new(rgba, width, height, left, top, right, bottom);
         }
         finally { Directory.Delete(work, recursive: true); }
     }
 
-    private static CaptionPicture PaintCaption(byte[] source, int stride, int rows, CaptionStyle style, LayerAppearance appearance)
+    private static CaptionPicture PaintCaption(CaptionMask mask, CaptionStyle style, LayerAppearance appearance)
     {
-        if (source.Length != rows * stride * 4) throw new InvalidDataException("The caption mask has an unexpected size.");
-        ReadOnlySpan<byte> src = source;
-        int left = stride, top = rows, right = -1, bottom = -1;
-        for (int y = 0; y < rows; y++)
-        {
-            int rowStart = y * stride * 4;
-            for (int x = 0; x < stride; x++)
-            {
-                if (src[rowStart + x * 4 + 3] == 0) continue;
-                if (x < left) left = x;
-                if (x > right) right = x;
-                if (y < top) top = y;
-                bottom = y;
-            }
-        }
-        if (right < 0) return new(new byte[16], 2, 2);
+        if (mask.Right < 0) return new(new byte[16], 2, 2);
+        ReadOnlySpan<byte> src = mask.Source;
+        int stride = mask.Stride, left = mask.Left, top = mask.Top, right = mask.Right, bottom = mask.Bottom;
         int baseline = (int)Math.Round(CaptionAss.FontSize * style.Baseline / 100d);
         int width = right - left + 1, inkHeight = bottom - top + 1;
         int height = inkHeight + 2 * Math.Abs(baseline);

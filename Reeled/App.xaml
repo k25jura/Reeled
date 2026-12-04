@@ -4,6 +4,7 @@
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:converters="using:Reeled.Converters"
+    xmlns:helpers="using:Reeled.Helpers"
     xmlns:vlc="using:LibVLCSharp.Platforms.Windows"
     xmlns:local="using:Reeled">
     <Application.Resources>
@@ -251,8 +252,22 @@
                 <Setter Property="CornerRadius" Value="8" />
                 <Setter Property="Padding" Value="4" />
                 <Setter Property="MinWidth" Value="180" />
+                <Setter Property="helpers:DropdownCursorFix.FixCursor" Value="True" />
             </Style>
             <Style TargetType="MenuFlyoutPresenter" BasedOn="{StaticResource ReeledMenuFlyoutPresenterStyle}" />
+            <Style TargetType="FlyoutPresenter" BasedOn="{StaticResource DefaultFlyoutPresenterStyle}">
+                <Setter Property="FontFamily" Value="{StaticResource AppFontFamily}" />
+                <Setter Property="CornerRadius" Value="8" />
+                <Setter Property="helpers:DropdownCursorFix.FixCursor" Value="True" />
+            </Style>
+            <Style TargetType="ComboBox" BasedOn="{StaticResource DefaultComboBoxStyle}">
+                <Setter Property="FontFamily" Value="{StaticResource AppFontFamily}" />
+                <Setter Property="CornerRadius" Value="6" />
+                <Setter Property="helpers:DropdownCursorFix.FixCursor" Value="True" />
+            </Style>
+            <Style TargetType="ComboBoxItem" BasedOn="{StaticResource DefaultComboBoxItemStyle}">
+                <Setter Property="FontFamily" Value="{StaticResource AppFontFamily}" />
+            </Style>
             <Style TargetType="MenuFlyoutItem" BasedOn="{StaticResource DefaultMenuFlyoutItemStyle}">
                 <Setter Property="FontFamily" Value="{StaticResource AppFontFamily}" />
                 <Setter Property="FontSize" Value="13" />

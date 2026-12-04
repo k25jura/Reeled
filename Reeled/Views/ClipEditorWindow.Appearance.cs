@@ -28,7 +28,8 @@ public sealed partial class ClipEditorWindow
         return brush;
     }
 
-    private void BuildAppearance(Func<LayerAppearance?> current, Action<LayerAppearance> update, CaptionStyle? caption = null)
+    private void BuildAppearance(Func<LayerAppearance?> current, Action<LayerAppearance> update,
+        CaptionStyle? caption = null, Action<LayerAppearance>? preview = null)
     {
         if (current() is not { } appearance) return;
         var group = InspectorSection(ProjectContent, L("Appearance"), "\uE790", expanded: false, key: "appearance");
@@ -37,11 +38,15 @@ public sealed partial class ClipEditorWindow
             fallback, (value, paint) => value with { Fill = paint, HideCaptionFill = caption != null && paint == null });
         PaintRow("Stroke", appearance.Stroke, new LayerPaint(0), (value, paint) => value with { Stroke = paint }, details =>
             Parameter(details, "StrokeWidth", appearance.StrokeWidth, .5, 48, value =>
-                Change(style => style with { StrokeWidth = value }) ? value : null, subValue: true, increment: .5));
+                Change(style => style with { StrokeWidth = value }) ? value : null, subValue: true,
+                preview: value => PreviewAppearance(style => style with { StrokeWidth = value }),
+                finishPreview: FinishInspectorPreview, increment: .5));
         PaintRow("Background", appearance.Background, new LayerPaint(0x242424), (value, paint) => value with { Background = paint });
         PaintRow("Shadow", appearance.Shadow, new LayerPaint(0), (value, paint) => value with { Shadow = paint }, details =>
             Parameter(details, "ShadowDistance", appearance.ShadowDistance, 1, 64, value =>
-                Change(style => style with { ShadowDistance = value }) ? value : null, subValue: true, increment: 1));
+                Change(style => style with { ShadowDistance = value }) ? value : null, subValue: true,
+                preview: value => PreviewAppearance(style => style with { ShadowDistance = value }),
+                finishPreview: FinishInspectorPreview, increment: 1));
 
         void PaintRow(string label, LayerPaint? initial, LayerPaint fallback, Func<LayerAppearance, LayerPaint?, LayerAppearance> setter,
             Action<StackPanel>? addDetails = null)
@@ -54,16 +59,27 @@ public sealed partial class ClipEditorWindow
             var toggle = new CheckBox { IsChecked = initial != null, MinWidth = 0, Padding = new Thickness(0) };
             Describe(toggle, L(label));
             var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5, Children = { toggle, button } };
-            AddParameter(group.Fields, L(label), row);
+
+            // Keep the toggle row and animated details inside a zero-spacing host so collapsing
+            // details never snaps the parent StackPanel's Spacing gap at the end of the animation.
+            var host = new StackPanel { Spacing = 0, Tag = group.Fields.Tag };
+            AddParameter(host, L(label), row);
             StackPanel? details = null;
             if (addDetails != null)
             {
-                details = new StackPanel { Tag = group.Fields.Tag, Visibility = initial != null ? Visibility.Visible : Visibility.Collapsed,
-                    Opacity = initial != null ? 1 : 0 };
+                details = new StackPanel
+                {
+                    Tag = group.Fields.Tag,
+                    Padding = new Thickness(0, 8, 0, 0),
+                    Visibility = initial != null ? Visibility.Visible : Visibility.Collapsed,
+                    Opacity = initial != null ? 1 : 0
+                };
                 ClipAnimatedBody(details);
                 addDetails(details);
-                group.Fields.Children.Add(details);
+                host.Children.Add(details);
             }
+            group.Fields.Children.Add(host);
+
             toggle.Click += (_, _) =>
             {
                 button.IsEnabled = toggle.IsChecked == true;
@@ -72,17 +88,50 @@ public sealed partial class ClipEditorWindow
             };
             var flyout = new Flyout { Placement = FlyoutPlacementMode.Left };
             button.Flyout = flyout;
+            LayerPaint? pendingPreview = null;
             flyout.Opening += (_, _) =>
             {
                 if (flyout.Content != null) return;
-                flyout.Content = PaintEditor(paint, next =>
-                {
-                    if (paint == next) return;
-                    paint = next;
-                    swatch.Background = PaintBrush(next);
-                    Change(value => setter(value, next));
-                });
+                flyout.Content = PaintEditor(paint,
+                    previewPaint: next =>
+                    {
+                        pendingPreview = next;
+                        swatch.Background = PaintBrush(next);
+                        PreviewAppearance(value => setter(value, next));
+                    },
+                    commit: next =>
+                    {
+                        pendingPreview = null;
+                        if (paint == next)
+                        {
+                            FinishInspectorPreview(changed: false);
+                            return;
+                        }
+                        paint = next;
+                        swatch.Background = PaintBrush(next);
+                        Change(value => setter(value, next));
+                    });
             };
+            flyout.Closed += (_, _) =>
+            {
+                if (pendingPreview is { } pending)
+                {
+                    pendingPreview = null;
+                    if (pending != paint)
+                    {
+                        paint = pending;
+                        swatch.Background = PaintBrush(pending);
+                        Change(value => setter(value, pending));
+                    }
+                    else FinishInspectorPreview(changed: false);
+                }
+            };
+        }
+
+        void PreviewAppearance(Func<LayerAppearance, LayerAppearance> change)
+        {
+            if (preview == null || current() is not { } value) return;
+            preview(change(value));
         }
 
         bool Change(Func<LayerAppearance, LayerAppearance> change)

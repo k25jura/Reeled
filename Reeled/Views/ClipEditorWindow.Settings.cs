@@ -116,15 +116,19 @@ public sealed partial class ClipEditorWindow
         var resolution = SettingsChoice(loc["Share_CustomSameAsClip"], "720p", "1080p", "1440p", "2160p", L("CustomFrame"));
         resolution.SelectedIndex = !canvas.CustomResolution && preset >= 0 && (canvas.Width == 0 || canvas.Width * 9 == canvas.Height * 16)
             ? preset : heights.Length;
-        AddParameter(fields, loc["Share_CustomResolution"], resolution, 124);
+        var frameBlock = new StackPanel { Spacing = 0, Tag = fields.Tag };
+        AddParameter(frameBlock, loc["Share_CustomResolution"], resolution, 124);
         bool custom = resolution.SelectedIndex == heights.Length;
         var frameInfo = Label($"{effectiveWidth} × {effectiveHeight}", 12);
         frameInfo.Foreground = Brush("TextFillColorSecondaryBrush");
+        frameInfo.Margin = new Thickness(0, 6, 0, 0);
         frameInfo.Visibility = custom ? Visibility.Collapsed : Visibility.Visible;
-        fields.Children.Add(frameInfo);
-        var dimensions = new StackPanel { Spacing = 8, Tag = fields.Tag, Visibility = custom ? Visibility.Visible : Visibility.Collapsed, Opacity = custom ? 1 : 0 };
+        frameBlock.Children.Add(frameInfo);
+        var dimensions = new StackPanel { Spacing = 8, Padding = new Thickness(0, 8, 0, 0), Tag = fields.Tag,
+            Visibility = custom ? Visibility.Visible : Visibility.Collapsed, Opacity = custom ? 1 : 0 };
         ClipAnimatedBody(dimensions);
-        fields.Children.Add(dimensions);
+        frameBlock.Children.Add(dimensions);
+        fields.Children.Add(frameBlock);
         int customWidth = Math.Clamp(2 * (effectiveWidth / 2), 2, 7680);
         int customHeight = Math.Clamp(2 * (effectiveHeight / 2), 2, 4320);
         Parameter(dimensions, "CanvasWidth", customWidth, 2, 7680, value =>
@@ -166,7 +170,7 @@ public sealed partial class ClipEditorWindow
             Apply(document.Sequence.Canvas with { FrameRate = value }, document.Sequence.OutputFormat);
             return value;
         });
-        viewport.Actions.Children.Add(InspectorButton("MatchSourceFps", "\uE916", () =>
+        viewport.Actions.Children.Add(InspectorButton("MatchSourceFps", "\uE777", () =>
         {
             Apply(document.Sequence.Canvas with { FrameRate = 0 }, document.Sequence.OutputFormat);
             frameRate.Set(source?.FrameRate ?? 30);
@@ -189,7 +193,7 @@ public sealed partial class ClipEditorWindow
             RefreshEdit();
             return document.Duration.TotalSeconds;
         });
-        time.Actions.Children.Add(InspectorButton("AutoTimelineLength", "\uE72B", () =>
+        time.Actions.Children.Add(InspectorButton("AutoTimelineLength", "\uE777", () =>
         {
             document.SetTimelineLength(null);
             shownTimelineDuration = document.Duration;
@@ -287,15 +291,19 @@ public sealed partial class ClipEditorWindow
 
         var frame = SettingsChoice(L("MatchProjectFrame"), L("CustomFrame"));
         frame.SelectedIndex = exportDraft.CustomFrame ? 1 : 0;
-        AddParameter(output, L("Canvas"), frame, 124);
+        var exportFrameBlock = new StackPanel { Spacing = 0, Tag = output.Tag };
+        AddParameter(exportFrameBlock, L("Canvas"), frame, 124);
         var projectFrame = Label($"{width} × {height} · {fps:0.###} {L("FpsUnit")}", 12);
         projectFrame.Foreground = Brush("TextFillColorSecondaryBrush");
+        projectFrame.Margin = new Thickness(0, 6, 0, 0);
         projectFrame.Visibility = exportDraft.CustomFrame ? Visibility.Collapsed : Visibility.Visible;
-        output.Children.Add(projectFrame);
-        var custom = new StackPanel { Spacing = 8, Tag = output.Tag, Visibility = exportDraft.CustomFrame ? Visibility.Visible : Visibility.Collapsed,
+        exportFrameBlock.Children.Add(projectFrame);
+        var custom = new StackPanel { Spacing = 8, Padding = new Thickness(0, 8, 0, 0), Tag = output.Tag,
+            Visibility = exportDraft.CustomFrame ? Visibility.Visible : Visibility.Collapsed,
             Opacity = exportDraft.CustomFrame ? 1 : 0 };
         ClipAnimatedBody(custom);
-        output.Children.Add(custom);
+        exportFrameBlock.Children.Add(custom);
+        output.Children.Add(exportFrameBlock);
         var customWidth = Parameter(custom, "CanvasWidth", exportDraft.Width ?? Math.Clamp(width / 2 * 2, 2, 7680),
             2, 7680, value => EvenDimension(value) ? exportDraft.Width = value : null);
         var customHeight = Parameter(custom, "CanvasHeight", exportDraft.Height ?? Math.Clamp(height / 2 * 2, 2, 4320),

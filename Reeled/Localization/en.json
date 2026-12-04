@@ -60,6 +60,7 @@
   "Editor_AlignRight": "Right",
   "Editor_Baseline": "Baseline (%)",
   "Editor_FontSizePercent": "Font size (%)",
+  "Editor_FontSizePx": "Font size (px)",
   "Editor_Keyframes": "Keyframes",
   "Editor_Keyframe": "Keyframe",
   "Editor_AddKeyframe": "Add keyframe at playhead",

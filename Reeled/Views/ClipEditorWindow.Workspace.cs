@@ -160,6 +160,16 @@ public sealed partial class ClipEditorWindow
         TimelineRow.Height = new GridLength(previewFullscreen ? 0 : Math.Clamp(timelineHeight, 110, MaximumTimelineHeight));
     }
 
+    private double TimelineChromeHeight()
+    {
+        double commands = TimelineCommands.ActualHeight > 0 ? TimelineCommands.ActualHeight : 48;
+        double panelInsets = TimelinePanel.Margin.Top + TimelinePanel.Margin.Bottom +
+            TimelinePanel.Padding.Top + TimelinePanel.Padding.Bottom;
+        double workspaceInsets = TimelineWorkspace.Margin.Top + TimelineWorkspace.Margin.Bottom +
+            TimelineWorkspace.BorderThickness.Top + TimelineWorkspace.BorderThickness.Bottom;
+        return Math.Ceiling(panelInsets + commands + workspaceInsets + 24);
+    }
+
     private void FitTimelineToTracks(bool openingProject = false)
     {
         var laneHeight = document.Duration > TimeSpan.Zero ? TimelineContentHeight : 0;
@@ -168,7 +178,7 @@ public sealed partial class ClipEditorWindow
         if ((!openingProject && !grew) || laneHeight <= 0) return;
         if (Root.ActualHeight <= 0) { fitTimelineOnLoad = true; return; }
         fitTimelineOnLoad = false;
-        double target = Math.Min(Math.Max(laneHeight + 86, 150), MaximumTimelineHeight);
+        double target = Math.Min(Math.Max(laneHeight + TimelineChromeHeight(), 156), MaximumTimelineHeight);
         if (openingProject || target > timelineHeight) timelineHeight = target;
         TimelineRow.Height = new GridLength(previewFullscreen ? 0 : Math.Clamp(timelineHeight, 110, MaximumTimelineHeight));
     }
@@ -188,7 +198,7 @@ public sealed partial class ClipEditorWindow
         AppWindow.SetPresenter(previewFullscreen ? Microsoft.UI.Windowing.AppWindowPresenterKind.FullScreen :
             Microsoft.UI.Windowing.AppWindowPresenterKind.Overlapped);
         FullscreenIcon.Glyph = previewFullscreen ? "\uE73F" : "\uE740";
-        Describe(FullscreenButton, L(previewFullscreen ? "ExitFullscreen" : "Fullscreen"));
+        Describe(FullscreenButton, ShortcutTip(previewFullscreen ? "ExitFullscreen" : "Fullscreen", "F"));
         ApplyLayout();
         UpdateViewportTransform();
     }
@@ -359,6 +369,11 @@ public sealed partial class ClipEditorWindow
         return item;
     }
 
+    private static PathIcon KeyframeDiamondIcon() => new()
+    {
+        Data = (Geometry)Microsoft.UI.Xaml.Markup.XamlBindingHelper.ConvertValue(typeof(Geometry), "M 8,2 L 14,8 L 8,14 L 2,8 Z")
+    };
+
     private void ShowTimelineContextMenu(Point position)
     {
         var element = SelectedElement();
@@ -369,19 +384,19 @@ public sealed partial class ClipEditorWindow
             SelectProjectTab(0);
             RefreshProjectPanel();
         });
-        AddEditorMenuItem(menu, "ApplyTrim", "\uE78A", () =>
+        AddEditorMenuItem(menu, "ApplyTrim", "\uE7A8", () =>
             ShowPreciseTrim(TimelineScroll, position), "Ctrl+T");
         if (SelectedMotionTarget() is { } motion)
-            AddEditorMenuItem(menu, "AddKeyframe", "\u25C6", () => ToggleKeyframe(motion, addOnly: true)).Icon =
-                new FontIcon { Glyph = "\u25C6", FontFamily = new FontFamily("Segoe UI") };
+            AddEditorMenuItem(menu, "AddKeyframe", "\uE735", () => ToggleKeyframe(motion, addOnly: true)).Icon =
+                KeyframeDiamondIcon();
         menu.Items.Add(new MenuFlyoutSeparator());
 
         if (element != null)
         {
             var up = LayerDrop(element, 0);
             var down = LayerDrop(element, TimelineContentHeight);
-            AddEditorMenuItem(menu, "LayerUp", "\uE74A", () => MoveTimelineLayer(element, -1)).IsEnabled = up.Delta < 0;
-            AddEditorMenuItem(menu, "LayerDown", "\uE74B", () => MoveTimelineLayer(element, 1)).IsEnabled = down.Delta > 0;
+            AddEditorMenuItem(menu, "LayerUp", "\uE70E", () => MoveTimelineLayer(element, -1)).IsEnabled = up.Delta < 0;
+            AddEditorMenuItem(menu, "LayerDown", "\uE70D", () => MoveTimelineLayer(element, 1)).IsEnabled = down.Delta > 0;
             if (element.Kind == ElementKind.Audio)
                 AddEditorMenuItem(menu, element.AudioMuted ? "Unmute" : "Mute", "\uE74F", ToggleSelectedMute, "M");
             else

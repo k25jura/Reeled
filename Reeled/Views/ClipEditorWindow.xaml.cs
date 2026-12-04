@@ -56,10 +56,9 @@ public sealed partial class ClipEditorWindow : Window
         projectPanelOpen = projectFile != null;
         audioEngine = new EditorAudioEngine(renderer);
         InitializeComponent();
-        compositor = new EditorGpuCompositor(renderer, DispatcherQueue, () =>
-        {
-            if (!closed) PreviewCanvas?.Invalidate();
-        });
+        compositor = new EditorGpuCompositor(renderer, DispatcherQueue,
+            () => { if (!closed) PreviewCanvas?.Invalidate(); },
+            () => { if (!closed) UpdateViewportTransform(); });
         audioEngine.PlaybackEnded += OnAudioPlaybackEnded;
         Root.RequestedTheme = App.CurrentTheme;
         ConfigureChrome();
@@ -198,14 +197,18 @@ public sealed partial class ClipEditorWindow : Window
         Describe(SettingsToggle, L("ProjectSettings"));
         Describe(PreviewResolution, $"{L("PreviewResolution")} · {PreviewResolutionLabel(previewDivisor)}");
         Split.Label = L("Split"); Remove.Label = L("Remove"); Earlier.Label = L("Earlier"); Later.Label = L("Later");
+        LayerUp.Label = L("LayerUp"); LayerDown.Label = L("LayerDown"); AddKeyframeButton.Label = L("AddKeyframe");
+        LinkSelection.Label = L(linkedSelection ? "Unlink" : "Link");
+        LinkSelection.IsChecked = linkedSelection;
         ZoomOut.Label = L("ZoomOut"); ZoomIn.Label = L("ZoomIn"); Fit.Label = L("Fit");
         EmptyPrompt.Content = L("Empty");
         AutomationProperties.SetName(Seek, L("Playhead"));
-        foreach (var button in new[] { Split, Remove, Earlier, Later, ZoomOut, ZoomIn, Fit })
+        foreach (var button in new[] { Split, Remove, Earlier, Later, LayerUp, LayerDown, AddKeyframeButton, ZoomOut, ZoomIn, Fit })
             Describe(button, button.Label);
+        Describe(LinkSelection, ShortcutTip(linkedSelection ? "Unlink" : "Link", "Ctrl+L"));
         Describe(Split, ShortcutTip("Split", "C"));
         Describe(Remove, ShortcutTip("Remove", "Del"));
-        Describe(FullscreenButton, L(previewFullscreen ? "ExitFullscreen" : "Fullscreen"));
+        Describe(FullscreenButton, ShortcutTip(previewFullscreen ? "ExitFullscreen" : "Fullscreen", "F"));
         AutomationProperties.SetName(TimelineScroll, L("Timeline"));
         AutomationProperties.SetHelpText(TimelineScroll, L("TimelineWheelTip"));
         ToolTipService.SetToolTip(ZoomIn, L("ZoomIn") + " · " + L("TimelineWheelTip"));
@@ -340,16 +343,24 @@ public sealed partial class ClipEditorWindow : Window
     private void RefreshControls()
     {
         var selected = document.Selected;
+        var element = SelectedElement();
         Add.IsEnabled = !loading;
         Undo.IsEnabled = !loading && document.CanUndo;
         Redo.IsEnabled = !loading && document.CanRedo;
         bool hasMedia = document.Duration > TimeSpan.Zero;
         Export.IsEnabled = Play.IsEnabled = Seek.IsHitTestVisible = !loading && hasMedia;
-        Remove.IsEnabled = !loading && (selected != null || selectedElement.HasValue);
+        Remove.IsEnabled = !loading && (selected != null || element != null);
         bool editVideo = !loading && selected != null && (linkedSelection || selectedAudio is null);
         Split.IsEnabled = editVideo;
         Earlier.IsEnabled = editVideo && document.Selection > 0;
         Later.IsEnabled = editVideo && document.Selection < document.Sequence.Segments.Length - 1;
+        LayerUp.IsEnabled = !loading && element != null && LayerDrop(element, 0).Delta < 0;
+        LayerDown.IsEnabled = !loading && element != null && LayerDrop(element, TimelineContentHeight).Delta > 0;
+        AddKeyframeButton.IsEnabled = !loading && hasMedia && SelectedMotionTarget() != null;
+        LinkSelection.IsEnabled = !loading && hasMedia;
+        LinkSelection.IsChecked = linkedSelection;
+        LinkSelection.Label = L(linkedSelection ? "Unlink" : "Link");
+        Describe(LinkSelection, ShortcutTip(linkedSelection ? "Unlink" : "Link", "Ctrl+L"));
         EmptyPrompt.Visibility = TimelineEmpty.Visibility = hasMedia ? Visibility.Collapsed : Visibility.Visible;
         TimelineWorkspace.Opacity = hasMedia ? 1 : 0;
         TimelineWorkspace.IsHitTestVisible = hasMedia;
@@ -407,6 +418,19 @@ public sealed partial class ClipEditorWindow : Window
     }
     private void EarlierClick(object sender, RoutedEventArgs e) { document.Move(-1); RefreshEdit(); }
     private void LaterClick(object sender, RoutedEventArgs e) { document.Move(1); RefreshEdit(); }
+    private void LinkSelectionClick(object sender, RoutedEventArgs e) => ToggleLinkedSelection();
+    private void LayerUpClick(object sender, RoutedEventArgs e)
+    {
+        if (SelectedElement() is { } item) MoveTimelineLayer(item, -1);
+    }
+    private void LayerDownClick(object sender, RoutedEventArgs e)
+    {
+        if (SelectedElement() is { } item) MoveTimelineLayer(item, 1);
+    }
+    private void AddKeyframeClick(object sender, RoutedEventArgs e)
+    {
+        if (SelectedMotionTarget() is { } motion) ToggleKeyframe(motion);
+    }
 
     private void ExportClick(object sender, RoutedEventArgs e) => ShowSettingsPanel(true, 1);
 

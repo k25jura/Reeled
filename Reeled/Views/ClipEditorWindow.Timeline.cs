@@ -109,8 +109,89 @@ public sealed partial class ClipEditorWindow
         }
         foreach (var item in addedAudioLanes) AddElementLabel(item);
 
-        void AddElementLabel(EditElement item) =>
-            AddTrackLabel(L(item.Kind == ElementKind.Audio ? "AddedAudioTrack" : ElementLabel(item.Kind)), AudioHeight, AppearanceFor(item));
+        void AddElementLabel(EditElement item)
+        {
+            var appearance = AppearanceFor(item);
+            string trackTitle = L(item.Kind == ElementKind.Audio ? "AddedAudioTrack" : ElementLabel(item.Kind));
+            string itemTitle = ElementTitle(item);
+            var row = new Grid { Height = AudioHeight, ColumnSpacing = 2, Padding = new Thickness(8, 0, 3, 0) };
+            row.ColumnDefinitions.Add(new ColumnDefinition());
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            var caption = TrackCaption(trackTitle, appearance);
+            Describe(caption, $"{trackTitle} · {itemTitle}");
+            row.Children.Add(caption);
+
+            if (item.Kind == ElementKind.Audio)
+            {
+                var mute = new ToggleButton
+                {
+                    Content = new FontIcon { Glyph = "\uE74F", FontSize = 12 },
+                    IsChecked = item.AudioMuted,
+                    Padding = new Thickness(4)
+                };
+                var solo = new ToggleButton
+                {
+                    Content = new FontIcon { Glyph = "\uE7F6", FontSize = 12 },
+                    IsChecked = item.AudioSolo,
+                    Padding = new Thickness(4)
+                };
+                Describe(mute, $"{itemTitle} · {L(item.AudioMuted ? "Unmute" : "Mute")}");
+                Describe(solo, $"{itemTitle} · {L("Solo")}");
+                mute.Click += (_, _) =>
+                {
+                    if (document.Sequence.Elements.FirstOrDefault(x => x.Id == item.Id) is not { } cur) return;
+                    document.PutElement(cur with { AudioMuted = mute.IsChecked == true });
+                    RefreshEdit();
+                };
+                solo.Click += (_, _) =>
+                {
+                    if (document.Sequence.Elements.FirstOrDefault(x => x.Id == item.Id) is not { } cur) return;
+                    document.PutElement(cur with { AudioSolo = solo.IsChecked == true });
+                    RefreshEdit();
+                };
+                Grid.SetColumn(mute, 1);
+                Grid.SetColumn(solo, 2);
+                row.Children.Add(mute);
+                row.Children.Add(solo);
+            }
+            else
+            {
+                bool canUp = LayerDrop(item, 0).Delta < 0;
+                bool canDown = LayerDrop(item, TimelineContentHeight).Delta > 0;
+                var up = new Button
+                {
+                    Content = new FontIcon { Glyph = "\uE70E", FontSize = 10 },
+                    Width = 22, Height = 22, MinWidth = 0, MinHeight = 0, Padding = new Thickness(0),
+                    IsEnabled = canUp,
+                    Style = (Style)Application.Current.Resources["SubtleButtonStyle"]
+                };
+                var down = new Button
+                {
+                    Content = new FontIcon { Glyph = "\uE70D", FontSize = 10 },
+                    Width = 22, Height = 22, MinWidth = 0, MinHeight = 0, Padding = new Thickness(0),
+                    IsEnabled = canDown,
+                    Style = (Style)Application.Current.Resources["SubtleButtonStyle"]
+                };
+                Describe(up, $"{L("LayerUp")} · {itemTitle}");
+                Describe(down, $"{L("LayerDown")} · {itemTitle}");
+                up.Click += (_, _) => MoveTimelineLayer(item, -1);
+                down.Click += (_, _) => MoveTimelineLayer(item, 1);
+                Grid.SetColumn(up, 1);
+                Grid.SetColumn(down, 2);
+                row.Children.Add(up);
+                row.Children.Add(down);
+            }
+
+            TrackHeaders.Children.Add(new Border
+            {
+                Height = AudioHeight,
+                Child = row,
+                Background = appearance.Lane,
+                BorderBrush = Brush("DividerStrokeColorDefaultBrush"),
+                BorderThickness = new Thickness(0, 0, 0, 1)
+            });
+        }
 
         void AddTrackLabel(string text, double height, TrackAppearance appearance)
         {
@@ -190,7 +271,7 @@ public sealed partial class ClipEditorWindow
     {
         var mix = segment.Tracks[index];
         string name = TrackName(segment, mix.StreamIndex);
-        var row = new Grid { Height = AudioHeight, ColumnSpacing = 3, Padding = new Thickness(8, 0, 3, 0), Background = sourceAudioTrack.Lane };
+        var row = new Grid { Height = AudioHeight, ColumnSpacing = 3, Padding = new Thickness(8, 0, 3, 0) };
         row.ColumnDefinitions.Add(new ColumnDefinition());
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -219,7 +300,14 @@ public sealed partial class ClipEditorWindow
         var gain = TrackVolumeButton(index, name);
         Grid.SetColumn(gain, 3);
         row.Children.Add(gain);
-        TrackHeaders.Children.Add(row);
+        TrackHeaders.Children.Add(new Border
+        {
+            Height = AudioHeight,
+            Child = row,
+            Background = sourceAudioTrack.Lane,
+            BorderBrush = Brush("DividerStrokeColorDefaultBrush"),
+            BorderThickness = new Thickness(0, 0, 0, 1)
+        });
     }
 
     private Button TrackVolumeButton(int index, string name)

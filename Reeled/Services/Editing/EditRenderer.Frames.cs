@@ -83,7 +83,7 @@ public sealed partial class EditRenderer
     {
         if (!allowOverflow || !ExtendsPicture(effect)) return "";
         if (effect.Kind == ClipEffectKind.Fisheye)
-            return ",format=rgba,pad=2*ceil(iw*0.75):2*ceil(ih*0.75):(ow-iw)/2:(oh-ih)/2:black@0";
+            return ",format=rgba,pad=2*ceil(iw):2*ceil(ih):(ow-iw)/2:(oh-ih)/2:black@0";
         int margin = 2 * (int)Math.Ceiling(effect.Amount * 1.5);
         return $",format=rgba,pad=iw+{2 * margin}:ih+{2 * margin}:{margin}:{margin}:black@0";
     }
@@ -91,7 +91,7 @@ public sealed partial class EditRenderer
     private static double EffectDimension(double size, IEnumerable<ClipEffect> effects)
     {
         foreach (var effect in effects.Where(ExtendsPicture))
-            size = effect.Kind == ClipEffectKind.Fisheye ? 2 * Math.Ceiling(size * .75) : size + 4 * Math.Ceiling(effect.Amount * 1.5);
+            size = effect.Kind == ClipEffectKind.Fisheye ? 2 * Math.Ceiling(size) : size + 4 * Math.Ceiling(effect.Amount * 1.5);
         return size;
     }
 

@@ -43,10 +43,20 @@ public sealed partial class ClipEditorWindow
                 finishPreview: FinishInspectorPreview, increment: .5));
         PaintRow("Background", appearance.Background, new LayerPaint(0x242424), (value, paint) => value with { Background = paint });
         PaintRow("Shadow", appearance.Shadow, new LayerPaint(0), (value, paint) => value with { Shadow = paint }, details =>
-            Parameter(details, "ShadowDistance", appearance.ShadowDistance, 1, 64, value =>
+        {
+            Parameter(details, "ShadowDistance", appearance.ShadowDistance, 0, 64, value =>
                 Change(style => style with { ShadowDistance = value }) ? value : null, subValue: true,
                 preview: value => PreviewAppearance(style => style with { ShadowDistance = value }),
-                finishPreview: FinishInspectorPreview, increment: 1));
+                finishPreview: FinishInspectorPreview, increment: 1);
+            Parameter(details, "ShadowBlur", appearance.ShadowBlur, 0, 32, value =>
+                Change(style => style with { ShadowBlur = value }) ? value : null, subValue: true,
+                preview: value => PreviewAppearance(style => style with { ShadowBlur = value }),
+                finishPreview: FinishInspectorPreview, increment: .5);
+            Parameter(details, "ShadowOpacity", Math.Round(appearance.ShadowOpacity * 100), 0, 100, value =>
+                Change(style => style with { ShadowOpacity = value / 100 }) ? value : null, subValue: true,
+                preview: value => PreviewAppearance(style => style with { ShadowOpacity = value / 100 }),
+                finishPreview: FinishInspectorPreview, increment: 1);
+        });
 
         void PaintRow(string label, LayerPaint? initial, LayerPaint fallback, Func<LayerAppearance, LayerPaint?, LayerAppearance> setter,
             Action<StackPanel>? addDetails = null)
@@ -69,6 +79,7 @@ public sealed partial class ClipEditorWindow
             {
                 details = new StackPanel
                 {
+                    Spacing = 6,
                     Tag = group.Fields.Tag,
                     Padding = new Thickness(0, 8, 0, 0),
                     Visibility = initial != null ? Visibility.Visible : Visibility.Collapsed,

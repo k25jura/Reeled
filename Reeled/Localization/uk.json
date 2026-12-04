@@ -41,6 +41,8 @@
   "Editor_Background": "Тло",
   "Editor_Shadow": "Тінь",
   "Editor_ShadowDistance": "Зсув тіні",
+  "Editor_ShadowBlur": "Розмиття тіні",
+  "Editor_ShadowOpacity": "Сила тіні (%)",
   "Editor_Opacity": "Непрозорість (%)",
   "Editor_Gradient": "Градієнт",
   "Editor_SolidPaint": "Суцільний",

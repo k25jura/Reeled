@@ -36,7 +36,7 @@ public sealed partial class EditRenderer
             $"tpad=stop_mode=clone:stop=-1,fps={fps},trim=duration={duration}" : $"{color}:r={fps}:d={duration},format=rgba";
     }
 
-    private static string MediaAppearance(LayerAppearance appearance, int canvasHeight)
+    private static string MediaAppearance(LayerAppearance appearance, int canvasHeight, string tag)
     {
         var filters = new System.Text.StringBuilder();
         if (appearance.Fill is { } fill)
@@ -83,20 +83,39 @@ public sealed partial class EditRenderer
         }
         if (appearance.Shadow is { } shadow)
         {
-            int offset = Math.Max(1, (int)Math.Round(appearance.ShadowDistance * canvasHeight / 540));
-            if (!shadow.IsGradient)
+            double strength = Math.Clamp(appearance.ShadowOpacity, 0, 1);
+            int offset = Math.Max(0, (int)Math.Round(appearance.ShadowDistance * canvasHeight / 540.0));
+            double blur = Math.Max(0, appearance.ShadowBlur * canvasHeight / 540.0);
+            if (strength > 0.001)
             {
-                string color = $"0x{shadow.Color:X6}@{Number(shadow.Opacity * 180d / 255d)}";
-                filters.Append($",format=rgba,pad=iw+{offset}:ih+{offset}:0:0:black@0" +
-                    $",drawbox=x=iw-{offset}:y={offset}:w={offset}:h=ih-{offset}:color={color}:t=fill:replace=1" +
-                    $",drawbox=x={offset}:y=ih-{offset}:w=iw-{offset * 2}:h={offset}:color={color}:t=fill:replace=1");
-            }
-            else
-            {
-                string edge = $"gte(X,{offset})*gte(Y,{offset})*(gte(X,W-{offset})+gte(Y,H-{offset}))";
-                filters.Append($",format=rgba,pad=iw+{offset}:ih+{offset}:0:0:black@0");
-                filters.Append(PaintPixels((channel, shift) => $"if({edge},{Channel(shadow, shift)},{channel}(X,Y))",
-                    $"if({edge},180*({PaintAlpha(shadow)}),alpha(X,Y))"));
+                if (blur >= 0.25)
+                {
+                    int margin = (int)Math.Ceiling(blur * 2.5);
+                    int pad = offset + margin * 2;
+                    string colorize = !shadow.IsGradient
+                        ? $"lutrgb=r={shadow.Color >> 16 & 255}:g={shadow.Color >> 8 & 255}:b={shadow.Color & 255},colorchannelmixer=aa={Number(shadow.Opacity * strength)}"
+                        : $"format=gbrap,geq=r='{Channel(shadow, 16)}':g='{Channel(shadow, 8)}':b='{Channel(shadow, 0)}':a='alpha(X,Y)*({PaintAlpha(shadow)})*{Number(strength)}'";
+                    filters.Append($",format=rgba,split=2[{tag}_fg][{tag}_sh];" +
+                        $"[{tag}_sh]{colorize},pad=iw+{pad}:ih+{pad}:{margin + offset}:{margin + offset}:black@0,gblur=sigma={Number(blur)}[{tag}_shb];" +
+                        $"[{tag}_shb][{tag}_fg]overlay={margin}:{margin}:format=auto");
+                }
+                else if (offset > 0)
+                {
+                    if (!shadow.IsGradient)
+                    {
+                        string color = $"0x{shadow.Color:X6}@{Number(shadow.Opacity * strength)}";
+                        filters.Append($",format=rgba,pad=iw+{offset}:ih+{offset}:0:0:black@0" +
+                            $",drawbox=x=iw-{offset}:y={offset}:w={offset}:h=ih-{offset}:color={color}:t=fill:replace=1" +
+                            $",drawbox=x={offset}:y=ih-{offset}:w=iw-{offset * 2}:h={offset}:color={color}:t=fill:replace=1");
+                    }
+                    else
+                    {
+                        string edge = $"gte(X,{offset})*gte(Y,{offset})*(gte(X,W-{offset})+gte(Y,H-{offset}))";
+                        filters.Append($",format=rgba,pad=iw+{offset}:ih+{offset}:0:0:black@0");
+                        filters.Append(PaintPixels((channel, shift) => $"if({edge},{Channel(shadow, shift)},{channel}(X,Y))",
+                            $"if({edge},{Number(255 * strength)}*({PaintAlpha(shadow)}),alpha(X,Y))"));
+                    }
+                }
             }
         }
         return filters.ToString();
@@ -104,5 +123,6 @@ public sealed partial class EditRenderer
 
     private static double PaintAllowance(LayerAppearance appearance, int canvasHeight) =>
         (appearance.Stroke == null ? 0 : 2 * Math.Max(1, Math.Round(appearance.StrokeWidth * canvasHeight / 540))) +
-        (appearance.Shadow == null ? 0 : Math.Max(1, Math.Round(appearance.ShadowDistance * canvasHeight / 540)));
+        (appearance.Shadow == null ? 0 : Math.Max(0, Math.Round(appearance.ShadowDistance * canvasHeight / 540.0)) +
+            (appearance.ShadowBlur >= 0.25 ? 2 * Math.Ceiling(appearance.ShadowBlur * canvasHeight / 540.0 * 2.5) : 0));
 }

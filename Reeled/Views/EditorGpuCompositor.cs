@@ -142,8 +142,8 @@ internal sealed class EditorGpuCompositor : IDisposable
                             ApplySeek(sourceTime);
                         Player.Play();
                     }
-                    else if ((session.Position - sourceTime).Duration() > TimeSpan.FromMilliseconds(220) &&
-                             Environment.TickCount64 - LastSeekTicks > 350)
+                    else if ((session.Position - sourceTime).Duration() > TimeSpan.FromMilliseconds(280) &&
+                             Environment.TickCount64 - LastSeekTicks > 600)
                     {
                         ApplySeek(sourceTime);
                     }
@@ -704,12 +704,38 @@ internal sealed class EditorGpuCompositor : IDisposable
             ds.Transform = transform * savedTransform;
             using var opacityLayer = pose.Opacity < 0.999 ? ds.CreateLayer((float)Math.Clamp(pose.Opacity, 0, 1)) : null;
 
-            // Shadow behind layer
+            // Shadow behind layer (supports distance, blur radius, and strength/opacity)
             if (!isCaption && appearance.Shadow is { } shadow)
             {
-                float offset = (float)Math.Max(1, Math.Round(appearance.ShadowDistance * canvasH / 540.0));
-                using var shadowBrush = CreatePaintBrush(device, shadow, new Rect(offset, offset, layerW, layerH), alphaScale: 180.0 / 255.0);
-                ds.FillRectangle(new Rect(offset, offset, layerW, layerH), shadowBrush);
+                double strength = Math.Clamp(appearance.ShadowOpacity, 0, 1);
+                if (strength > 0.001)
+                {
+                    float offset = (float)Math.Max(0, Math.Round(appearance.ShadowDistance * canvasH / 540.0));
+                    float blurPx = (float)Math.Max(0, appearance.ShadowBlur * canvasH / 540.0);
+                    var shadowRect = new Rect(offset, offset, layerW, layerH);
+                    if (blurPx < 0.25f)
+                    {
+                        using var shadowBrush = CreatePaintBrush(device, shadow, shadowRect, alphaScale: strength);
+                        ds.FillRectangle(shadowRect, shadowBrush);
+                    }
+                    else
+                    {
+                        using var shadowList = new CanvasCommandList(device);
+                        using (var sds = shadowList.CreateDrawingSession())
+                        {
+                            using var shadowBrush = CreatePaintBrush(device, shadow, shadowRect, alphaScale: strength);
+                            sds.FillRectangle(shadowRect, shadowBrush);
+                        }
+                        using var shadowBlur = new GaussianBlurEffect
+                        {
+                            Source = shadowList,
+                            BlurAmount = Math.Min(blurPx, 100f),
+                            BorderMode = EffectBorderMode.Soft,
+                            Optimization = EffectOptimization.Speed
+                        };
+                        ds.DrawImage(shadowBlur);
+                    }
+                }
             }
 
             // Stroke border around layer
@@ -876,14 +902,17 @@ internal sealed class EditorGpuCompositor : IDisposable
                 return cropRgb;
 
             case ClipEffectKind.Fisheye when fx.Amount != 0:
-                float effW = fx.ExpandBounds ? layerW * 1.5f : layerW;
-                float effH = fx.ExpandBounds ? layerH * 1.5f : layerH;
+                // Use a full 2.0x expanded domain when Extend beyond edges is enabled so +100%
+                // barrel magnification fits cleanly to the outer corners without clipping.
+                float effW = fx.ExpandBounds ? layerW * 2.0f : layerW;
+                float effH = fx.ExpandBounds ? layerH * 2.0f : layerH;
                 float padX = (effW - layerW) / 2f;
                 float padY = (effH - layerH) / 2f;
                 var map = EnsureFisheyeMap(device, effW / Math.Max(1f, effH));
                 var scaledMap = new Transform2DEffect
                 {
                     Source = map,
+                    BorderMode = EffectBorderMode.Hard,
                     TransformMatrix =
                         Matrix3x2.CreateScale(effW / (float)map.Size.Width, effH / (float)map.Size.Height) *
                         Matrix3x2.CreateTranslation(-padX, -padY),

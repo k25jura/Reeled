@@ -53,6 +53,8 @@ public sealed record LayerAppearance
     public LayerPaint? Shadow { get; init; }
     public double StrokeWidth { get; init; } = 2;
     public double ShadowDistance { get; init; } = 4;
+    public double ShadowBlur { get; init; } = 0;
+    public double ShadowOpacity { get; init; } = 0.7;
     public double Opacity { get; init; } = 1;
     public bool HideCaptionFill { get; init; }
 }

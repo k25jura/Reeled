@@ -41,6 +41,8 @@
   "Editor_Background": "Background",
   "Editor_Shadow": "Shadow",
   "Editor_ShadowDistance": "Shadow distance",
+  "Editor_ShadowBlur": "Shadow blur",
+  "Editor_ShadowOpacity": "Shadow strength (%)",
   "Editor_Opacity": "Opacity (%)",
   "Editor_Gradient": "Gradient",
   "Editor_SolidPaint": "Solid",

@@ -23,8 +23,8 @@ internal sealed class EditorAudioEngine : IDisposable
 {
     private const int SampleRate = EditRenderer.PreviewAudioRate;
     private const int Channels = EditRenderer.PreviewAudioChannels;
-    private const int MaxCachedBlocks = 24;
-    private static readonly TimeSpan BlockLength = TimeSpan.FromSeconds(4);
+    private const int MaxCachedBlocks = 16;
+    private static readonly TimeSpan BlockLength = TimeSpan.FromSeconds(10);
 
     [ComImport]
     [Guid("5B0D3235-4DBA-4D44-865E-8F1D0E4FD04D")]
@@ -41,6 +41,7 @@ internal sealed class EditorAudioEngine : IDisposable
     private readonly LinkedList<string> lru = new();
     private readonly Dictionary<string, Task<float[]>> inFlight = new(StringComparer.Ordinal);
     private readonly Dictionary<long, (string Key, EditSequence Slice)> sequenceBlockIndex = new();
+    private readonly HashSet<long> queuedWarmStarts = new();
 
     private AudioGraph? graph;
     private AudioDeviceOutputNode? outputNode;
@@ -100,6 +101,7 @@ internal sealed class EditorAudioEngine : IDisposable
                 sequence = next;
                 duration = next.Duration;
                 sequenceBlockIndex.Clear();
+                queuedWarmStarts.Clear();
             }
             if (playAnchorPosition > duration)
             {
@@ -130,17 +132,15 @@ internal sealed class EditorAudioEngine : IDisposable
     public void Seek(TimeSpan position)
     {
         TimeSpan clamped;
-        bool wasPlaying;
         lock (gate)
         {
             clamped = TimeSpan.FromTicks(Math.Clamp(position.Ticks, 0, Math.Max(0, duration.Ticks)));
             playAnchorPosition = clamped;
             playAnchorTimestamp = Stopwatch.GetTimestamp();
             Interlocked.Exchange(ref currentSampleFrame, (long)Math.Round(clamped.TotalSeconds * SampleRate));
-            wasPlaying = playing;
         }
         try { inputNode?.DiscardQueuedFrames(); } catch { }
-        if (wasPlaying) WarmAround(clamped);
+        WarmAround(clamped);
     }
 
     public async Task PlayAsync(TimeSpan position)
@@ -339,19 +339,28 @@ internal sealed class EditorAudioEngine : IDisposable
                 long blockEndFrame = (long)Math.Round(blockEnd.TotalSeconds * SampleRate);
                 int framesInBlock = (int)Math.Max(1, Math.Min(framesToWrite - written, blockEndFrame - frameCursor));
 
-                var (key, slice) = GetBlockInfo(seq, blockStart, blockEnd);
-                float[]? samples;
+                float[]? samples = null;
+                bool needsWarm = false;
                 lock (gate)
                 {
-                    blockCache.TryGetValue(key, out samples);
+                    if (ReferenceEquals(sequence, seq) && sequenceBlockIndex.TryGetValue(blockStart.Ticks, out var info))
+                    {
+                        if (!blockCache.TryGetValue(info.Key, out samples))
+                            needsWarm = !inFlight.ContainsKey(info.Key) && queuedWarmStarts.Add(blockStart.Ticks);
+                    }
+                    else
+                    {
+                        needsWarm = queuedWarmStarts.Add(blockStart.Ticks);
+                    }
                 }
 
-                if (samples == null)
+                if (needsWarm)
                 {
-                    // Trigger async render without ever blocking the audio callback thread
-                    _ = EnsureBlockAsync(key, slice, speculative: false);
+                    // Dispatch completely off the real-time AudioGraph thread so slicing, hashing,
+                    // and FFmpeg process spawning never block an audio quantum.
+                    ScheduleBlockRender(seq, blockStart, blockEnd, speculative: false);
                 }
-                else if (samples.Length > 0)
+                else if (samples != null && samples.Length > 0)
                 {
                     int srcFrame = (int)(frameCursor - blockStartFrame);
                     int srcIndex = srcFrame * Channels;
@@ -388,18 +397,45 @@ internal sealed class EditorAudioEngine : IDisposable
         }
         else
         {
-            // Keep next block warm ahead of cursor
-            var nextPos = TimeSpan.FromSeconds((double)nextFrame / SampleRate);
-            var nextBlock = BlockStartAt(dur, nextFrame) + BlockLength;
-            if (nextBlock < dur)
+            // Keep two blocks warm ahead of cursor using zero-allocation O(1) checks on the audio thread
+            var curBlock = BlockStartAt(dur, nextFrame);
+            for (int ahead = 1; ahead <= 2; ahead++)
             {
-                var nextEnd = BlockEndAt(dur, nextBlock);
-                var (nextKey, slice) = GetBlockInfo(seq, nextBlock, nextEnd);
-                bool cached;
-                lock (gate) cached = blockCache.ContainsKey(nextKey) || inFlight.ContainsKey(nextKey);
-                if (!cached) _ = EnsureBlockAsync(nextKey, slice, speculative: true);
+                var nextBlock = curBlock + TimeSpan.FromTicks(BlockLength.Ticks * ahead);
+                if (nextBlock >= dur) break;
+                bool needsAhead = false;
+                lock (gate)
+                {
+                    if (ReferenceEquals(sequence, seq) && sequenceBlockIndex.TryGetValue(nextBlock.Ticks, out var info))
+                    {
+                        if (!blockCache.ContainsKey(info.Key) && !inFlight.ContainsKey(info.Key))
+                            needsAhead = queuedWarmStarts.Add(nextBlock.Ticks);
+                    }
+                    else
+                    {
+                        needsAhead = queuedWarmStarts.Add(nextBlock.Ticks);
+                    }
+                }
+                if (needsAhead) ScheduleBlockRender(seq, nextBlock, BlockEndAt(dur, nextBlock), speculative: true);
             }
         }
+    }
+
+    private void ScheduleBlockRender(EditSequence seq, TimeSpan blockStart, TimeSpan blockEnd, bool speculative)
+    {
+        _ = Task.Run(() =>
+        {
+            try
+            {
+                if (disposed) return;
+                var (key, slice) = GetBlockInfo(seq, blockStart, blockEnd);
+                _ = EnsureBlockAsync(key, slice, speculative);
+            }
+            finally
+            {
+                lock (gate) queuedWarmStarts.Remove(blockStart.Ticks);
+            }
+        });
     }
 
     public void WarmAround(TimeSpan position)
@@ -415,15 +451,13 @@ internal sealed class EditorAudioEngine : IDisposable
 
         long frame = (long)Math.Round(Math.Clamp(position.TotalSeconds, 0, dur.TotalSeconds) * SampleRate);
         var first = BlockStartAt(dur, frame);
-        var firstEnd = BlockEndAt(dur, first);
-        var firstSlice = SliceForAudio(seq, first, firstEnd);
-        _ = EnsureBlockAsync(AudioSignature(firstSlice), firstSlice, speculative: false);
+        ScheduleBlockRender(seq, first, BlockEndAt(dur, first), speculative: false);
 
-        if (firstEnd < dur)
+        for (int ahead = 1; ahead <= 2; ahead++)
         {
-            var secondEnd = BlockEndAt(dur, firstEnd);
-            var secondSlice = SliceForAudio(seq, firstEnd, secondEnd);
-            _ = EnsureBlockAsync(AudioSignature(secondSlice), secondSlice, speculative: true);
+            var next = first + TimeSpan.FromTicks(BlockLength.Ticks * ahead);
+            if (next >= dur) break;
+            ScheduleBlockRender(seq, next, BlockEndAt(dur, next), speculative: true);
         }
     }
 
@@ -441,7 +475,7 @@ internal sealed class EditorAudioEngine : IDisposable
             if (inFlight.TryGetValue(key, out var existing)) return existing;
             activeCts ??= new CancellationTokenSource();
             var ct = activeCts.Token;
-            var task = RenderBlockAsync(key, slice, speculative, ct);
+            var task = Task.Run(() => RenderBlockAsync(key, slice, speculative, ct), ct);
             inFlight[key] = task;
             return task;
         }

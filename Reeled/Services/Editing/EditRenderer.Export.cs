@@ -229,7 +229,8 @@ public sealed partial class EditRenderer
     private static bool InRange(double value, double min, double max) => double.IsFinite(value) && value >= min && value <= max;
 
     private static bool ValidAppearance(LayerAppearance appearance) => appearance != null &&
-        InRange(appearance.Opacity, 0, 1) && InRange(appearance.StrokeWidth, .5, 48) && InRange(appearance.ShadowDistance, 1, 64) &&
+        InRange(appearance.Opacity, 0, 1) && InRange(appearance.StrokeWidth, .5, 48) &&
+        InRange(appearance.ShadowDistance, 0, 64) && InRange(appearance.ShadowBlur, 0, 32) && InRange(appearance.ShadowOpacity, 0, 1) &&
         new[] { appearance.Fill, appearance.Stroke, appearance.Background, appearance.Shadow }.All(paint =>
             paint == null || paint.Color <= 0xffffff && paint.EndColor is not > 0xffffff && InRange(paint.Angle, 0, 360) &&
             InRange(paint.Opacity, 0, 1) && InRange(paint.EndOpacity, 0, 1) &&
@@ -317,7 +318,7 @@ public sealed partial class EditRenderer
             else
             {
                 var allowance = PaintAllowance(s.Appearance, height);
-                string transform = custom ? MediaAppearance(s.Appearance with { Background = null }, height) +
+                string transform = custom ? MediaAppearance(s.Appearance with { Background = null }, height, $"baseapp{i}") +
                     motion.Transform(1, width, height, EffectDimension(s.Source.Width * scale, s.VideoEffects) + allowance,
                         EffectDimension(s.Source.Height * scale, s.VideoEffects) + allowance, $"basepose{i}")
                     : Flip(fx.FlipX, fx.FlipY) + Rotate(fx.Rotation);
@@ -414,7 +415,7 @@ public sealed partial class EditRenderer
                         EffectDimension(width * item.Size * visual.Height / visual.Width, item.LayerEffects) + allowance : height * 3d;
                     bool timed = item.Kind == ElementKind.Video || motion.ChangesPicture;
                     string hold = timed ? $",tpad=stop_mode=clone:stop=-1,fps={fps},trim=duration={duration}" : "";
-                    graph.Add($"{inputLabel}{timing}format=rgba,scale={Even(width * item.Size)}:-2,setsar=1{effects}{MediaAppearance(item.Appearance, height)}{hold}" +
+                    graph.Add($"{inputLabel}{timing}format=rgba,scale={Even(width * item.Size)}:-2,setsar=1{effects}{MediaAppearance(item.Appearance, height, $"layerapp{i}")}{hold}" +
                         $"{motion.Transform(item.Size, width, height, nominalWidth, nominalHeight, $"pose{i}")}{(timed ? shift : "")}[image{i}]");
                 }
                 else

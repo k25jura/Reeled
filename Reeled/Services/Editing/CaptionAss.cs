@@ -27,7 +27,7 @@ internal static class CaptionAss
             ScaledBorderAndShadow: yes
             [V4+ Styles]
             Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-            Style: Caption,{family},{fontSize},{fill},{fill},{outline},&H50000000,{(style.Bold ? -1 : 0)},{(style.Italic ? -1 : 0)},{(style.Underline ? -1 : 0)},{(style.Strikeout ? -1 : 0)},100,100,{Number(fontSize * style.LetterSpacing / 1000d)},0,1,{Number(stroke)},{Number(shadow)},{alignment},0,0,0,1
+            Style: Caption,{family},{fontSize},{fill},{fill},{outline},&H00000000,{(style.Bold ? -1 : 0)},{(style.Italic ? -1 : 0)},{(style.Underline ? -1 : 0)},{(style.Strikeout ? -1 : 0)},100,100,{Number(fontSize * style.LetterSpacing / 1000d)},0,1,{Number(stroke)},{Number(shadow)},{alignment},0,0,0,1
             Style: Background,{family},{fontSize},&HFF000000,&HFF000000,&H00FF0000,&H00000000,{(style.Bold ? -1 : 0)},{(style.Italic ? -1 : 0)},0,0,100,100,{Number(fontSize * style.LetterSpacing / 1000d)},0,3,{Number(Math.Max(2, fontSize * .2))},0,{alignment},0,0,0,1
             [Events]
             Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text

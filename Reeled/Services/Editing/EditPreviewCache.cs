@@ -88,7 +88,8 @@ internal sealed class EditPreviewCache(EditRenderer renderer) : IAsyncDisposable
     {
         var sb = new StringBuilder(64);
         sb.Append(Number(appearance.Opacity)).Append('|').Append(Number(appearance.StrokeWidth)).Append('|')
-          .Append(Number(appearance.ShadowDistance)).Append('|').Append(appearance.HideCaptionFill ? '1' : '0');
+          .Append(Number(appearance.ShadowDistance)).Append('|').Append(Number(appearance.ShadowBlur)).Append('|')
+          .Append(Number(appearance.ShadowOpacity)).Append('|').Append(appearance.HideCaptionFill ? '1' : '0');
         AppendPaint(sb, appearance.Fill);
         AppendPaint(sb, appearance.Stroke);
         AppendPaint(sb, appearance.Background);

@@ -24,6 +24,7 @@ public static class FeedbackDialog
         var kind = new ComboBox
         {
             HorizontalAlignment = HorizontalAlignment.Stretch,
+            MinWidth = 0,
             ItemsSource = new[] { loc["Feedback_KindBug"], loc["Feedback_KindIdea"], loc["Feedback_KindOther"] },
             SelectedIndex = 0,
             Header = loc["Feedback_KindLabel"]

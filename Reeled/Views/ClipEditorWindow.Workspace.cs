@@ -44,6 +44,9 @@ public sealed partial class ClipEditorWindow
         snapTimeline = settings.EditorTimelineSnap;
         previewDivisor = settings.EditorPreviewDivisor is 1 or 2 or 4 or 8 ? settings.EditorPreviewDivisor : 1;
         timelineHeight = double.IsFinite(settings.EditorTimelineHeight) ? settings.EditorTimelineHeight : 250;
+        exportDraft.Format = settings.EditorDefaultFormat == 1 ? Models.Editing.ExportContainer.WebM : Models.Editing.ExportContainer.Mp4;
+        exportDraft.AudioBitrate = Math.Clamp(settings.EditorDefaultAudioBitrateKbps, 64, 512);
+        exportDraft.BesideSource = settings.EditorExportBesideSource;
         ExtendsContentIntoTitleBar = true;
         SetTitleBar(EditorTitleBar);
         AppWindow.TitleBar.ButtonBackgroundColor = Microsoft.UI.Colors.Transparent;

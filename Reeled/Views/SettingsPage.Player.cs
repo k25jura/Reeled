@@ -21,54 +21,68 @@ public sealed partial class SettingsPage
         if (ToolbarEditorTitleText == null) return;
         ToolbarEditorTitleText.Text = loc["Toolbar_EditorTitle"];
         ToolbarEditorSubtitleText.Text = loc["Toolbar_SettingsSubtitle"];
-        ToolbarResetButton.Content = loc["Toolbar_Reset"];
-        OsdStyleTitleText.Text = loc["Osd_StyleTitle"];
-        OsdStyleSubtitleText.Text = loc["Osd_StyleSubtitle"];
+        ToolTipService.SetToolTip(ToolbarResetButton, loc["Toolbar_Reset"]);
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(ToolbarResetButton, loc["Toolbar_Reset"]);
         OsdPositionLabel.Text = loc["Osd_Position"];
         OsdSizeLabel.Text = loc["Osd_Size"];
         OsdDurationLabel.Text = loc["Osd_Duration"];
         OsdBackdropLabel.Text = loc["Osd_Backdrop"];
-        OsdTintLabel.Text = loc["Osd_Tint"];
         OsdDetailsLabel.Text = loc["Osd_Details"];
 
-        // The editor's labels are localized when it's built, so it's rebuilt when the language changes. Building
-        // it (four lists from XAML strings) is the costliest part of opening Settings, so not on every visit.
-        if (_toolbarEditor == null || _toolbarEditorLanguage != loc.EffectiveLanguage)
+        // Defer constructing the off-screen ToolbarEditor until after the first frame of Settings paints
+        // so opening Settings is instant and responsive right away.
+        string targetLang = loc.EffectiveLanguage;
+        if (_toolbarEditor == null || _toolbarEditorLanguage != targetLang)
         {
-            _toolbarEditorLanguage = loc.EffectiveLanguage;
-            _toolbarEditor = new Controls.ToolbarEditor { AllIds = PlayerPage.ToolbarItemIds };
-            _toolbarEditor.LayoutChanged += (s, layout) =>
+            _toolbarEditorLanguage = targetLang;
+            DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
             {
-                Storage.CurrentSettings.PlayerToolbar = layout.Clone();
-                _ = Storage.SaveSettingsAsync(Storage.CurrentSettings);
-            };
-            ToolbarEditorHost.Content = _toolbarEditor;
+                if (_toolbarEditorLanguage != targetLang || ToolbarEditorHost == null) return;
+                _toolbarEditor = new Controls.ToolbarEditor { AllIds = PlayerPage.ToolbarItemIds };
+                _toolbarEditor.LayoutChanged += (s, layout) =>
+                {
+                    Storage.CurrentSettings.PlayerToolbar = layout.Clone();
+                    _ = Storage.SaveSettingsAsync(Storage.CurrentSettings);
+                };
+                ToolbarEditorHost.Content = _toolbarEditor;
+                _toolbarEditor.SetLayout(Storage.CurrentSettings.PlayerToolbar ?? PlayerToolbarLayout.Default);
+            });
         }
-        // The bar may have been edited in the player since
-        _toolbarEditor.SetLayout(Storage.CurrentSettings.PlayerToolbar ?? PlayerToolbarLayout.Default);
-
         _syncingPlayerSettings = true;
         OsdPositionCombo.ItemsSource = new[] { loc["Osd_PositionTop"], loc["Osd_PositionCenter"], loc["Osd_PositionBottom"] };
         OsdDurationCombo.ItemsSource = new[] { loc["Osd_DurationShort"], loc["Osd_DurationNormal"], loc["Osd_DurationLong"], loc["Osd_DurationLonger"] };
+        PauseMediaTitleText.Text = loc["Settings_PauseMediaTitle"];
+        PauseMediaSubtitleText.Text = loc["Settings_PauseMediaSubtitle"];
+        ResumeMediaLabel.Text = loc["Settings_ResumeMediaLabel"];
+        ResumeMediaHint.Text = loc["Settings_ResumeMediaHint"];
+        _syncingPlayerSettings = false;
+
+        // The bar may have been edited in the player since
+        SyncPlayerSettingsState();
+    }
+
+    private void SyncPlayerSettingsState()
+    {
+        if (OsdPositionCombo == null) return;
+        _toolbarEditor?.SetLayout(Storage.CurrentSettings.PlayerToolbar ?? PlayerToolbarLayout.Default);
+
+        _syncingPlayerSettings = true;
         var osd = Storage.CurrentSettings.Osd ?? new OsdPreferences();
         OsdPositionCombo.SelectedIndex = (int)osd.Position;
         int durationIndex = Array.FindIndex(OsdDurations, d => d >= osd.DurationMs);
         OsdDurationCombo.SelectedIndex = durationIndex < 0 ? OsdDurations.Length - 1 : durationIndex;
         OsdSizeSlider.Value = osd.FontSize;
         OsdBackdropToggle.IsOn = osd.ShowBackdrop;
-        OsdTintToggle.IsOn = osd.TintByAction;
-        OsdTintToggle.IsEnabled = osd.ShowBackdrop;
         OsdDetailsToggle.IsOn = osd.ShowDetails;
+        bool osdOn = Storage.CurrentSettings.EnableOsdNotifications;
+        OsdStyleBody.Visibility = osdOn ? Visibility.Visible : Visibility.Collapsed;
+        OsdStyleBody.Opacity = osdOn ? 1 : 0;
 
-        PauseMediaTitleText.Text = loc["Settings_PauseMediaTitle"];
-        PauseMediaSubtitleText.Text = loc["Settings_PauseMediaSubtitle"];
-        ResumeMediaLabel.Text = loc["Settings_ResumeMediaLabel"];
-        ResumeMediaHint.Text = loc["Settings_ResumeMediaHint"];
         var settings = Storage.CurrentSettings;
         PauseMediaToggle.IsOn = settings.PauseOtherMedia;
         ResumeMediaToggle.IsOn = settings.ResumeOtherMedia;
-        ResumeMediaRow.Opacity = settings.PauseOtherMedia ? 1 : 0.5;
-        ResumeMediaToggle.IsEnabled = settings.PauseOtherMedia;
+        ResumeMediaHost.Visibility = settings.PauseOtherMedia ? Visibility.Visible : Visibility.Collapsed;
+        ResumeMediaHost.Opacity = settings.PauseOtherMedia ? 1 : 0;
         _syncingPlayerSettings = false;
     }
 
@@ -76,10 +90,13 @@ public sealed partial class SettingsPage
     {
         if (_syncingPlayerSettings || ResumeMediaToggle == null) return;
         var settings = Storage.CurrentSettings;
+        bool pauseChanged = settings.PauseOtherMedia != PauseMediaToggle.IsOn;
         settings.PauseOtherMedia = PauseMediaToggle.IsOn;
         settings.ResumeOtherMedia = ResumeMediaToggle.IsOn;
-        ResumeMediaRow.Opacity = settings.PauseOtherMedia ? 1 : 0.5;
-        ResumeMediaToggle.IsEnabled = settings.PauseOtherMedia;
+        if (pauseChanged)
+        {
+            Helpers.Motion.Reveal(ResumeMediaHost, settings.PauseOtherMedia, null, SettingsScrollViewer, OnRevealScrolling);
+        }
         _ = Storage.SaveSettingsAsync(Storage.CurrentSettings);
     }
 
@@ -115,13 +132,28 @@ public sealed partial class SettingsPage
         _ = Storage.SaveSettingsAsync(Storage.CurrentSettings);
     }
 
+    private void OnOsdMasterToggled(object sender, RoutedEventArgs e)
+    {
+        if (_syncingPlayerSettings || OsdStyleBody == null) return;
+        Helpers.Motion.Reveal(OsdStyleBody, OsdEnabledToggle.IsOn, null, SettingsScrollViewer, OnRevealScrolling);
+    }
+
+    private void OnRevealClipSizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        if (sender is FrameworkElement fe)
+        {
+            fe.Clip = new Microsoft.UI.Xaml.Media.RectangleGeometry
+            {
+                Rect = new Windows.Foundation.Rect(0, 0, e.NewSize.Width, e.NewSize.Height)
+            };
+        }
+    }
+
     private void OnOsdToggleChanged(object sender, RoutedEventArgs e)
     {
         if (_syncingPlayerSettings || OsdDetailsToggle == null) return;
         Osd.ShowBackdrop = OsdBackdropToggle.IsOn;
-        Osd.TintByAction = OsdTintToggle.IsOn;
         Osd.ShowDetails = OsdDetailsToggle.IsOn;
-        OsdTintToggle.IsEnabled = Osd.ShowBackdrop;
         _ = Storage.SaveSettingsAsync(Storage.CurrentSettings);
     }
 }

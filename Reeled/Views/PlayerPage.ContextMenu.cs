@@ -17,16 +17,44 @@ namespace Reeled.Views;
 public sealed partial class PlayerPage
 {
     private Style? _playerMenuStyle;
+    private bool _playerMenuStyleGlass;
+    private int _playerMenuStyleLevel = -1;
 
-    /// <summary>Menus over the video use a solid presenter: acrylic can't see the swap chain.</summary>
+    /// <summary>
+    /// Video context menu presenter: uses native DesktopAcrylicBackdrop (glass blur over the swap chain
+    /// popup HWND) when Backdrop Blur is enabled, or a clean opaque dark surface when disabled.
+    /// </summary>
     private Style PlayerMenuStyle
     {
         get
         {
-            if (_playerMenuStyle != null) return _playerMenuStyle;
-            var style = new Style(typeof(MenuFlyoutPresenter)) { BasedOn = (Style)Application.Current.Resources["ReeledMenuFlyoutPresenterStyle"] };
-            style.Setters.Add(new Setter(Control.BackgroundProperty, new SolidColorBrush(Windows.UI.Color.FromArgb(244, 30, 30, 30))));
-            style.Setters.Add(new Setter(Control.BorderBrushProperty, new SolidColorBrush(Windows.UI.Color.FromArgb(40, 255, 255, 255))));
+            bool glass = Helpers.Backdrop.IsEnabled;
+            int level = Helpers.Backdrop.Level;
+            if (_playerMenuStyle != null && _playerMenuStyleGlass == glass && _playerMenuStyleLevel == level)
+                return _playerMenuStyle;
+
+            _playerMenuStyleGlass = glass;
+            _playerMenuStyleLevel = level;
+
+            var style = new Style(typeof(MenuFlyoutPresenter))
+            {
+                BasedOn = (Style)Application.Current.Resources["ReeledMenuFlyoutPresenterStyle"]
+            };
+
+            if (glass)
+            {
+                byte tintAlpha = level switch { 0 => 40, 2 => 148, _ => 88 };
+                style.Setters.Add(new Setter(Control.BackgroundProperty, new SolidColorBrush(Windows.UI.Color.FromArgb(tintAlpha, 18, 18, 18))));
+                style.Setters.Add(new Setter(Control.BorderBrushProperty, new SolidColorBrush(Windows.UI.Color.FromArgb(46, 255, 255, 255))));
+                style.Setters.Add(new Setter(Helpers.DropdownCursorFix.BackdropModeProperty, "Glass"));
+            }
+            else
+            {
+                style.Setters.Add(new Setter(Control.BackgroundProperty, new SolidColorBrush(Windows.UI.Color.FromArgb(255, 28, 28, 28))));
+                style.Setters.Add(new Setter(Control.BorderBrushProperty, new SolidColorBrush(Windows.UI.Color.FromArgb(42, 255, 255, 255))));
+                style.Setters.Add(new Setter(Helpers.DropdownCursorFix.BackdropModeProperty, "Solid"));
+            }
+
             style.Setters.Add(new Setter(FrameworkElement.RequestedThemeProperty, ElementTheme.Dark));
             return _playerMenuStyle = style;
         }
@@ -37,6 +65,13 @@ public sealed partial class PlayerPage
     {
         var clip = ViewModel.CurrentClip;
         if (clip == null) return;
+        // Match Edit behavior: pause playback and keep controls + cursor visible while the share dialog is open
+        if (ViewModel.IsPlaying) ViewModel.TogglePlayPause();
+        _inactivityTimer.Stop();
+        ViewModel.IsControlsVisible = true;
+        UpdateCursorHiddenState(false);
+        if (App.Window is MainWindow main) main.SetCursorHidden(false);
+
         (TimeSpan, TimeSpan)? range = ViewModel.LoopStart is TimeSpan a && ViewModel.LoopEnd is TimeSpan b && b > a
             ? (a, b - a)
             : null;
@@ -90,7 +125,11 @@ public sealed partial class PlayerPage
     {
         var loc = Loc;
         var vm = ViewModel;
-        var menu = new MenuFlyout { MenuFlyoutPresenterStyle = PlayerMenuStyle };
+        var menu = new MenuFlyout
+        {
+            MenuFlyoutPresenterStyle = PlayerMenuStyle,
+            SystemBackdrop = Helpers.Backdrop.IsEnabled ? new DesktopAcrylicBackdrop() : null
+        };
         menu.Opened += (s, e) => { _openFlyoutsCount++; _inactivityTimer.Stop(); };
         menu.Closed += (s, e) =>
         {
@@ -103,7 +142,7 @@ public sealed partial class PlayerPage
         menu.Items.Add(Item(loc["Player_Tooltip_PreviousClip"], "", vm.PlayPrevious, "P", vm.HasPreviousClip));
         menu.Items.Add(Item(loc["Player_Tooltip_NextClip"], "", vm.PlayNext, "N", vm.HasNextClip));
         menu.Items.Add(Item(loc["Player_MarkMoment_Title"], "", () => ShowMomentsFlyout(MomentsTabMark), "B"));
-        menu.Items.Add(Item(loc["Clip_Edit"], "\uE70F", EditCurrentClip, enabled: vm.CurrentClip != null));
+        menu.Items.Add(Item(loc["Clip_Edit"], "\uE8B2", EditCurrentClip, enabled: vm.CurrentClip != null));
         menu.Items.Add(Item(loc["Player_Share"] + "…", "", ShareCurrentClip, enabled: vm.CurrentClip != null));
         menu.Items.Add(new MenuFlyoutSeparator());
 
@@ -219,8 +258,7 @@ public sealed partial class PlayerPage
         menu.Items.Add(new MenuFlyoutSeparator());
         menu.Items.Add(Item(loc["Player_Menu_HideControls"], "", () =>
         {
-            _inactivityTimer.Stop();
-            DispatcherQueue.TryEnqueue(() => vm.IsControlsVisible = false);
+            DispatcherQueue.TryEnqueue(HideAllControlsImmediately);
         }, "H"));
         menu.Items.Add(Item(loc["Toolbar_EditorTitle"], "", OpenToolbarEditor));
         menu.Items.Add(Item(loc["Player_Tooltip_Session"], "", () => OpenSessionPanel(SessionTabPlayback)));

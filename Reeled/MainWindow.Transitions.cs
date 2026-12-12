@@ -19,19 +19,41 @@ public sealed partial class MainWindow
     private const double LibraryRecessScale = 0.97;
 
     private ScaleTransform? _frameScale;
+    private TranslateTransform? _frameShift;
     private TranslateTransform? _playerShift;
     private Storyboard? _pageStoryboard;
     private int _pageTransitionToken;
 
-    private ScaleTransform FrameScale => _frameScale ??= AttachScale(RootFrame);
+    private ScaleTransform FrameScale
+    {
+        get
+        {
+            EnsureFrameTransforms();
+            return _frameScale!;
+        }
+    }
+
+    private TranslateTransform FrameShift
+    {
+        get
+        {
+            EnsureFrameTransforms();
+            return _frameShift!;
+        }
+    }
+
     private TranslateTransform PlayerShift => _playerShift ??= (TranslateTransform)(PlayerOverlayContainer.RenderTransform = new TranslateTransform());
 
-    private static ScaleTransform AttachScale(UIElement element)
+    private void EnsureFrameTransforms()
     {
-        var scale = new ScaleTransform();
-        element.RenderTransformOrigin = new Windows.Foundation.Point(0.5, 0.5);
-        element.RenderTransform = scale;
-        return scale;
+        if (_frameScale != null && _frameShift != null) return;
+        _frameScale = new ScaleTransform();
+        _frameShift = new TranslateTransform();
+        RootFrame.RenderTransformOrigin = new Windows.Foundation.Point(0.5, 0.5);
+        var group = new TransformGroup();
+        group.Children.Add(_frameScale);
+        group.Children.Add(_frameShift);
+        RootFrame.RenderTransform = group;
     }
 
     private static void AddScale(Storyboard sb, ScaleTransform scale, double to, double ms, double? from = null, bool accelerate = false, double delayMs = 0)
@@ -125,8 +147,8 @@ public sealed partial class MainWindow
     }
 
     /// <summary>
-    /// Library ⇄ Settings. <paramref name="deeper"/> (into Settings): the library swells slightly as it fades
-    /// and Settings rises from a little smaller; back is the mirror image.
+    /// Library ⇄ Settings. Uses crisp opacity + vertical slide (no scale transform on RootFrame) so
+    /// WinUI never holds a scaled low-resolution cached bitmap snapshot while Settings finishes layout.
     /// </summary>
     private void NavigateFrameWithMotion(Action navigate, bool deeper)
     {
@@ -134,6 +156,7 @@ public sealed partial class MainWindow
         _pageStoryboard?.Stop();
         _pageStoryboard = null;
         SetScale(FrameScale, 1);
+        FrameShift.Y = 0;
 
         // Nothing on screen to move away from (first page, or the player covered the frame)
         if (Motion.IsReduced || RootFrame.Content == null || RootFrame.Opacity < 0.01)
@@ -145,15 +168,20 @@ public sealed partial class MainWindow
         }
 
         var outSb = new Storyboard();
-        outSb.Children.Add(Motion.Spline(RootFrame, "Opacity", 0, 110, from: RootFrame.Opacity, accelerate: true));
-        AddScale(outSb, FrameScale, deeper ? 1.02 : 0.98, 110, from: 1, accelerate: true);
+        outSb.Children.Add(Motion.Spline(RootFrame, "Opacity", 0, 90, from: RootFrame.Opacity, accelerate: true));
+        outSb.Children.Add(Motion.Spline(FrameShift, "Y", deeper ? -8 : 8, 90, from: 0, accelerate: true));
         outSb.Completed += (s, e) =>
         {
             if (token != _pageTransitionToken) return;
             outSb.Stop();
             RootFrame.Opacity = 0.0;
+            FrameShift.Y = 0;
             navigate();
-            PageIn(token, deeper);
+            // Let the new page finish its initial measure/arrange pass before starting the fade-in
+            DispatcherQueue.TryEnqueue(() =>
+            {
+                if (token == _pageTransitionToken) PageIn(token, deeper);
+            });
         };
         _pageStoryboard = outSb;
         Motion.BeginExact(outSb);
@@ -162,15 +190,18 @@ public sealed partial class MainWindow
     private void PageIn(int token, bool deeper)
     {
         RootFrame.Opacity = 0.0;
+        double startY = deeper ? 12 : -12;
+        FrameShift.Y = startY;
         var inSb = new Storyboard();
-        inSb.Children.Add(Motion.Spline(RootFrame, "Opacity", 1, Motion.Medium, from: 0, delayMs: 20));
-        AddScale(inSb, FrameScale, 1, Motion.Long, from: deeper ? 0.97 : 1.03);
+        inSb.Children.Add(Motion.Spline(RootFrame, "Opacity", 1, Motion.Medium, from: 0));
+        inSb.Children.Add(Motion.Spline(FrameShift, "Y", 0, Motion.Medium + 40, from: startY));
         inSb.Completed += (s, e) =>
         {
             if (token != _pageTransitionToken) return;
             inSb.Stop();
             _pageStoryboard = null;
             RootFrame.Opacity = 1.0;
+            FrameShift.Y = 0;
             SetScale(FrameScale, 1);
         };
         _pageStoryboard = inSb;

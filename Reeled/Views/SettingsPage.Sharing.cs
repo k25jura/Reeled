@@ -27,6 +27,8 @@ public sealed partial class SettingsPage
     private bool _syncingShare;
     private bool _shareWatched;
     private bool _pixelDrainOpen;
+    private bool _pixelDrainLoaded;
+    private int _pixelDrainLoadVersion;
 
     private SharePreferences SharePrefs => Storage.CurrentSettings.Share ??= new SharePreferences();
 
@@ -94,12 +96,34 @@ public sealed partial class SettingsPage
         ShareCustomFpsCombo.SelectedIndex = Math.Max(0, Array.IndexOf(ShareUi.CustomFrameRates, prefs.CustomFps));
         ShareCustomBitrateBox.NumberFormatter ??= new Windows.Globalization.NumberFormatting.DecimalFormatter { FractionDigits = 1, IntegerDigits = 1 };
         ShareCustomBitrateBox.Value = Math.Round(prefs.CustomVideoKbps / 1000.0, 1);
-        ShareCustomPanel.Visibility = prefs.Quality == ShareQuality.Custom ? Visibility.Visible : Visibility.Collapsed;
-        ShareCustomPanel.Opacity = 1;
         _syncingShare = false;
 
+        SyncShareConditionalHosts(prefs, animate: false);
         SetPixelDrainRevealed(PixelDrainKeyBox.PasswordRevealMode == PasswordRevealMode.Visible);
         UpdateShareDestinationHint();
+    }
+
+    private void SyncShareConditionalHosts(SharePreferences prefs, bool animate)
+    {
+        if (ShareSizeHost == null) return;
+        SetConditionalReveal(ShareSizeHost, prefs.Quality == ShareQuality.Compressed, animate);
+        SetConditionalReveal(ShareCustomHost, prefs.Quality == ShareQuality.Custom, animate);
+        SetConditionalReveal(ShareExpiryHost, prefs.Destination == ShareDestination.Litterbox, animate);
+        SetConditionalReveal(ShareCopyLinkHost, prefs.Destination != ShareDestination.FileOnly, animate);
+        SetConditionalReveal(PixelDrainCardHost, prefs.Destination == ShareDestination.PixelDrain, animate);
+    }
+
+    private void SetConditionalReveal(FrameworkElement host, bool show, bool animate)
+    {
+        if (!animate)
+        {
+            host.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+            host.Opacity = show ? 1 : 0;
+            return;
+        }
+        bool currentlyVisible = host.Visibility == Visibility.Visible && host.Opacity > 0.01;
+        if (currentlyVisible == show) return;
+        Helpers.Motion.Reveal(host, show, null, SettingsScrollViewer, OnRevealScrolling);
     }
 
     /// <summary>A size that's no longer offered (25 MB) shows as the closest one that is.</summary>
@@ -114,15 +138,23 @@ public sealed partial class SettingsPage
     }
 
     /// <summary>Puts the stored choices on the controls each time Settings opens; disk and FFmpeg checks come after.</summary>
-    private void LoadSharing()
+    private async void LoadSharing()
     {
         if (ShareGpuToggle == null) return;
         var prefs = SharePrefs;
         _syncingShare = true;
         ShareGpuToggle.IsOn = prefs.UseHardwareEncoder;
         ShareCopyLinkToggle.IsOn = prefs.CopyLinkAutomatically;
-        PixelDrainKeyBox.Password = GameIconCredentials.Unprotect(prefs.ProtectedPixelDrainKey) ?? string.Empty;
+        ShareQualityCombo.SelectedIndex = Math.Max(0, Array.IndexOf(ShareQualities, prefs.Quality));
+        ShareSizeCombo.SelectedIndex = NearestSizeIndex(prefs.TargetSizeMb);
+        ShareDestinationCombo.SelectedIndex = Math.Max(0, Array.IndexOf(ShareDestinations, prefs.Destination));
+        ShareExpiryCombo.SelectedIndex = Math.Max(0, Array.IndexOf(LitterboxExpiries, prefs.LitterboxExpiry));
+        ShareCustomHeightCombo.SelectedIndex = Math.Max(0, Array.IndexOf(ShareUi.CustomHeights, prefs.CustomHeight));
+        ShareCustomFpsCombo.SelectedIndex = Math.Max(0, Array.IndexOf(ShareUi.CustomFrameRates, prefs.CustomFps));
+        ShareCustomBitrateBox.Value = Math.Round(prefs.CustomVideoKbps / 1000.0, 1);
         _syncingShare = false;
+        SyncShareConditionalHosts(prefs, animate: false);
+        UpdateShareDestinationHint();
         SetPixelDrainRevealed(false);
 
         if (!_shareWatched)
@@ -131,6 +163,19 @@ public sealed partial class SettingsPage
             // An FFmpeg install finishing while Settings is open, and shares made or removed elsewhere
             FfmpegLocator.Changed += () => DispatcherQueue.TryEnqueue(() => _ = UpdateFfmpegStatusAsync());
             App.GetService<ShareService>().HistoryChanged += path => DispatcherQueue.TryEnqueue(() => _ = UpdateSharedStorageAsync());
+        }
+
+        // Decrypt API key off the UI thread so DPAPI never stalls opening Settings
+        _pixelDrainLoaded = false;
+        int version = ++_pixelDrainLoadVersion;
+        string? protectedKey = prefs.ProtectedPixelDrainKey;
+        string unprotected = await Task.Run(() => GameIconCredentials.Unprotect(protectedKey) ?? string.Empty);
+        if (version == _pixelDrainLoadVersion && PixelDrainKeyBox != null)
+        {
+            _syncingShare = true;
+            PixelDrainKeyBox.Password = unprotected;
+            _syncingShare = false;
+            _pixelDrainLoaded = true;
         }
 
         // Once the page is on screen: these read the disk and run ffmpeg
@@ -197,14 +242,12 @@ public sealed partial class SettingsPage
         var prefs = SharePrefs;
         if (ShareQualityCombo.SelectedIndex >= 0)
         {
-            var quality = ShareQualities[ShareQualityCombo.SelectedIndex];
-            if (quality != prefs.Quality && ReferenceEquals(sender, ShareQualityCombo))
-            {
-                Helpers.Motion.Reveal(ShareCustomPanel, quality == ShareQuality.Custom, null, SettingsScrollViewer, OnRevealScrolling);
-            }
-            prefs.Quality = quality;
+            prefs.Quality = ShareQualities[ShareQualityCombo.SelectedIndex];
         }
-        if (ShareDestinationCombo.SelectedIndex >= 0) prefs.Destination = ShareDestinations[ShareDestinationCombo.SelectedIndex];
+        if (ShareDestinationCombo.SelectedIndex >= 0)
+        {
+            prefs.Destination = ShareDestinations[ShareDestinationCombo.SelectedIndex];
+        }
         if (ShareExpiryCombo.SelectedIndex >= 0) prefs.LitterboxExpiry = LitterboxExpiries[ShareExpiryCombo.SelectedIndex];
         bool sizeChanged = false;
         if (ShareSizeCombo.SelectedIndex >= 0 && prefs.TargetSizeMb != ShareSizes[ShareSizeCombo.SelectedIndex])
@@ -213,6 +256,11 @@ public sealed partial class SettingsPage
             sizeChanged = true;
         }
         _ = Storage.SaveSettingsAsync(Storage.CurrentSettings);
+
+        if (ReferenceEquals(sender, ShareQualityCombo) || ReferenceEquals(sender, ShareDestinationCombo))
+        {
+            SyncShareConditionalHosts(prefs, animate: true);
+        }
 
         // The quality list names the size and the destination list names the expiry: refresh their texts,
         // after this handler (a list can't be refilled from inside its own SelectionChanged)
@@ -319,7 +367,7 @@ public sealed partial class SettingsPage
 
     private void CommitPixelDrainKey()
     {
-        if (PixelDrainKeyBox == null || _syncingShare) return;
+        if (PixelDrainKeyBox == null || _syncingShare || !_pixelDrainLoaded) return;
         var prefs = SharePrefs;
         string stored = GameIconCredentials.Unprotect(prefs.ProtectedPixelDrainKey) ?? string.Empty;
         string typed = PixelDrainKeyBox.Password.Trim();

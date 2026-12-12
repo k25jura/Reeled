@@ -1,8 +1,12 @@
 using System;
 using System.IO;
+using System.Runtime.InteropServices;
 using Microsoft.UI;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media.Animation;
 using Reeled.Installer.Services;
 using Windows.Graphics;
 
@@ -10,33 +14,40 @@ namespace Reeled.Installer.Views;
 
 public sealed partial class UninstallWindow : Window
 {
+    private const int WindowWidthDip = 590;
+    private const int WindowHeightDip = 435;
+
     private readonly LocalizationService _loc = LocalizationService.Instance;
     private readonly InstallService _installService = new();
     private AppWindow? _appWindow;
+    private ElementTheme _currentTheme = ElementTheme.Default;
     private bool _isUninstallCompleted = false;
 
-    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    [DllImport("user32.dll")]
+    private static extern uint GetDpiForWindow(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
     private static extern bool SetForegroundWindow(IntPtr hWnd);
 
-    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    [DllImport("user32.dll")]
     private static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
 
-    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    [DllImport("user32.dll")]
     private static extern bool BringWindowToTop(IntPtr hWnd);
 
-    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    [DllImport("user32.dll")]
     private static extern IntPtr GetForegroundWindow();
 
-    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    [DllImport("user32.dll")]
     private static extern uint GetWindowThreadProcessId(IntPtr hWnd, IntPtr processId);
 
-    [System.Runtime.InteropServices.DllImport("kernel32.dll")]
+    [DllImport("kernel32.dll")]
     private static extern uint GetCurrentThreadId();
 
-    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    [DllImport("user32.dll")]
     private static extern bool AttachThreadInput(uint idAttach, uint idAttachTo, bool fAttach);
 
-    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    [DllImport("user32.dll")]
     private static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int x, int y, int cx, int cy, uint flags);
 
     private static readonly IntPtr HWND_TOPMOST = new(-1);
@@ -46,14 +57,17 @@ public sealed partial class UninstallWindow : Window
     public UninstallWindow()
     {
         InitializeComponent();
+        UninstallVersionText.Text = SystemIntegrationService.AppVersion;
 
         ConfigureWindow();
         ApplyLocalization();
 
+        RootGrid.ActualThemeChanged += (s, e) => UpdateThemeChrome();
         RootGrid.Loaded += (s, e) =>
         {
-            UpdateTitleBarTheme(RootGrid.ActualTheme);
+            UpdateThemeChrome();
             BringToFront();
+            UninstallButton.Focus(FocusState.Programmatic);
         };
     }
 
@@ -113,8 +127,26 @@ public sealed partial class UninstallWindow : Window
         if (_appWindow != null)
         {
             _appWindow.Title = _loc["Uninstall_Title"];
-            _appWindow.Resize(new SizeInt32(600, 390));
-            CenterWindowOnScreen(600, 390);
+
+            uint dpi = GetDpiForWindow(hwnd);
+            double scale = (dpi > 0 ? dpi : 96) / 96.0;
+            int widthPx = (int)Math.Round(WindowWidthDip * scale);
+            int heightPx = (int)Math.Round(WindowHeightDip * scale);
+
+            var displayArea = DisplayArea.GetFromWindowId(_appWindow.Id, DisplayAreaFallback.Nearest);
+            if (displayArea != null)
+            {
+                var work = displayArea.WorkArea;
+                widthPx = Math.Min(widthPx, work.Width);
+                heightPx = Math.Min(heightPx, work.Height);
+                int x = work.X + Math.Max(0, (work.Width - widthPx) / 2);
+                int y = work.Y + Math.Max(0, (work.Height - heightPx) / 2);
+                _appWindow.MoveAndResize(new RectInt32(x, y, widthPx, heightPx));
+            }
+            else
+            {
+                _appWindow.Resize(new SizeInt32(widthPx, heightPx));
+            }
 
             string iconPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Assets", "AppIcon.ico");
             if (File.Exists(iconPath))
@@ -128,43 +160,49 @@ public sealed partial class UninstallWindow : Window
                 presenter.IsMaximizable = false;
             }
 
+            if (AppWindowTitleBar.IsCustomizationSupported() && _appWindow.TitleBar != null)
+            {
+                // Hide OS caption buttons so the disabled Maximize box isn't shown; custom Minimize + Close handle it
+                _appWindow.TitleBar.PreferredHeightOption = TitleBarHeightOption.Collapsed;
+            }
+
             _appWindow.Closing += (s, e) =>
             {
                 App.ScheduleTempCleanup();
                 Environment.Exit(_isUninstallCompleted ? 0 : 1);
             };
-
-            UpdateTitleBarTheme(RootGrid.ActualTheme);
         }
 
-        try
-        {
-            SystemBackdrop = new Microsoft.UI.Xaml.Media.MicaBackdrop();
-        }
-        catch { }
+        string installDir = App.TargetInstallDirectory ?? _installService.DefaultInstallDirectory;
+        LocationPathText.Text = installDir;
+        ToolTipService.SetToolTip(LocationPathText, installDir);
     }
 
-    private void CenterWindowOnScreen(int width, int height)
-    {
-        if (_appWindow == null) return;
+    private ElementTheme EffectiveTheme =>
+        _currentTheme == ElementTheme.Default ? RootGrid.ActualTheme : _currentTheme;
 
-        try
-        {
-            var displayArea = DisplayArea.GetFromWindowId(_appWindow.Id, DisplayAreaFallback.Nearest);
-            if (displayArea != null)
-            {
-                var workArea = displayArea.WorkArea;
-                int x = workArea.X + Math.Max(0, (workArea.Width - width) / 2);
-                int y = workArea.Y + Math.Max(0, (workArea.Height - height) / 2);
-                _appWindow.Move(new PointInt32(x, y));
-            }
-        }
-        catch { }
+    private void UpdateThemeChrome()
+    {
+        var theme = EffectiveTheme;
+        bool isLight = theme == ElementTheme.Light;
+
+        var bannerUri = new Uri(isLight ? "ms-appx:///Assets/dark-banner.svg" : "ms-appx:///Assets/light-banner.svg");
+        if (UninstallLogoSvg != null && UninstallLogoSvg.UriSource != bannerUri)
+            UninstallLogoSvg.UriSource = bannerUri;
+
+        var authorUri = new Uri(isLight ? "ms-appx:///Assets/author-dark.png" : "ms-appx:///Assets/author-light.png");
+        if (UninstallAuthorLogoImage != null && UninstallAuthorLogoImage.UriSource != authorUri)
+            UninstallAuthorLogoImage.UriSource = authorUri;
+
+        if (ThemeIcon != null)
+            ThemeIcon.Glyph = isLight ? "\uE706" : "\uE708";
+
+        UpdateTitleBarTheme(theme);
     }
 
     private void UpdateTitleBarTheme(ElementTheme theme)
     {
-        if (Microsoft.UI.Windowing.AppWindowTitleBar.IsCustomizationSupported() && _appWindow?.TitleBar != null)
+        if (AppWindowTitleBar.IsCustomizationSupported() && _appWindow?.TitleBar != null)
         {
             var titleBar = _appWindow.TitleBar;
             titleBar.ButtonBackgroundColor = Windows.UI.Color.FromArgb(0, 0, 0, 0);
@@ -200,7 +238,12 @@ public sealed partial class UninstallWindow : Window
 
         TitleText.Text = _loc["Uninstall_Confirm_Title"];
         SubtitleText.Text = _loc["Uninstall_Confirm_Message"];
+        LocationLabelText.Text = _loc["Uninstall_LocationLabel"];
         WipeUserDataCheckBox.Content = _loc["Uninstall_WipeData"];
+        WipeUserDataHintText.Text = _loc["Uninstall_WipeDataHint"];
+        FooterByText.Text = _loc["Footer_By"];
+        ToolTipService.SetToolTip(ThemeToggleButton, _loc["Theme_Toggle"]);
+        AutomationProperties.SetName(ThemeToggleButton, _loc["Theme_Toggle"]);
 
         DoneTitleText.Text = _loc["Uninstall_Finished_Title"];
         DoneSubtitleText.Text = _loc["Uninstall_Finished_Message"];
@@ -210,12 +253,64 @@ public sealed partial class UninstallWindow : Window
         CloseButton.Content = _loc["Uninstall_Btn_Close"];
     }
 
+    private void PlayStepTransition()
+    {
+        var sb = new Storyboard();
+        var fade = new DoubleAnimation
+        {
+            From = 0.0,
+            To = 1.0,
+            Duration = TimeSpan.FromMilliseconds(180),
+            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
+        };
+        Storyboard.SetTarget(fade, BodyContainer);
+        Storyboard.SetTargetProperty(fade, "Opacity");
+        sb.Children.Add(fade);
+
+        var slide = new DoubleAnimation
+        {
+            From = 10.0,
+            To = 0.0,
+            Duration = TimeSpan.FromMilliseconds(220),
+            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
+        };
+        Storyboard.SetTarget(slide, BodyTransform);
+        Storyboard.SetTargetProperty(slide, "Y");
+        sb.Children.Add(slide);
+        sb.Begin();
+    }
+
+    private void PlayFinishedBadgePop()
+    {
+        if (FinishedBadgeScale == null) return;
+        var sb = new Storyboard();
+        var ease = new BackEase { EasingMode = EasingMode.EaseOut, Amplitude = 0.35 };
+        var sx = new DoubleAnimation { From = 0.72, To = 1.0, Duration = TimeSpan.FromMilliseconds(320), EasingFunction = ease };
+        var sy = new DoubleAnimation { From = 0.72, To = 1.0, Duration = TimeSpan.FromMilliseconds(320), EasingFunction = ease };
+        Storyboard.SetTarget(sx, FinishedBadgeScale);
+        Storyboard.SetTargetProperty(sx, "ScaleX");
+        Storyboard.SetTarget(sy, FinishedBadgeScale);
+        Storyboard.SetTargetProperty(sy, "ScaleY");
+        sb.Children.Add(sx);
+        sb.Children.Add(sy);
+        sb.Begin();
+    }
+
+    private void OnThemeToggleClicked(object sender, RoutedEventArgs e)
+    {
+        _currentTheme = EffectiveTheme == ElementTheme.Dark ? ElementTheme.Light : ElementTheme.Dark;
+        RootGrid.RequestedTheme = _currentTheme;
+        UpdateThemeChrome();
+    }
+
     private async void OnUninstallClicked(object sender, RoutedEventArgs e)
     {
         ConfirmPanel.Visibility = Visibility.Collapsed;
         ProgressPanel.Visibility = Visibility.Visible;
+        UninstallProgressRing.IsActive = true;
         UninstallButton.IsEnabled = false;
         CancelButton.IsEnabled = false;
+        PlayStepTransition();
 
         bool wipe = WipeUserDataCheckBox.IsChecked == true;
         string installDir = App.TargetInstallDirectory ?? _installService.DefaultInstallDirectory;
@@ -223,6 +318,7 @@ public sealed partial class UninstallWindow : Window
         var progress = new Progress<InstallProgress>(p =>
         {
             UninstallProgressBar.Value = p.Percentage;
+            ProgressPercentText.Text = $"{(int)p.Percentage}%";
             ProgressStatusText.Text = p.StatusText;
         });
 
@@ -235,12 +331,41 @@ public sealed partial class UninstallWindow : Window
             ProgressStatusText.Text = $"Error: {ex.Message}";
         }
 
+        UninstallProgressRing.IsActive = false;
         ProgressPanel.Visibility = Visibility.Collapsed;
         FinishedPanel.Visibility = Visibility.Visible;
         CancelButton.Visibility = Visibility.Collapsed;
         UninstallButton.Visibility = Visibility.Collapsed;
         CloseButton.Visibility = Visibility.Visible;
         _isUninstallCompleted = true;
+        PlayStepTransition();
+        PlayFinishedBadgePop();
+        CloseButton.Focus(FocusState.Programmatic);
+    }
+
+    private void OnMinimizeWindowClicked(object sender, RoutedEventArgs e)
+    {
+        if (_appWindow?.Presenter is OverlappedPresenter presenter)
+        {
+            presenter.Minimize();
+        }
+    }
+
+    private void OnCloseCaptionClicked(object sender, RoutedEventArgs e)
+    {
+        this.Close();
+    }
+
+    private void OnCloseCaptionPointerEntered(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
+    {
+        CloseCaptionButton.Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(Windows.UI.Color.FromArgb(255, 196, 43, 28));
+        CloseCaptionIcon.Foreground = new Microsoft.UI.Xaml.Media.SolidColorBrush(Colors.White);
+    }
+
+    private void OnCloseCaptionPointerExited(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
+    {
+        CloseCaptionButton.ClearValue(Button.BackgroundProperty);
+        CloseCaptionIcon.ClearValue(FontIcon.ForegroundProperty);
     }
 
     private void OnCancelClicked(object sender, RoutedEventArgs e)

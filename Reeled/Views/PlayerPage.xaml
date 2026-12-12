@@ -82,25 +82,35 @@
         </Style>
     </Page.Resources>
 
-    <Grid x:Name="RootContainer">
-        <!-- Main Video Viewport (Centered) -->
-        <Grid Background="Black">
-            <!-- LibVLCSharp WinUI VideoView -->
-            <vlc:VideoView x:Name="PlayerVideoView" 
-                           HorizontalAlignment="Stretch" 
-                           VerticalAlignment="Stretch" 
-                           Style="{StaticResource VideoViewDefaultStyle}"
-                           Initialized="OnVideoViewInitialized" />
+    <Grid x:Name="RootContainer" Background="#101010">
+        <!-- Main Video Viewport (Centered, rounded and inset in windowed mode, edge-to-edge in fullscreen) -->
+        <Border x:Name="VideoViewportHost" Background="Black" Margin="8" CornerRadius="8" SizeChanged="OnVideoViewportSizeChanged">
+            <Grid>
+                <!-- LibVLCSharp WinUI VideoView -->
+                <vlc:VideoView x:Name="PlayerVideoView"
+                               HorizontalAlignment="Stretch"
+                               VerticalAlignment="Stretch"
+                               Style="{StaticResource VideoViewDefaultStyle}"
+                               Initialized="OnVideoViewInitialized" />
 
-            <!-- Pause / Play Big Overlay Indicator on Click -->
-            <Button x:Name="MediaOverlayButton"
-                    HorizontalAlignment="Stretch" 
-                    VerticalAlignment="Stretch" 
-                    Command="{x:Bind ViewModel.TogglePlayPauseCommand}"
-                    DoubleTapped="OnVideoOverlayDoubleTapped"
-                    RightTapped="OnVideoRightTapped"
-                    Style="{StaticResource CleanMediaOverlayButtonStyle}" />
-        </Grid>
+                <!-- Cold-start / clip-switch poster so the viewport is never a dead black box while LibVLC spins up -->
+                <Grid x:Name="VideoPosterOverlay" Background="Black" Opacity="0" Visibility="Collapsed" IsHitTestVisible="False">
+                    <Image x:Name="VideoPosterImage" Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    <Border Background="#40000000" />
+                    <ProgressRing x:Name="VideoColdStartRing" Width="28" Height="28" IsActive="False" Visibility="Collapsed"
+                                  HorizontalAlignment="Center" VerticalAlignment="Center" />
+                </Grid>
+
+                <!-- Pause / Play Big Overlay Indicator on Click -->
+                <Button x:Name="MediaOverlayButton"
+                        HorizontalAlignment="Stretch"
+                        VerticalAlignment="Stretch"
+                        Command="{x:Bind ViewModel.TogglePlayPauseCommand}"
+                        DoubleTapped="OnVideoOverlayDoubleTapped"
+                        RightTapped="OnVideoRightTapped"
+                        Style="{StaticResource CleanMediaOverlayButtonStyle}" />
+            </Grid>
+        </Border>
 
         <!-- Subtitle files the player draws itself (style applies live); lifts above the controls -->
         <Border x:Name="SubtitleOverlay"
@@ -321,13 +331,16 @@
             </StackPanel>
         </Grid>
 
-        <!-- Top Header Overlay -->
+        <!-- Top Header Overlay (48px tall to match Windows 11 Tall caption buttons so controls sit dead-center) -->
         <Border x:Name="TopHeaderBar"
                 VerticalAlignment="Top"
+                Height="48"
                 Background="{StaticResource PlayerBarBackdropBrush}"
                 BorderBrush="#1FFFFFFF"
                 BorderThickness="0,0,0,1"
-                Padding="16,8,16,8">
+                CornerRadius="0"
+                Margin="0"
+                Padding="14,0,14,0">
             <Grid>
                 <!-- Centered File Title (Dead Center of Window), with Share beside it -->
                 <StackPanel Orientation="Horizontal"
@@ -343,7 +356,7 @@
                                MaxWidth="550" />
                     <Button x:Name="PlayerEditButton" Click="OnEditClick" Width="30" Height="30"
                             Padding="0" Style="{ThemeResource SubtleButtonStyle}">
-                        <FontIcon Glyph="&#xE70F;" FontSize="13" Foreground="White" />
+                        <FontIcon Glyph="&#xE8B2;" FontSize="13" Foreground="White" />
                     </Button>
                     <Button x:Name="PlayerShareButton"
                             Click="OnShareClick"
@@ -388,54 +401,69 @@
             </Grid>
         </Border>
 
-        <!-- Bottom Control Bar. Items live in a pool and are placed into the left / centre / right zones by
-             the toolbar layout (PlayerPage.Toolbar.cs), so the layout can be customized. -->
-        <Border x:Name="BottomControlBar"
-                VerticalAlignment="Bottom"
-                HorizontalAlignment="Stretch"
-                Background="{StaticResource PlayerBarBackdropBrush}"
-                BorderBrush="#1FFFFFFF"
-                BorderThickness="0,1,0,0"
-                Padding="16,4,16,8">
-            <Grid>
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="Auto" />
-                </Grid.ColumnDefinitions>
+        <!-- Bottom Control Bar. Chrome border is a sibling behind content so SeekBar's hover timestamp
+             bubble can float cleanly above the bar without being clipped by rounded corners. -->
+        <Grid x:Name="BottomControlBar"
+              VerticalAlignment="Bottom"
+              HorizontalAlignment="Stretch"
+              Margin="8">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
 
+            <Border x:Name="BottomControlBarChrome"
+                    Grid.Column="0"
+                    Background="{StaticResource PlayerBarBackdropBrush}"
+                    BorderBrush="#1FFFFFFF"
+                    BorderThickness="1"
+                    CornerRadius="8"
+                    IsHitTestVisible="False" />
+
+            <Grid x:Name="BottomControlBarContent" Grid.Column="0" Padding="14,4,14,8">
                 <Grid x:Name="BarLayoutRoot">
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto" />
                         <RowDefinition Height="Auto" />
                     </Grid.RowDefinitions>
 
-                    <!-- Seek row: times and the timeline -->
-                    <Grid x:Name="SeekRow" Grid.Row="0" ColumnSpacing="12">
+                    <!-- Seek row: times hug the seek track evenly (compensating SeekBar's internal TrackInset) -->
+                    <Grid x:Name="SeekRow" Grid.Row="0" ColumnSpacing="8">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="Auto" />
                             <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
-                        <TextBlock x:Name="CurrentTimeText" Text="{x:Bind ViewModel.FormattedCurrentTime, Mode=OneWay}" FontSize="12" Foreground="#D0FFFFFF" VerticalAlignment="Center" MinWidth="40" />
-                        <controls:SeekBar x:Name="TimelineSeekBar" Grid.Column="1" />
-                        <TextBlock x:Name="TotalTimeText" Grid.Column="2" Text="{x:Bind ViewModel.FormattedTotalTime, Mode=OneWay}" FontSize="12" Foreground="#A0FFFFFF" VerticalAlignment="Center" MinWidth="40" TextAlignment="Right" />
+                        <TextBlock x:Name="CurrentTimeText" Text="{x:Bind ViewModel.FormattedCurrentTime, Mode=OneWay}" FontSize="12" Foreground="#D0FFFFFF" VerticalAlignment="Center" MinWidth="34" TextAlignment="Right" />
+                        <controls:SeekBar x:Name="TimelineSeekBar" Grid.Column="1" RequestedTheme="Dark" Margin="-10,0,-10,0" />
+                        <TextBlock x:Name="TotalTimeText" Grid.Column="2" Text="{x:Bind ViewModel.FormattedTotalTime, Mode=OneWay}" FontSize="12" Foreground="#A0FFFFFF" VerticalAlignment="Center" MinWidth="34" TextAlignment="Left" />
                     </Grid>
 
-                    <!-- Controls row: three zones; the centre one stays centred on the bar -->
-                    <Grid x:Name="ControlsRow" Grid.Row="1" ColumnSpacing="8">
+                    <!-- Controls row: three zones; the centre one stays centred on the bar.
+                         Dashed outlines appear while editing directly on the live bar. -->
+                    <Grid x:Name="ControlsRow" Grid.Row="1" ColumnSpacing="4">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="Auto" />
                             <ColumnDefinition Width="*" />
                         </Grid.ColumnDefinitions>
-                        <StackPanel x:Name="ToolbarLeftZone" Grid.Column="0" Orientation="Horizontal" Spacing="2" HorizontalAlignment="Left" VerticalAlignment="Center" />
-                        <StackPanel x:Name="ToolbarCenterZone" Grid.Column="1" Orientation="Horizontal" Spacing="2" HorizontalAlignment="Center" VerticalAlignment="Center" />
-                        <StackPanel x:Name="ToolbarRightZone" Grid.Column="2" Orientation="Horizontal" Spacing="2" HorizontalAlignment="Right" VerticalAlignment="Center" />
+                        <Grid x:Name="ToolbarLeftHost" Grid.Column="0" AllowDrop="True" Background="Transparent" VerticalAlignment="Center">
+                            <Rectangle x:Name="ToolbarLeftDash" RadiusX="6" RadiusY="6" StrokeThickness="1" StrokeDashArray="4,3" Stroke="#55FFFFFF" Fill="#14FFFFFF" Visibility="Collapsed" IsHitTestVisible="False" />
+                            <Grid x:Name="ToolbarLeftZone" ColumnSpacing="4" HorizontalAlignment="Left" VerticalAlignment="Center" />
+                        </Grid>
+                        <Grid x:Name="ToolbarCenterHost" Grid.Column="1" AllowDrop="True" Background="Transparent" VerticalAlignment="Center">
+                            <Rectangle x:Name="ToolbarCenterDash" RadiusX="6" RadiusY="6" StrokeThickness="1" StrokeDashArray="4,3" Stroke="#55FFFFFF" Fill="#14FFFFFF" Visibility="Collapsed" IsHitTestVisible="False" />
+                            <Grid x:Name="ToolbarCenterZone" ColumnSpacing="4" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Grid>
+                        <Grid x:Name="ToolbarRightHost" Grid.Column="2" AllowDrop="True" Background="Transparent" VerticalAlignment="Center">
+                            <Rectangle x:Name="ToolbarRightDash" RadiusX="6" RadiusY="6" StrokeThickness="1" StrokeDashArray="4,3" Stroke="#55FFFFFF" Fill="#14FFFFFF" Visibility="Collapsed" IsHitTestVisible="False" />
+                            <Grid x:Name="ToolbarRightZone" ColumnSpacing="4" HorizontalAlignment="Right" VerticalAlignment="Center" />
+                        </Grid>
                     </Grid>
                 </Grid>
-                <Border x:Name="BottomControlBarQueueSpacer" Grid.Column="1" Width="0" />
             </Grid>
-        </Border>
+            <Border x:Name="BottomControlBarQueueSpacer" Grid.Column="1" Width="0" />
+        </Grid>
 
         <!-- Every toolbar item; the layout moves the visible ones into the zones above -->
         <StackPanel x:Name="ToolbarPool" Visibility="Collapsed">
@@ -743,7 +771,7 @@
                         </FontIcon>
                     </Button>
                     <controls:VolumeWedge x:Name="VolumeWedgeControl" VerticalAlignment="Center" />
-                    <TextBlock x:Name="VolumeValueText" FontSize="12" FontWeight="SemiBold" Foreground="#E6FFFFFF" VerticalAlignment="Center" MinWidth="38" TextAlignment="Left" />
+                    <TextBlock x:Name="VolumeValueText" FontSize="12" FontWeight="SemiBold" Foreground="#E6FFFFFF" VerticalAlignment="Center" MinWidth="32" Margin="0,0,2,0" TextAlignment="Right" />
                 </StackPanel>
                 <Button x:Name="FullscreenButton" Tag="fullscreen" ToolTipService.ToolTip="Fullscreen (F)" Width="34" Height="34" Padding="0" MinWidth="0" MinHeight="0" HorizontalContentAlignment="Center" VerticalContentAlignment="Center" IsTabStop="False" Style="{StaticResource PlayerIconButtonStyle}" Click="OnFullscreenButtonClick">
                     <FontIcon Glyph="{x:Bind ViewModel.FullscreenGlyph, Mode=OneWay}" FontSize="14" Foreground="White" />
@@ -753,16 +781,18 @@
         <!-- Right-hand panels: the clip queue and session settings (one at a time) -->
         <Border x:Name="PlaylistQueueSidebar"
                 HorizontalAlignment="Right"
-                Width="340"
+                Width="360"
+                Margin="0,56,8,8"
                 Background="{StaticResource PlayerBarBackdropBrush}"
                 BorderBrush="#1FFFFFFF"
-                BorderThickness="1,0,0,0"
+                BorderThickness="1"
+                CornerRadius="8"
                 Opacity="0"
                 Visibility="Collapsed">
             <Border.RenderTransform>
-                <TranslateTransform x:Name="SidebarTranslation" X="340" />
+                <TranslateTransform x:Name="SidebarTranslation" X="360" />
             </Border.RenderTransform>
-            <Grid Padding="14,44,14,12" RowSpacing="8">
+            <Grid Padding="14,14,14,12" RowSpacing="8">
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto" />
                     <RowDefinition Height="Auto" />
@@ -865,16 +895,18 @@
 
         <Border x:Name="SessionPanel"
                 HorizontalAlignment="Right"
-                Width="340"
+                Width="360"
+                Margin="0,56,8,8"
                 Background="{StaticResource PlayerBarBackdropBrush}"
                 BorderBrush="#1FFFFFFF"
-                BorderThickness="1,0,0,0"
+                BorderThickness="1"
+                CornerRadius="8"
                 Opacity="0"
                 Visibility="Collapsed">
             <Border.RenderTransform>
-                <TranslateTransform x:Name="SessionPanelTranslation" X="340" />
+                <TranslateTransform x:Name="SessionPanelTranslation" X="360" />
             </Border.RenderTransform>
-            <Grid Padding="14,44,14,12" RowSpacing="8">
+            <Grid Padding="14,14,14,12" RowSpacing="8">
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto" />
                     <RowDefinition Height="Auto" />
@@ -927,7 +959,9 @@
                             <StackPanel Spacing="6">
                                 <Grid>
                                     <TextBlock x:Name="CustomSpeedLabel" Text="Custom Speed" FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" />
-                                    <Button x:Name="ResetSpeedButton" HorizontalAlignment="Right" Content="Reset" Click="OnResetSpeedClick" Padding="6,2" FontSize="10" Style="{ThemeResource SubtleButtonStyle}" />
+                                    <Button x:Name="ResetSpeedButton" HorizontalAlignment="Right" Click="OnResetSpeedClick" Width="28" Height="28" Padding="0" Style="{ThemeResource SubtleButtonStyle}">
+                                        <FontIcon Glyph="&#xE7A7;" FontSize="12" />
+                                    </Button>
                                 </Grid>
 
                                 <Slider x:Name="CustomSpeedSlider"
@@ -950,7 +984,7 @@
                                 </Grid>
                             </StackPanel>
                             <TextBlock x:Name="SessionRepeatTitle" Text="When a clip ends" FontSize="12" FontWeight="SemiBold" Foreground="#99FFFFFF" Margin="2,10,0,2" />
-                            <ComboBox x:Name="SessionRepeatCombo" HorizontalAlignment="Stretch" SelectionChanged="OnSessionRepeatChanged" />
+                            <ComboBox x:Name="SessionRepeatCombo" HorizontalAlignment="Stretch" MinWidth="0" SelectionChanged="OnSessionRepeatChanged" />
                             <TextBlock x:Name="SessionLoopTitle" Text="Loop a section" FontSize="12" FontWeight="SemiBold" Foreground="#99FFFFFF" Margin="2,10,0,2" />
                             <Grid ColumnSpacing="6">
                                 <Grid.ColumnDefinitions>
@@ -960,14 +994,21 @@
                                 </Grid.ColumnDefinitions>
                                 <Button x:Name="LoopSetAButton" Click="OnLoopSetAClick" HorizontalAlignment="Stretch" Padding="0,5" FontSize="12" Content="Set A" />
                                 <Button x:Name="LoopSetBButton" Grid.Column="1" Click="OnLoopSetBClick" HorizontalAlignment="Stretch" Padding="0,5" FontSize="12" Content="Set B" />
-                                <Button x:Name="LoopClearButton" Grid.Column="2" Click="OnLoopClearClick" Padding="10,5" FontSize="12" Style="{ThemeResource SubtleButtonStyle}" Content="Clear" />
+                                <Button x:Name="LoopClearButton" Grid.Column="2" Click="OnLoopClearClick" Width="32" Height="32" Padding="0" Style="{ThemeResource SubtleButtonStyle}">
+                                    <FontIcon Glyph="&#xE711;" FontSize="12" />
+                                </Button>
                             </Grid>
-                            <TextBlock x:Name="LoopStatusText" FontSize="12" Foreground="#99FFFFFF" Margin="2,0,0,0" />
+                            <TextBlock x:Name="LoopStatusText" FontSize="12" Foreground="#99FFFFFF" Margin="2,0,0,0" TextWrapping="Wrap" />
                         </StackPanel>
 
                         <!-- Video -->
                         <StackPanel x:Name="SessionVideoPanel" Spacing="6" Padding="0,6,0,12" Visibility="Collapsed">
-                            <TextBlock x:Name="SessionAdjustTitle" Text="Picture" FontSize="12" FontWeight="SemiBold" Foreground="#99FFFFFF" Margin="2,10,0,2" />
+                            <Grid Margin="2,10,0,2">
+                                <TextBlock x:Name="SessionAdjustTitle" Text="Picture" FontSize="12" FontWeight="SemiBold" Foreground="#99FFFFFF" VerticalAlignment="Center" />
+                                <Button x:Name="VideoResetButton" HorizontalAlignment="Right" Click="OnVideoResetClick" Width="28" Height="28" Padding="0" Style="{ThemeResource SubtleButtonStyle}">
+                                    <FontIcon Glyph="&#xE7A7;" FontSize="12" />
+                                </Button>
+                            </Grid>
                             <Grid ColumnSpacing="10">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="96" />
@@ -1019,11 +1060,14 @@
                                 <TextBlock x:Name="VideoHueSliderValue" Grid.Column="2" FontSize="12" Foreground="#99FFFFFF" VerticalAlignment="Center" TextAlignment="Right" />
                             </Grid>
                             <TextBlock x:Name="SessionAspectTitle" Text="Aspect ratio" FontSize="12" FontWeight="SemiBold" Foreground="#99FFFFFF" Margin="2,10,0,2" />
-                            <ComboBox x:Name="VideoAspectCombo" HorizontalAlignment="Stretch" SelectionChanged="OnVideoAspectChanged" />
-                            <Button x:Name="VideoResetButton" Click="OnVideoResetClick" Margin="0,8,0,0" Padding="12,5" FontSize="12" Content="Reset picture" />
-                            <Grid Margin="0,12,0,0">
-                                <TextBlock x:Name="VideoRememberLabel" Text="Remember for every clip" FontSize="12.5" Foreground="White" VerticalAlignment="Center" />
-                                <ToggleSwitch x:Name="VideoRememberToggle" HorizontalAlignment="Right" MinWidth="0" OnContent="" OffContent="" Toggled="OnSessionRememberToggled" />
+                            <ComboBox x:Name="VideoAspectCombo" HorizontalAlignment="Stretch" MinWidth="0" SelectionChanged="OnVideoAspectChanged" />
+                            <Grid Margin="0,12,0,0" ColumnSpacing="10">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock x:Name="VideoRememberLabel" Text="Remember for every clip" FontSize="12.5" Foreground="White" VerticalAlignment="Center" TextWrapping="Wrap" />
+                                <ToggleSwitch x:Name="VideoRememberToggle" Grid.Column="1" HorizontalAlignment="Right" MinWidth="0" OnContent="" OffContent="" Toggled="OnSessionRememberToggled" />
                             </Grid>
                         </StackPanel>
 
@@ -1033,7 +1077,7 @@
                                 <TextBlock x:Name="EqualizerTitle" Text="Equalizer" FontSize="12.5" FontWeight="SemiBold" Foreground="White" VerticalAlignment="Center" />
                                 <ToggleSwitch x:Name="EqualizerToggle" HorizontalAlignment="Right" MinWidth="0" OnContent="" OffContent="" Toggled="OnEqualizerToggled" />
                             </Grid>
-                            <ComboBox x:Name="EqualizerPresetCombo" HorizontalAlignment="Stretch" SelectionChanged="OnEqualizerPresetChanged" />
+                            <ComboBox x:Name="EqualizerPresetCombo" HorizontalAlignment="Stretch" MinWidth="0" SelectionChanged="OnEqualizerPresetChanged" />
                             <!-- Band sliders are built in code (10 bands) -->
                             <Grid x:Name="EqualizerBandsGrid" Height="150" Margin="0,6,0,0" ColumnSpacing="2" />
                             <Grid ColumnSpacing="10">
@@ -1057,9 +1101,13 @@
                                 <Slider x:Name="AudioDelaySlider" Grid.Column="1" Minimum="-2000" Maximum="2000" StepFrequency="50" Value="0" VerticalAlignment="Center" ValueChanged="OnSessionSliderChanged" IsThumbToolTipEnabled="False" />
                                 <TextBlock x:Name="AudioDelaySliderValue" Grid.Column="2" FontSize="12" Foreground="#99FFFFFF" VerticalAlignment="Center" TextAlignment="Right" />
                             </Grid>
-                            <Grid Margin="0,12,0,0">
-                                <TextBlock x:Name="AudioRememberLabel" Text="Remember for every clip" FontSize="12.5" Foreground="White" VerticalAlignment="Center" />
-                                <ToggleSwitch x:Name="AudioRememberToggle" HorizontalAlignment="Right" MinWidth="0" OnContent="" OffContent="" Toggled="OnSessionRememberToggled" />
+                            <Grid Margin="0,12,0,0" ColumnSpacing="10">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock x:Name="AudioRememberLabel" Text="Remember for every clip" FontSize="12.5" Foreground="White" VerticalAlignment="Center" TextWrapping="Wrap" />
+                                <ToggleSwitch x:Name="AudioRememberToggle" Grid.Column="1" HorizontalAlignment="Right" MinWidth="0" OnContent="" OffContent="" Toggled="OnSessionRememberToggled" />
                             </Grid>
                         </StackPanel>
 
@@ -1092,7 +1140,7 @@
                                     <ColumnDefinition Width="96" />
                                     <ColumnDefinition Width="*" />
                                 </Grid.ColumnDefinitions>
-                                <TextBlock x:Name="SubtitleColorLabel" Text="Color" FontSize="12" Foreground="#CCFFFFFF" VerticalAlignment="Center" />
+                                <TextBlock x:Name="SubtitleColorLabel" Text="Color" FontSize="12" Foreground="#CCFFFFFF" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
                                 <controls:ColorChooser x:Name="SubtitleColorChooser" Grid.Column="1" SwatchSize="20" SwatchSpacing="2" />
                             </Grid>
                             <Grid ColumnSpacing="10">
@@ -1100,15 +1148,15 @@
                                     <ColumnDefinition Width="96" />
                                     <ColumnDefinition Width="*" />
                                 </Grid.ColumnDefinitions>
-                                <TextBlock x:Name="SubtitleBackLabel" Text="Background" FontSize="12" Foreground="#CCFFFFFF" VerticalAlignment="Center" />
-                                <ComboBox x:Name="SubtitleBackCombo" Grid.Column="1" HorizontalAlignment="Stretch" SelectionChanged="OnSubtitleStyleChanged" />
+                                <TextBlock x:Name="SubtitleBackLabel" Text="Background" FontSize="12" Foreground="#CCFFFFFF" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                                <ComboBox x:Name="SubtitleBackCombo" Grid.Column="1" HorizontalAlignment="Stretch" MinWidth="0" SelectionChanged="OnSubtitleStyleChanged" />
                             </Grid>
                             <Grid ColumnSpacing="10">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="96" />
                                     <ColumnDefinition Width="*" />
                                 </Grid.ColumnDefinitions>
-                                <TextBlock x:Name="SubtitleBoldLabel" Text="Bold" FontSize="12" Foreground="#CCFFFFFF" VerticalAlignment="Center" />
+                                <TextBlock x:Name="SubtitleBoldLabel" Text="Bold" FontSize="12" Foreground="#CCFFFFFF" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
                                 <ToggleSwitch x:Name="SubtitleBoldToggle" Grid.Column="1" MinWidth="0" OnContent="" OffContent="" Toggled="OnSubtitleStyleToggled" />
                             </Grid>
                             <TextBlock x:Name="SubtitleStyleHint" Text="Style changes apply when the next clip starts" FontSize="11.5" Foreground="#80FFFFFF" TextWrapping="Wrap" Margin="2,4,0,0" />

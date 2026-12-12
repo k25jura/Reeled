@@ -39,20 +39,21 @@ internal sealed class EditorGpuCompositor : IDisposable
         public CanvasRenderTarget? Target;
         public int TargetWidth;
         public int TargetHeight;
-        public bool Opened;
-        public bool Failed;
-        public bool FrameDirty;
-        public bool HasFrame;
+        public volatile bool Opened;
+        public volatile bool Failed;
+        public volatile bool FrameDirty;
+        public volatile bool HasFrame;
         public TimeSpan LastRequestedTime = TimeSpan.MinValue;
         public long LastSeekTicks;
-        public bool SeekInFlight;
+        public volatile bool SeekInFlight;
         public TimeSpan? PendingSeek;
         public long LastUsedTick;
         public CanvasBitmap? FallbackFrame;
         public TimeSpan FallbackTime = TimeSpan.MinValue;
         public CancellationTokenSource? FallbackCts;
+        private readonly object slotLock = new();
         private readonly Action notifyFrame;
-        private bool disposed;
+        private volatile bool disposed;
 
         public VideoSlot(string path, Action notifyFrame)
         {
@@ -77,12 +78,21 @@ internal sealed class EditorGpuCompositor : IDisposable
         private void OnOpened(MediaPlayer sender, object args)
         {
             if (disposed) return;
-            Opened = true;
-            if (PendingSeek is { } target)
+            TimeSpan? target;
+            lock (slotLock)
             {
+                Opened = true;
+                target = PendingSeek;
                 PendingSeek = null;
-                ApplySeek(target);
             }
+            if (target is { } t && t > TimeSpan.FromMilliseconds(20))
+            {
+                // Seek first and let OnSeekCompleted/OnFrameAvailable trigger draw once the decoded frame is ready,
+                // avoiding a blocking UI-thread CopyFrameToVideoSurface stall while MF is still seeking.
+                ApplySeek(t);
+                return;
+            }
+            FrameDirty = true;
             notifyFrame();
         }
 
@@ -105,13 +115,18 @@ internal sealed class EditorGpuCompositor : IDisposable
         private void OnSeekCompleted(MediaPlaybackSession sender, object args)
         {
             if (disposed) return;
-            SeekInFlight = false;
-            FrameDirty = true;
-            if (PendingSeek is { } next && (next - LastRequestedTime).Duration() > TimeSpan.FromMilliseconds(8))
+            TimeSpan? next = null;
+            lock (slotLock)
             {
-                PendingSeek = null;
-                ApplySeek(next);
+                SeekInFlight = false;
+                FrameDirty = true;
+                if (PendingSeek is { } p && (p - LastRequestedTime).Duration() > TimeSpan.FromMilliseconds(8))
+                {
+                    next = p;
+                    PendingSeek = null;
+                }
             }
+            if (next is { } n) ApplySeek(n);
             notifyFrame();
         }
 
@@ -123,7 +138,7 @@ internal sealed class EditorGpuCompositor : IDisposable
 
             if (!Opened)
             {
-                PendingSeek = sourceTime;
+                lock (slotLock) PendingSeek = sourceTime;
                 return;
             }
 
@@ -216,7 +231,7 @@ internal sealed class EditorGpuCompositor : IDisposable
                 FrameDirty = Opened;
             }
 
-            if (Opened && (FrameDirty || !HasFrame))
+            if (Opened && !SeekInFlight && (FrameDirty || !HasFrame))
             {
                 try
                 {

@@ -7,14 +7,14 @@
 </p>
 
 <p align="center">
-  A local video player and library manager for gameplay clips on Windows.
+  A local video player, clip editor, and library manager for gameplay clips on Windows.
 </p>
 
 ---
 
-**Reeled** is a desktop player and organizer built for gameplay recordings (NVIDIA Shadowplay, OBS Studio, Medal, SteelSeries Moments, etc.). Instead of digging through folders or opening clips one-by-one in a generic video player, Reeled gives you a dedicated library to browse your recordings and a Direct3D11 player made for reviewing gameplay — with real-time timeline scrubbing, multi-audio track mixing, volume boost, and timestamp bookmarks.
+**Reeled** is a desktop player, clip editor, and organizer built for gameplay recordings (NVIDIA Shadowplay, OBS Studio, Medal, SteelSeries Moments, etc.). Instead of digging through folders or opening clips one-by-one in a generic video player, Reeled gives you a dedicated library to browse your recordings, a Direct3D11 player made for reviewing gameplay (with real-time timeline scrubbing, multi-audio track mixing, volume boost, and timestamp/range moments), and a built-in GPU-accelerated clip editor to trim, style, and export highlights without leaving the app.
 
-Built with unpackaged WinUI 3 (Windows App SDK), .NET 8, and LibVLC 3.0.
+Built with unpackaged WinUI 3 (Windows App SDK), .NET 8, LibVLC 3.0, and Win2D.
 
 <p align="center">
   <img src=".github/assets/screenshots/library.png" alt="The Reeled library: gameplay clips as cards with thumbnails, length and size" width="900">
@@ -70,10 +70,19 @@ Built with unpackaged WinUI 3 (Windows App SDK), .NET 8, and LibVLC 3.0.
 - **Right-click Menu**: Everything the player can do, one right-click away.
 - **Background Music**: Spotify or any other app's music pauses while a clip plays and starts again when you're done (can be turned off).
 
+### Clip Editor
+- **Multi-track Timeline**: Trim, split, layer, and reorder video, image, audio, and text clips with snapping, timeline zoom/fit, and full undo/redo.
+- **GPU Live Preview**: Real-time Direct2D/Direct3D compositing via Win2D paired with Windows `AudioGraph` playback for smooth scrubbing without waiting on preview transcodes.
+- **Keyframes & Transform**: Animate position, scale, rotation, opacity, and effect parameters over time.
+- **Visual Effects & Color Grading**: Horizontal mirror, invert, pixelate, RGB split, fisheye (with optional bounds expansion), vignette, sepia, sharpen, and color grading presets.
+- **Captions & Typography**: Styled text layers with installed font search, alignment, letter/line spacing, solid or multi-stop gradient fills, stroke, background, and customizable drop shadow.
+- **Speed & Audio**: Adjust clip playback speed with optional frame blending and pitch preservation, plus audio gain, mute, and filters.
+- **Projects & Export**: Save and reopen `.reeled` projects, export with FFmpeg (quality, bitrate, target file size, and hardware encoders), or send straight to Share.
+
 ### Moments & Bookmarks
-- **Mark Highlights**: Press `B` during playback to mark a moment at the current timestamp.
-- **Timeline Markers**: Bookmarked moments appear directly as tick markers on the seek bar.
-- **Moments Drawer**: Open the slide-out drawer to review marks, rename descriptions, or jump between timestamps.
+- **Point & Range Moments**: Press `B` during playback to mark a single timestamp or a start-to-end range directly on the timeline, with color labels and optional notes.
+- **Timeline Markers**: Bookmarked points and ranges appear directly as color-coded markers on the seek bar.
+- **Moments Flyout**: Review saved moments, edit titles/ranges/colors, or jump straight to any highlight.
 
 ---
 
@@ -129,16 +138,35 @@ Built with unpackaged WinUI 3 (Windows App SDK), .NET 8, and LibVLC 3.0.
 | `Delete` | Move the clip under the cursor to the Recycle Bin (asks first) |
 | `Middle Click` (clips) | Autoscroll |
 
+**Clip Editor**
+
+| Input | Action |
+| --- | --- |
+| `Space` | Play / Pause |
+| `Ctrl + Left` / `Right Arrow` | Step one frame backward / forward |
+| `Home` / `End` | Jump to start / end of timeline |
+| `C` | Split selected clip at playhead |
+| `Delete` | Remove selected clip |
+| `M` | Toggle mute on selected clip |
+| `Ctrl + T` | Precise trim dialog |
+| `Ctrl + L` | Link / unlink selected video and audio |
+| `Ctrl + Z` / `Ctrl + Shift + Z` | Undo / Redo |
+| `Ctrl + O` | Import media into timeline |
+| `Ctrl + S` / `Ctrl + Shift + S` | Save / Save As project |
+| `Ctrl + B` | Toggle project & export panel |
+| `F` / `Escape` | Toggle / exit preview fullscreen |
+
 ---
 
 ## Tech Stack
 
-- **UI Framework**: WinUI 3 (Windows App SDK 2.4) unpackaged
+- **UI Framework**: WinUI 3 (Windows App SDK) unpackaged
 - **Runtime**: .NET 8 (`net8.0-windows10.0.26100.0`)
 - **Architecture**: MVVM via `CommunityToolkit.Mvvm` with dependency injection
-- **Video Engine**: `LibVLCSharp.WinUI` and native VideoLAN LibVLC 3.0 (Direct3D11 SwapChainPanel)
+- **Video Player**: `LibVLCSharp.WinUI` and native VideoLAN LibVLC 3.0 (Direct3D11 SwapChainPanel)
+- **Clip Editor**: Win2D (`Microsoft.Graphics.Win2D`) GPU compositor, Windows `AudioGraph` audio engine, and FFmpeg (`FFMpegCore`) for rendering and export
 - **Thumbnails**: Windows Shell `StorageItemThumbnail` with persistent disk caching
-- **Storage**: JSON storage for user settings, watched folders, and clip metadata
+- **Storage**: JSON storage for user settings, watched folders, clip metadata, and `.reeled` editor projects
 
 ---
 

@@ -432,7 +432,7 @@ public sealed partial class ClipEditorWindow : Window
         if (SelectedMotionTarget() is { } motion) ToggleKeyframe(motion);
     }
 
-    private void ExportClick(object sender, RoutedEventArgs e) => ShowSettingsPanel(true, 1);
+    private void ExportClick(object sender, RoutedEventArgs e) => ShowSettingsPanel(!settingsOpen || settingsPage != 1, 1);
 
     private static string TimeLabel(TimeSpan time)
     {

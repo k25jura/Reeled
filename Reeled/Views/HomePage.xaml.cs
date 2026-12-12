@@ -147,6 +147,16 @@ public sealed partial class HomePage : Page
             {
                 UpdateSortButtonUI();
                 UpdateListSortIndicators();
+                if (ViewModel.DateGrouping != DateGroupingMode.None)
+                {
+                    RebindGroupedSource();
+                }
+                else if (IsListMode && ClipsListView != null)
+                {
+                    // Rebinding discards stale ItemsStackPanel virtualization anchors/extents after ReplaceRange
+                    ClipsListView.ItemsSource = null;
+                    ClipsListView.ItemsSource = ViewModel.FilteredClips;
+                }
                 ScrollClipsToTop();
                 PlayContentEnter();
             }
@@ -557,6 +567,7 @@ public sealed partial class HomePage : Page
         UpdateNavButtonState(HomeNavButton, HomeSelectedBg, HomeNavIcon, HomeNavText, ViewModel.IsHomeSelected, animate);
         UpdateNavButtonState(FavoritesNavButton, FavoritesSelectedBg, FavoritesNavIcon, FavoritesNavText, ViewModel.IsFavoritesSelected, animate);
         UpdateNavButtonState(SavedMomentsNavButton, SavedMomentsSelectedBg, SavedMomentsNavIcon, SavedMomentsNavText, ViewModel.IsSavedMomentsSelected, animate);
+        UpdateNavButtonState(EditorNavButton, null, EditorNavIcon, EditorNavText, isSelected: false, animate: false);
         UpdateNavButtonState(SharedNavButton, SharedSelectedBg, SharedNavIcon, SharedNavText, ViewModel.IsSharedSelected, animate);
     }
 
@@ -1327,6 +1338,7 @@ public sealed partial class HomePage : Page
             SidebarTranslate.X = targetSidebarX;
             MainContentTranslate.X = 0.0;
             HeaderToolbarTranslate.X = 0.0;
+            HeaderSearchTranslate.X = 0.0;
             SidebarContentBorder.Opacity = 1.0;
             if (ShowSidebarContainer != null)
             {
@@ -1346,6 +1358,7 @@ public sealed partial class HomePage : Page
         double toolbarFrom = right ? HeaderToolbarTranslate.X + (targetSpacer - oldSpacer) : -contentFrom;
         MainContentTranslate.X = contentFrom;
         HeaderToolbarTranslate.X = toolbarFrom;
+        HeaderSearchTranslate.X = toolbarFrom;
         SidebarTranslate.X = fromSidebarX;
 
         double duration = isOpen ? Helpers.Motion.Long + 60 : Helpers.Motion.Long;
@@ -1353,6 +1366,7 @@ public sealed partial class HomePage : Page
         sb.Children.Add(Helpers.Motion.Spline(SidebarTranslate, "X", targetSidebarX, duration));
         sb.Children.Add(Helpers.Motion.Spline(MainContentTranslate, "X", 0.0, duration));
         sb.Children.Add(Helpers.Motion.Spline(HeaderToolbarTranslate, "X", 0.0, duration));
+        sb.Children.Add(Helpers.Motion.Spline(HeaderSearchTranslate, "X", 0.0, duration));
         // The sidebar's contents settle a moment after the panel, so it reads as one soft motion
         sb.Children.Add(isOpen
             ? Helpers.Motion.Spline(SidebarContentBorder, "Opacity", 1.0, duration, from: 0.4)
@@ -1375,6 +1389,7 @@ public sealed partial class HomePage : Page
             SidebarTranslate.X = targetSidebarX;
             MainContentTranslate.X = 0.0;
             HeaderToolbarTranslate.X = 0.0;
+            HeaderSearchTranslate.X = 0.0;
             SidebarContentBorder.Opacity = 1.0;
             // The content has settled where it will stay: the tab strip knows where the title bar drags
             UpdateLibraryTitleBar();
@@ -1623,7 +1638,7 @@ public sealed partial class HomePage : Page
                 break;
             case 5:
                 label = loc?["Sort_FileSize"] ?? "Size (largest)";
-                glyph = "\uE74C";
+                glyph = "\uEDA2";
                 break;
             case 6:
                 label = loc?["Sort_DurationShortest"] ?? "Duration (shortest)";
@@ -1631,7 +1646,7 @@ public sealed partial class HomePage : Page
                 break;
             case 7:
                 label = loc?["Sort_FileSizeSmallest"] ?? "Size (smallest)";
-                glyph = "\uE74C";
+                glyph = "\uEDA2";
                 break;
             default:
                 label = loc?["Sort_NewestDate"] ?? "Newest Date";
@@ -1641,6 +1656,17 @@ public sealed partial class HomePage : Page
 
         if (CurrentSortText != null) CurrentSortText.Text = label;
         if (CurrentSortIcon != null) CurrentSortIcon.Glyph = glyph;
+        if (SortOptionsButton != null) ToolTipService.SetToolTip(SortOptionsButton, label);
+
+        int active = ViewModel.SortIndex;
+        if (SortNewestItem != null) SortNewestItem.IsChecked = active == 0;
+        if (SortOldestItem != null) SortOldestItem.IsChecked = active == 1;
+        if (SortNameAZItem != null) SortNameAZItem.IsChecked = active == 2;
+        if (SortNameZAItem != null) SortNameZAItem.IsChecked = active == 3;
+        if (SortDurationItem != null) SortDurationItem.IsChecked = active == 4;
+        if (SortFileSizeItem != null) SortFileSizeItem.IsChecked = active == 5;
+        if (SortDurationShortestItem != null) SortDurationShortestItem.IsChecked = active == 6;
+        if (SortFileSizeSmallestItem != null) SortFileSizeSmallestItem.IsChecked = active == 7;
     }
 
     private void OnSortMenuItemClick(object sender, RoutedEventArgs e)
@@ -1687,13 +1713,16 @@ public sealed partial class HomePage : Page
             presenterStyle.Setters.Add(new Setter(Control.BackgroundProperty, Helpers.Backdrop.Create(menuTint, Helpers.Backdrop.Surface.Flyout)));
             menuFlyout.MenuFlyoutPresenterStyle = presenterStyle;
 
-            foreach (var item in menuFlyout.Items)
-            {
-                if (item is FrameworkElement fe)
-                {
-                    fe.RequestedTheme = currentTheme;
-                }
-            }
+            ApplyMenuItemsTheme(menuFlyout.Items, currentTheme);
+        }
+    }
+
+    private static void ApplyMenuItemsTheme(IList<MenuFlyoutItemBase> items, ElementTheme theme)
+    {
+        foreach (var item in items)
+        {
+            if (item is FrameworkElement fe) fe.RequestedTheme = theme;
+            if (item is MenuFlyoutSubItem sub) ApplyMenuItemsTheme(sub.Items, theme);
         }
     }
 
@@ -1705,11 +1734,11 @@ public sealed partial class HomePage : Page
         if (sender is MenuFlyout menuFlyout)
         {
             var currentTheme = this.ActualTheme != ElementTheme.Default ? this.ActualTheme : App.CurrentTheme;
+            ApplyMenuItemsTheme(menuFlyout.Items, currentTheme);
             foreach (var item in menuFlyout.Items)
             {
                 if (item is FrameworkElement fe)
                 {
-                    fe.RequestedTheme = currentTheme;
                     var parent = VisualTreeHelper.GetParent(fe);
                     while (parent != null)
                     {
@@ -1748,7 +1777,7 @@ public sealed partial class HomePage : Page
 
     private void OnViewDensityItemClick(object sender, RoutedEventArgs e)
     {
-        if (sender is ToggleMenuFlyoutItem item && item.Tag is string tagStr && int.TryParse(tagStr, out int densityVal))
+        if (sender is MenuFlyoutItem item && item.Tag is string tagStr && int.TryParse(tagStr, out int densityVal))
         {
             ViewModel.ViewDensity = (ViewDensityMode)densityVal;
             UpdateViewOptionsMenuUI();
@@ -1760,7 +1789,7 @@ public sealed partial class HomePage : Page
 
     private void OnViewGroupingItemClick(object sender, RoutedEventArgs e)
     {
-        if (sender is ToggleMenuFlyoutItem item && item.Tag is string tagStr && int.TryParse(tagStr, out int groupingVal))
+        if (sender is MenuFlyoutItem item && item.Tag is string tagStr && int.TryParse(tagStr, out int groupingVal))
         {
             ViewModel.DateGrouping = (DateGroupingMode)groupingVal;
             UpdateGridItemsSource();
@@ -1880,7 +1909,11 @@ public sealed partial class HomePage : Page
         }
         if (card.FindName("MetadataRow") is UIElement mr)
         {
-            mr.Opacity = hoverOnly ? 0.0 : 0.85;
+            mr.Opacity = hoverOnly ? 0.0 : 0.88;
+        }
+        if (card.FindName("BottomScrim") is UIElement scrim)
+        {
+            scrim.Opacity = hoverOnly ? 0.55 : 1.0;
         }
     }
 
@@ -2248,23 +2281,18 @@ public sealed partial class HomePage : Page
         double currentScaleX = scale?.ScaleX ?? (isHovered ? 1.0 : 1.02);
         double currentScaleY = scale?.ScaleY ?? (isHovered ? 1.0 : 1.02);
 
-        // Favorite button: revealed on hover, stays for favorites
-        if (card.FindName("FavoriteHost") is UIElement favoriteHost && card.DataContext is GameClip hoveredClip)
-        {
-            var favSb = new Storyboard();
-            var favFade = new DoubleAnimation { To = isHovered || hoveredClip.IsFavorite ? 1.0 : 0.0, Duration = duration, EasingFunction = activeEase };
-            Storyboard.SetTarget(favFade, favoriteHost);
-            Storyboard.SetTargetProperty(favFade, "Opacity");
-            favSb.Children.Add(favFade);
-            Helpers.Motion.Begin(favSb);
-        }
+        var favoriteHost = card.FindName("FavoriteHost") as UIElement;
+        double currentFavOpacity = favoriteHost?.Opacity ?? 0.0;
+
+        var bottomScrim = card.FindName("BottomScrim") as UIElement;
+        double currentScrimOpacity = bottomScrim?.Opacity ?? 1.0;
 
         var playOverlay = card.FindName("PlayOverlay") as UIElement;
         double currentPlayOpacity = playOverlay?.Opacity ?? (isHovered ? 0.0 : 1.0);
 
         var playOverlayScale = card.FindName("PlayOverlayScale") as ScaleTransform;
-        double currentPlayScaleX = playOverlayScale?.ScaleX ?? (isHovered ? 0.8 : 1.0);
-        double currentPlayScaleY = playOverlayScale?.ScaleY ?? (isHovered ? 0.8 : 1.0);
+        double currentPlayScaleX = playOverlayScale?.ScaleX ?? (isHovered ? 0.86 : 1.0);
+        double currentPlayScaleY = playOverlayScale?.ScaleY ?? (isHovered ? 0.86 : 1.0);
 
         if (card.Tag is Storyboard oldSb)
         {
@@ -2273,6 +2301,21 @@ public sealed partial class HomePage : Page
         }
 
         var sb = new Storyboard();
+
+        // Favorite button: revealed on hover, stays visible for favorites (part of main storyboard so rapid scrubs cancel cleanly)
+        if (favoriteHost != null && card.DataContext is GameClip hoveredClip)
+        {
+            var favFade = new DoubleAnimation
+            {
+                From = currentFavOpacity,
+                To = isHovered || hoveredClip.IsFavorite ? 1.0 : 0.0,
+                Duration = duration,
+                EasingFunction = activeEase
+            };
+            Storyboard.SetTarget(favFade, favoriteHost);
+            Storyboard.SetTargetProperty(favFade, "Opacity");
+            sb.Children.Add(favFade);
+        }
 
         // 2. Accent Border
         if (highlightBorder != null)
@@ -2333,14 +2376,14 @@ public sealed partial class HomePage : Page
                 var animScaleX = new DoubleAnimation
                 {
                     From = currentPlayScaleX,
-                    To = isHovered ? 1.0 : 0.8,
+                    To = isHovered ? 1.0 : 0.86,
                     Duration = duration,
                     EasingFunction = activeEase
                 };
                 var animScaleY = new DoubleAnimation
                 {
                     From = currentPlayScaleY,
-                    To = isHovered ? 1.0 : 0.8,
+                    To = isHovered ? 1.0 : 0.86,
                     Duration = duration,
                     EasingFunction = activeEase
                 };
@@ -2387,7 +2430,7 @@ public sealed partial class HomePage : Page
 
         if (metadataRow != null)
         {
-            double targetOpacity = isHovered ? 1.0 : (hoverOnly ? 0.0 : 0.85);
+            double targetOpacity = isHovered ? 1.0 : (hoverOnly ? 0.0 : 0.88);
             var animMetaOpacity = new DoubleAnimation
             {
                 From = currentMetaOpacity,
@@ -2398,6 +2441,21 @@ public sealed partial class HomePage : Page
             sb.Children.Add(animMetaOpacity);
             Storyboard.SetTarget(animMetaOpacity, metadataRow);
             Storyboard.SetTargetProperty(animMetaOpacity, "Opacity");
+        }
+
+        if (bottomScrim != null)
+        {
+            double targetScrimOpacity = isHovered ? 1.0 : (hoverOnly ? 0.55 : 1.0);
+            var animScrim = new DoubleAnimation
+            {
+                From = currentScrimOpacity,
+                To = targetScrimOpacity,
+                Duration = duration,
+                EasingFunction = activeEase
+            };
+            sb.Children.Add(animScrim);
+            Storyboard.SetTarget(animScrim, bottomScrim);
+            Storyboard.SetTargetProperty(animScrim, "Opacity");
         }
 
         if (sb.Children.Count > 0)
@@ -2638,12 +2696,33 @@ public sealed partial class HomePage : Page
     {
         // A tab that is being shown holds its own scroll position (see BeginScrollRestore)
         if (ClipsGridView == null || ScrollRestoreActive) return;
-        ActiveScrollViewer()?.ChangeView(null, 0.0, null, disableAnimation: true);
+        var sv = ActiveScrollViewer();
+        sv?.ChangeView(null, 0.0, null, disableAnimation: true);
+        if (IsListMode && ClipsListView != null && ViewModel.FilteredClips.Count > 0)
+        {
+            ClipsListView.ScrollIntoView(ViewModel.FilteredClips[0], ScrollIntoViewAlignment.Leading);
+        }
+
+        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Normal, () =>
+        {
+            if (ClipsGridView == null || ScrollRestoreActive) return;
+            var s = ActiveScrollViewer();
+            if (s != null && s.VerticalOffset > 0.5)
+            {
+                s.UpdateLayout();
+                s.ChangeView(null, 0.0, null, disableAnimation: true);
+            }
+        });
 
         DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
         {
             if (ClipsGridView == null || ScrollRestoreActive) return;
-            ActiveScrollViewer()?.ChangeView(null, 0.0, null, disableAnimation: true);
+            var s = ActiveScrollViewer();
+            if (s != null && s.VerticalOffset > 0.5)
+            {
+                s.UpdateLayout();
+                s.ChangeView(null, 0.0, null, disableAnimation: true);
+            }
         });
     }
 
@@ -3131,7 +3210,7 @@ public sealed partial class HomePage : Page
         if (node.IsWatchRoot)
         {
             flyout.Items.Add(new MenuFlyoutSeparator());
-            Item("FolderMenu_Remove", "\uE74D", () => _ = ViewModel.RemoveDirectoryAsync(node));
+            Item("FolderMenu_Remove", "\uECC9", () => _ = ViewModel.RemoveDirectoryAsync(node));
         }
 
         flyout.ShowAt(row, e.GetPosition(row));
@@ -3400,17 +3479,24 @@ public sealed partial class HomePage : Page
 
     private void OnClipCardPointerPressed(object sender, PointerRoutedEventArgs e)
     {
-        if (sender is UIElement el)
+        if (sender is FrameworkElement card)
         {
-            AnimateElementScale(el, 0.98, 80);
+            if (card.Tag is Storyboard oldSb)
+            {
+                oldSb.Stop();
+                card.Tag = null;
+            }
+            AnimateElementScale(card, IsReduceMotionEnabled() ? 1.0 : 0.985, 80);
         }
     }
 
     private void OnClipCardPointerReleased(object sender, PointerRoutedEventArgs e)
     {
-        if (sender is UIElement el)
+        if (sender is FrameworkElement card)
         {
-            AnimateElementScale(el, 1.0, 160);
+            bool stillHovered = card.DataContext is GameClip c && ReferenceEquals(_hoveredClip, c);
+            double target = (stillHovered && !IsReduceMotionEnabled()) ? 1.02 : 1.0;
+            AnimateElementScale(card, target, 160);
         }
     }
 
@@ -3820,7 +3906,7 @@ public sealed partial class HomePage : Page
             flyout.Items.Add(playItem);
 
             var shareItem = new MenuFlyoutItem { Text = loc?["ContextMenu_Share"] ?? "Share…", Icon = new FontIcon { Glyph = "" } };
-            var editItem = new MenuFlyoutItem { Text = loc?["Clip_Edit"], Icon = new FontIcon { Glyph = "\uE70F" } };
+            var editItem = new MenuFlyoutItem { Text = loc?["Clip_Edit"], Icon = new FontIcon { Glyph = "\uE8B2" } };
             editItem.Click += (s, args) => Helpers.EditorLauncher.Open(clip);
             flyout.Items.Add(editItem);
             shareItem.Click += async (s, args) => await Helpers.ShareUi.ShowAsync(clip, XamlRoot, DialogTheme,
@@ -3872,7 +3958,8 @@ public sealed partial class HomePage : Page
             var renameInAppItem = new MenuFlyoutItem 
             { 
                 Text = loc?["ContextMenu_RenameInApp"] ?? "Rename in App", 
-                Icon = new FontIcon { Glyph = "\uE8AC" } 
+                Icon = new FontIcon { Glyph = "\uE70F" },
+                KeyboardAcceleratorTextOverride = "F2"
             };
             renameInAppItem.Click += async (s, args) => await ShowLocalRenameDialogAsync(clip);
             flyout.Items.Add(renameInAppItem);
@@ -3881,7 +3968,7 @@ public sealed partial class HomePage : Page
             var renameDiskItem = new MenuFlyoutItem 
             { 
                 Text = loc?["ContextMenu_RenameDisk"] ?? "Rename File on Disk", 
-                Icon = new FontIcon { Glyph = "\uE8A7" } 
+                Icon = new FontIcon { Glyph = "\uE8AC" } 
             };
             renameDiskItem.Click += async (s, args) => await ShowRenameDialogAsync(clip);
             flyout.Items.Add(renameDiskItem);
@@ -3912,7 +3999,12 @@ public sealed partial class HomePage : Page
             flyout.Items.Add(new MenuFlyoutSeparator());
 
             // Section 4: Destructive
-            var deleteItem = new MenuFlyoutItem { Text = loc?["ContextMenu_DeleteRecycle"] ?? "Delete to Recycle Bin", Icon = new FontIcon { Glyph = "\uE74D" } };
+            var deleteItem = new MenuFlyoutItem
+            {
+                Text = loc?["ContextMenu_DeleteRecycle"] ?? "Delete to Recycle Bin",
+                Icon = new FontIcon { Glyph = "\uE74D" },
+                KeyboardAcceleratorTextOverride = "Del"
+            };
             deleteItem.Click += async (s, args) => await ShowDeleteConfirmDialogAsync(clip);
             flyout.Items.Add(deleteItem);
 
@@ -3924,21 +4016,7 @@ public sealed partial class HomePage : Page
     private Brush GetThemeResourceBrush(string resourceKey)
     {
         var activeTheme = this.ActualTheme != ElementTheme.Default ? this.ActualTheme : App.CurrentTheme;
-        string themeKey = activeTheme == ElementTheme.Light ? "Light" : "Dark";
-        foreach (var md in Application.Current.Resources.MergedDictionaries)
-        {
-            if (md.ThemeDictionaries.TryGetValue(themeKey, out var dict) && dict is ResourceDictionary rd && rd.TryGetValue(resourceKey, out var val) && val is Brush b)
-            {
-                return b;
-            }
-        }
-
-        if (Application.Current.Resources.TryGetValue(resourceKey, out var fallback) && fallback is Brush fallbackBrush)
-        {
-            return fallbackBrush;
-        }
-
-        return new SolidColorBrush(Microsoft.UI.Colors.Gray);
+        return Helpers.ThemeBrushes.Get(resourceKey, activeTheme);
     }
 
     private async System.Threading.Tasks.Task ShowClipInfoDialogAsync(GameClip clip)
@@ -4100,7 +4178,11 @@ public sealed partial class HomePage : Page
             PlaceholderText = loc?["Dialog_RenameInApp_Placeholder"] ?? "Enter custom clip title...",
             RequestedTheme = currentTheme
         };
-        textBox.Loaded += (s, e) => textBox.SelectAll();
+        textBox.Loaded += (s, e) =>
+        {
+            textBox.Focus(FocusState.Programmatic);
+            textBox.SelectAll();
+        };
         panel.Children.Add(textBox);
 
         var dialog = new ContentDialog
@@ -4136,7 +4218,11 @@ public sealed partial class HomePage : Page
             Text = System.IO.Path.GetFileNameWithoutExtension(clip.FileName),
             RequestedTheme = currentTheme
         };
-        textBox.Loaded += (s, e) => textBox.SelectAll();
+        textBox.Loaded += (s, e) =>
+        {
+            textBox.Focus(FocusState.Programmatic);
+            textBox.SelectAll();
+        };
 
         var errorText = new TextBlock
         {
@@ -4155,7 +4241,7 @@ public sealed partial class HomePage : Page
         {
             XamlRoot = this.XamlRoot,
             RequestedTheme = currentTheme,
-            Title = loc?["Dialog_Rename_Title"] ?? "Rename Clip",
+            Title = loc?["ContextMenu_RenameDisk"] ?? loc?["Dialog_Rename_Title"] ?? "Rename File on Disk",
             Content = panel,
             PrimaryButtonText = loc?["Dialog_Rename_Confirm"] ?? "Rename",
             CloseButtonText = loc?["Dialog_Rename_Cancel"] ?? "Cancel",
@@ -4166,18 +4252,8 @@ public sealed partial class HomePage : Page
         dialog.PrimaryButtonClick += (s, args) =>
         {
             string newName = textBox.Text.Trim();
-            if (string.IsNullOrWhiteSpace(newName))
-            {
-                args.Cancel = true;
-                return;
-            }
-
-            string? error = null;
-            if (newName.IndexOfAny(System.IO.Path.GetInvalidFileNameChars()) >= 0)
-            {
-                error = loc?["Dialog_Rename_InvalidChars"] ?? "A file name can't contain any of these characters: \\ / : * ? \" < > |";
-            }
-            else if (!ViewModel.RenameClipInternal(clip, newName))
+            string? error = NameProblem(newName);
+            if (error == null && !ViewModel.RenameClipInternal(clip, newName))
             {
                 error = loc?["Dialog_Rename_Failed"] ?? "Couldn't rename the file.";
             }

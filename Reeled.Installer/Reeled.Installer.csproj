@@ -33,7 +33,10 @@
 
   <ItemGroup>
     <Content Include="Assets\AppIcon.ico" />
-    <Content Include="Assets\reeled.png" />
+    <Content Include="Assets\light-banner.svg" />
+    <Content Include="Assets\dark-banner.svg" />
+    <Content Include="Assets\author-light.png" />
+    <Content Include="Assets\author-dark.png" />
     <Content Include="Assets\Fonts\DidactGothic-Regular.ttf" />
     <Content Include="Localization\*.json">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>

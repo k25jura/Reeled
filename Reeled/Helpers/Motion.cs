@@ -361,6 +361,73 @@ public static class Motion
     }
 
     /// <summary>
+    /// Horizontal twin of <see cref="Reveal"/>: opens horizontal space from 0 to measured width while fading
+    /// and sliding in slightly from the left, or fades out and collapses width to 0 when hiding.
+    /// Put the element in a zero-spacing horizontal StackPanel and give it Padding (not Margin) for the gap.
+    /// </summary>
+    public static void RevealHorizontal(FrameworkElement element, bool show, Action? completed = null)
+    {
+        var translate = element.RenderTransform as Microsoft.UI.Xaml.Media.TranslateTransform;
+        if (translate == null)
+        {
+            translate = new Microsoft.UI.Xaml.Media.TranslateTransform();
+            element.RenderTransform = translate;
+        }
+
+        if (IsReduced)
+        {
+            element.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+            element.Width = double.NaN;
+            element.Opacity = show ? 1 : 0;
+            translate.X = 0;
+            completed?.Invoke();
+            return;
+        }
+
+        var sb = new Storyboard();
+        var token = new object();
+        RevealTokens.Remove(element);
+        RevealTokens.Add(element, token);
+
+        void Finish(bool shown)
+        {
+            if (!RevealTokens.TryGetValue(element, out var current) || !ReferenceEquals(current, token)) return;
+            if (!shown) element.Visibility = Visibility.Collapsed;
+            sb.Stop();
+            element.Width = double.NaN;
+            element.Opacity = shown ? 1 : 0;
+            translate.X = 0;
+            completed?.Invoke();
+        }
+
+        if (show)
+        {
+            element.Visibility = Visibility.Visible;
+            double start = element.ActualWidth > 0 && element.Opacity > 0 ? element.ActualWidth : 0;
+            double height = element.ActualHeight > 0 ? element.ActualHeight
+                : (element.Parent as FrameworkElement)?.ActualHeight ?? 48;
+            element.Width = double.NaN;
+            element.Measure(new Windows.Foundation.Size(double.PositiveInfinity, height));
+            double target = Math.Max(0, element.DesiredSize.Width - element.Margin.Left - element.Margin.Right);
+            element.Width = start;
+
+            sb.Children.Add(Spline(element, "Width", target, Long, from: start, dependent: true));
+            sb.Children.Add(Spline(element, "Opacity", 1, Medium, from: element.Opacity, delayMs: 80));
+            sb.Children.Add(Spline(translate, "X", 0, Medium, from: -8, delayMs: 80));
+            sb.Completed += (s, e) => Finish(true);
+        }
+        else
+        {
+            double start = element.ActualWidth;
+            sb.Children.Add(Spline(element, "Opacity", 0, 150, accelerate: true));
+            sb.Children.Add(Spline(translate, "X", -6, 150, accelerate: true));
+            sb.Children.Add(Spline(element, "Width", 0, Medium, from: start, delayMs: 100, dependent: true));
+            sb.Completed += (s, e) => Finish(false);
+        }
+        sb.Begin();
+    }
+
+    /// <summary>
     /// Scrolls <paramref name="sv"/> in lockstep with a running show-reveal: each frame the offset is the
     /// start-to-final distance scaled by how far the height animation has got, so the opening block and the
     /// scroll read as one motion. The final offset is only as far as needed to show the block with a bottom

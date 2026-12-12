@@ -111,8 +111,8 @@ public sealed partial class HomePage
         if (grid.ColumnDefinitions.Count < 6) return;
         grid.ColumnDefinitions[2].Width = new GridLength(_listCompact ? 0 : 180);
         grid.ColumnDefinitions[3].Width = new GridLength(_listCompact ? 0 : 150);
-        // Collapsed columns shouldn't leave their spacing behind
-        grid.ColumnSpacing = 14;
+        // Reduce spacing in compact mode so collapsed middle columns don't leave a large gap
+        grid.ColumnSpacing = _listCompact ? 8 : 14;
     }
 
     private void ApplyRowColumns(Grid row)

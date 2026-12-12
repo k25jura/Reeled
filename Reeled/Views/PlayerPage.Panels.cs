@@ -18,7 +18,8 @@ namespace Reeled.Views;
 /// </summary>
 public sealed partial class PlayerPage
 {
-    private const int SidePanelWidth = 340;
+    private const int SidePanelWidth = 360;
+    private double SidePanelQueueSpacerWidth => _isFullscreenLayout ? SidePanelWidth : SidePanelWidth + 8;
     private const int MomentsTabList = 0;
     private const int MomentsTabMark = 1;
     private const int TracksTabVideo = 0, TracksTabAudio = 1, TracksTabSubtitles = 2;
@@ -28,7 +29,19 @@ public sealed partial class PlayerPage
     private bool _tracksTabChosen;
     private bool _isPickingOnTimeline;
     private bool _syncingSession = true; // until the page has finished loading its XAML
-    private readonly Dictionary<FrameworkElement, Storyboard> _panelStoryboards = new();
+    private sealed class SidePanelAnimState
+    {
+        public double Progress;
+        public double From;
+        public double Target;
+        public long StartTicks;
+        public double DurationMs;
+        public bool Animating;
+    }
+
+    private readonly SidePanelAnimState _queuePanelAnim = new();
+    private readonly SidePanelAnimState _sessionPanelAnim = new();
+    private bool _sidePanelLoopRunning;
     private readonly List<Slider> _eqBandSliders = new();
 
     private static Services.ILocalStorageService Storage => App.GetService<Services.ILocalStorageService>();
@@ -83,7 +96,8 @@ public sealed partial class PlayerPage
         SessionLoopTitle.Text = loc["Player_Session_Loop"];
         LoopSetAButton.Content = loc["Player_Session_LoopA"];
         LoopSetBButton.Content = loc["Player_Session_LoopB"];
-        LoopClearButton.Content = loc["Player_Session_LoopClear"];
+        ToolTipService.SetToolTip(LoopClearButton, loc["Player_Session_LoopClear"]);
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(LoopClearButton, loc["Player_Session_LoopClear"]);
         SessionAdjustTitle.Text = loc["Player_Session_Picture"];
         VideoBrightnessLabel.Text = loc["Player_Session_Brightness"];
         VideoContrastLabel.Text = loc["Player_Session_Contrast"];
@@ -91,7 +105,8 @@ public sealed partial class PlayerPage
         VideoGammaLabel.Text = loc["Player_Session_Gamma"];
         VideoHueLabel.Text = loc["Player_Session_Hue"];
         SessionAspectTitle.Text = loc["Player_Session_Aspect"];
-        VideoResetButton.Content = loc["Player_Session_ResetPicture"];
+        ToolTipService.SetToolTip(VideoResetButton, loc["Player_Session_ResetPicture"]);
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(VideoResetButton, loc["Player_Session_ResetPicture"]);
         VideoRememberLabel.Text = loc["Player_Session_Remember"];
         EqualizerTitle.Text = loc["Player_Session_Equalizer"];
         EqualizerPreampLabel.Text = loc["Player_Session_Preamp"];
@@ -118,51 +133,129 @@ public sealed partial class PlayerPage
     // Side panels
     // ---------------------------------------------------------------------------------------------
 
-    /// <summary>Slides a right-hand panel in or out; the bottom bar makes room for it.</summary>
+    /// <summary>Slides a right-hand panel in or out on the same frame clock as the bottom bar spacer.</summary>
     private void AnimateSidePanel(Border panel, TranslateTransform translation, bool open, bool animate = true)
     {
-        _videoGlass?.Track(500);
-        if (_panelStoryboards.TryGetValue(panel, out var running)) running.Stop();
-        bool anyOpen = open || (panel == SessionPanel ? ViewModel.IsSidebarOpen : _isSessionPanelOpen);
+        var state = ReferenceEquals(panel, SessionPanel) ? _sessionPanelAnim : _queuePanelAnim;
+        double target = open ? 1.0 : 0.0;
 
         if (!animate || Helpers.Motion.IsReduced)
         {
-            panel.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
-            panel.Opacity = open ? 1 : 0;
-            translation.X = open ? 0 : SidePanelWidth;
-            BottomControlBarQueueSpacer.Width = anyOpen ? SidePanelWidth : 0;
-            if (open && panel == PlaylistQueueSidebar) ScrollQueueToCurrent();
+            state.Animating = false;
+            state.Progress = target;
+            state.From = target;
+            state.Target = target;
+            if (open && ReferenceEquals(panel, PlaylistQueueSidebar))
+            {
+                panel.Visibility = Visibility.Visible;
+                ScrollQueueToCurrent();
+            }
+            ApplySidePanelFrame();
+            if (!_queuePanelAnim.Animating && !_sessionPanelAnim.Animating) StopSidePanelLoop();
             return;
         }
 
-        var sb = new Storyboard();
         if (open)
         {
             panel.Visibility = Visibility.Visible;
-            if (panel == PlaylistQueueSidebar) ScrollQueueToCurrent();
-            sb.Children.Add(Helpers.Motion.Spline(translation, "X", 0, Helpers.Motion.Long, from: translation.X));
-            sb.Children.Add(Helpers.Motion.Spline(panel, "Opacity", 1, Helpers.Motion.Medium, from: panel.Opacity));
+            if (ReferenceEquals(panel, PlaylistQueueSidebar)) ScrollQueueToCurrent();
+        }
+
+        state.From = state.Progress;
+        state.Target = target;
+        state.StartTicks = System.Diagnostics.Stopwatch.GetTimestamp();
+        double remaining = Math.Abs(target - state.From);
+        double baseMs = open ? Helpers.Motion.Long : Helpers.Motion.Short + 40;
+        state.DurationMs = Math.Max(80, baseMs * Math.Max(0.25, remaining));
+        state.Animating = remaining > 0.001;
+
+        _videoGlass?.Track((int)state.DurationMs + 120);
+        ApplySidePanelFrame();
+
+        if (state.Animating && !_sidePanelLoopRunning)
+        {
+            _sidePanelLoopRunning = true;
+            CompositionTarget.Rendering += OnSidePanelFrame;
+        }
+    }
+
+    private void OnSidePanelFrame(object? sender, object e)
+    {
+        StepSidePanelState(_queuePanelAnim);
+        StepSidePanelState(_sessionPanelAnim);
+        ApplySidePanelFrame();
+
+        if (!_queuePanelAnim.Animating && !_sessionPanelAnim.Animating)
+        {
+            StopSidePanelLoop();
+        }
+    }
+
+    private static void StepSidePanelState(SidePanelAnimState state)
+    {
+        if (!state.Animating) return;
+        double elapsedMs = System.Diagnostics.Stopwatch.GetElapsedTime(state.StartTicks).TotalMilliseconds;
+        double t = Math.Clamp(elapsedMs / state.DurationMs, 0.0, 1.0);
+        bool opening = state.Target > state.From;
+        double eased = opening ? Helpers.Motion.DecelerateAt(t) : Helpers.Motion.AccelerateAt(t);
+        state.Progress = state.From + (state.Target - state.From) * eased;
+        if (t >= 1.0)
+        {
+            state.Progress = state.Target;
+            state.Animating = false;
+        }
+    }
+
+    private void ApplySidePanelFrame()
+    {
+        double travel = SidePanelQueueSpacerWidth;
+
+        ApplyPanelVisual(PlaylistQueueSidebar, SidebarTranslation, _queuePanelAnim.Progress, travel);
+        ApplyPanelVisual(SessionPanel, SessionPanelTranslation, _sessionPanelAnim.Progress, travel);
+
+        // If switching directly between Queue and Session panels, hold the spacer open smoothly
+        bool switchingBetweenPanels = (ViewModel.IsSidebarOpen || _isSessionPanelOpen) &&
+                                      BottomControlBarQueueSpacer.Width >= travel - 1.0 &&
+                                      (_queuePanelAnim.Animating || _sessionPanelAnim.Animating);
+        double spacerFraction = switchingBetweenPanels
+            ? 1.0
+            : Math.Max(_queuePanelAnim.Progress, _sessionPanelAnim.Progress);
+        BottomControlBarQueueSpacer.Width = spacerFraction * travel;
+    }
+
+    private static void ApplyPanelVisual(Border panel, TranslateTransform translation, double progress, double travel)
+    {
+        if (progress <= 0.0005)
+        {
+            translation.X = travel;
+            panel.Opacity = 0;
+            panel.Visibility = Visibility.Collapsed;
         }
         else
         {
-            sb.Children.Add(Helpers.Motion.Spline(translation, "X", SidePanelWidth, Helpers.Motion.Short + 40, accelerate: true));
-            sb.Children.Add(Helpers.Motion.Spline(panel, "Opacity", 0, Helpers.Motion.Short, accelerate: true));
+            if (panel.Visibility != Visibility.Visible) panel.Visibility = Visibility.Visible;
+            translation.X = (1.0 - progress) * travel;
+            panel.Opacity = Math.Min(1.0, progress * 1.25);
         }
-        sb.Children.Add(Helpers.Motion.Spline(BottomControlBarQueueSpacer, "Width", anyOpen ? SidePanelWidth : 0,
-            open ? Helpers.Motion.Long : Helpers.Motion.Short + 40, from: BottomControlBarQueueSpacer.ActualWidth, accelerate: !anyOpen, dependent: true));
-        sb.Completed += (s, e) =>
-        {
-            _panelStoryboards.Remove(panel);
-            if (!open) panel.Visibility = Visibility.Collapsed;
-        };
-        _panelStoryboards[panel] = sb;
-        Helpers.Motion.BeginExact(sb);
+    }
+
+    private void SyncSidePanelLayout()
+    {
+        ApplySidePanelFrame();
+    }
+
+    private void StopSidePanelLoop()
+    {
+        if (!_sidePanelLoopRunning) return;
+        _sidePanelLoopRunning = false;
+        CompositionTarget.Rendering -= OnSidePanelFrame;
     }
 
     private void StopSidePanelAnimations()
     {
-        foreach (var sb in _panelStoryboards.Values.ToList()) sb.Stop();
-        _panelStoryboards.Clear();
+        _queuePanelAnim.Animating = false;
+        _sessionPanelAnim.Animating = false;
+        StopSidePanelLoop();
     }
 
     private void SetSessionPanelOpen(bool open)
@@ -232,7 +325,11 @@ public sealed partial class PlayerPage
     {
         if (sender is not FrameworkElement el || el.DataContext is not GameClip clip) return;
         var loc = Loc;
-        var menu = new MenuFlyout();
+        var menu = new MenuFlyout
+        {
+            MenuFlyoutPresenterStyle = PlayerMenuStyle,
+            SystemBackdrop = Helpers.Backdrop.IsEnabled ? new DesktopAcrylicBackdrop() : null
+        };
         var play = new MenuFlyoutItem { Text = loc["Player_Queue_Play"], Icon = new FontIcon { Glyph = "" } };
         play.Click += (s, a) => ViewModel.SelectPlaylistClip(clip);
         var reveal = new MenuFlyoutItem { Text = loc["FolderMenu_RevealExplorer"], Icon = new FontIcon { Glyph = "" } };
@@ -274,6 +371,8 @@ public sealed partial class PlayerPage
     private void BuildQueueSortMenu()
     {
         if (QueueSortMenu == null) return;
+        QueueSortMenu.MenuFlyoutPresenterStyle = PlayerMenuStyle;
+        QueueSortMenu.SystemBackdrop = Helpers.Backdrop.IsEnabled ? new DesktopAcrylicBackdrop() : null;
         QueueSortMenu.Items.Clear();
         var loc = Loc;
         foreach (var (sort, key, glyph) in new[]

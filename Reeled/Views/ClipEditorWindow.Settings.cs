@@ -400,7 +400,8 @@ public sealed partial class ClipEditorWindow
         async Task GetEncodersAsync(ExportContainer container)
         {
             int revision = ++encoderProbe;
-            var preferred = exportDraft.Encoder ?? (prefs.UseHardwareEncoder ? VideoEncoder.Auto : VideoEncoder.Software);
+            bool preferHw = LayoutStorage.CurrentSettings.EditorPreferHardwareEncoder;
+            var preferred = exportDraft.Encoder ?? (preferHw ? VideoEncoder.Auto : VideoEncoder.Software);
             ShowEncoders([VideoEncoder.Auto, VideoEncoder.Software], preferred);
             try
             {

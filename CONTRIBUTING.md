@@ -25,7 +25,7 @@ The full installer is built with `scripts/build-installer.ps1 -Version x.y.z`.
 - Branch from `main` and keep each PR focused on one change.
 - Keep the WinUI 3 / Windows 11 look: Didact Gothic typography, the shared motion tokens in `Helpers/Motion.cs`
   (start storyboards with `Motion.Begin`), and no decorative pills or backgrounds that don't carry information.
-- Every visible string goes through `Localization/en.json` / could be without `Localization/uk.json` (eventually other languages will be added).
+- Every visible string goes through `Localization/en.json` (and `Localization/uk.json` when available; other languages fall back to English).
 - Check both Dark and Light themes, and Reduce motion on and off.
 - `dotnet build` should finish with no new warnings.
 
@@ -33,8 +33,10 @@ The full installer is built with `scripts/build-installer.ps1 -Version x.y.z`.
 
 | Folder | What's inside |
 | --- | --- |
-| `Reeled/Views` | Pages (library, player, settings) |
-| `Reeled/ViewModels` | MVVM view models (CommunityToolkit.Mvvm) |
-| `Reeled/Services` | Indexing, metadata cache, playback (LibVLC), updates, storage |
-| `Reeled/Helpers` | Motion system, video glass, release notes renderer, logging |
+| `Reeled/Views` | Pages and windows (library, player, clip editor, settings) |
+| `Reeled/Controls` | Custom WinUI controls (seek bar, volume wedge, color chooser, tab strip, toolbar editor) |
+| `Reeled/ViewModels` | MVVM view models (`CommunityToolkit.Mvvm`) and editor document state |
+| `Reeled/Models` | Settings, clip/bookmark models, and editing sequence models |
+| `Reeled/Services` | Indexing, metadata cache, playback (LibVLC), editing/rendering (FFmpeg & AudioGraph), sharing, updates, storage |
+| `Reeled/Helpers` | Motion system, video glass, share/tag dialogs, release notes renderer, logging |
 | `Reeled.Installer` | WinUI 3 installer and uninstaller |

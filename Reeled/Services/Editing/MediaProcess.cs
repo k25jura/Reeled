@@ -20,7 +20,9 @@ internal static class MediaProcess
         };
         if (workingDirectory != null) info.WorkingDirectory = workingDirectory;
         foreach (var arg in args) info.ArgumentList.Add(arg);
-        using var process = Process.Start(info) ?? throw new IOException($"Could not start {executable}.");
+        // Start external processes off the UI thread so spawning ffmpeg/ffprobe never freezes the window
+        using var process = await Task.Run(() => Process.Start(info), ct).ConfigureAwait(false)
+            ?? throw new IOException($"Could not start {executable}.");
         void Stop()
         {
             // FFmpeg and ffprobe run directly. Walking the Windows process tree can

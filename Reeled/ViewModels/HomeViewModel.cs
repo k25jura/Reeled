@@ -193,7 +193,7 @@ public partial class HomeViewModel : ObservableObject
         NavigationSection.Home => AllClips.Count > 0 ? _localizationService["Breadcrumb_AllWatchFolders"] : string.Empty,
         NavigationSection.Favorites => FavoritesCount > 0 ? string.Format(_localizationService["Breadcrumb_FavoriteClips"], FavoritesCount) : string.Empty,
         NavigationSection.SavedMoments => SavedMomentsCount > 0 ? string.Format(_localizationService["Breadcrumb_ClipsWithMoments"], SavedMomentsCount) : string.Empty,
-        NavigationSection.Shared => SharedCount > 0 ? string.Format(_localizationService["Breadcrumb_SharedClips"], SharedCount) : string.Empty,
+        NavigationSection.Shared => string.Empty,
         NavigationSection.Folder => SelectedDirectory?.FullPath ?? string.Empty,
         _ => string.Empty
     };

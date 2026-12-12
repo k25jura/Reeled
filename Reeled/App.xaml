@@ -13,7 +13,10 @@
                 <!-- 1. Default WinUI Controls Resources -->
                 <XamlControlsResources xmlns="using:Microsoft.UI.Xaml.Controls" />
 
-                <!-- 2. Custom Theme Overrides (Must be merged AFTER XamlControlsResources so they take precedence) -->
+                <!-- 2. App-owned Accent Brushes & WinUI Control Aliases (live-repainted by Helpers.Accent) -->
+                <ResourceDictionary Source="ms-appx:///Themes/AccentResources.xaml" />
+
+                <!-- 3. Custom Theme Overrides (Must be merged AFTER XamlControlsResources so they take precedence) -->
                 <ResourceDictionary>
                     <ResourceDictionary.ThemeDictionaries>
                         <ResourceDictionary x:Key="Default">
@@ -245,6 +248,11 @@
                 <Setter Property="FontFamily" Value="{StaticResource AppFontFamily}" />
             </Style>
 
+            <!-- Shared ComboBox item template: cleanly crops long text with ellipsis, matching Clip Editor -->
+            <DataTemplate x:Key="ReeledComboBoxItemTemplate">
+                <TextBlock Text="{Binding}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+            </DataTemplate>
+
             <!-- One menu look everywhere (sort, view, context, text-box menus): app font, roomy rows,
                  Windows 11 radii. Code-built presenter styles derive from ReeledMenuFlyoutPresenterStyle. -->
             <Style x:Key="ReeledMenuFlyoutPresenterStyle" TargetType="MenuFlyoutPresenter" BasedOn="{StaticResource DefaultMenuFlyoutPresenterStyle}">
@@ -263,10 +271,16 @@
             <Style TargetType="ComboBox" BasedOn="{StaticResource DefaultComboBoxStyle}">
                 <Setter Property="FontFamily" Value="{StaticResource AppFontFamily}" />
                 <Setter Property="CornerRadius" Value="6" />
+                <Setter Property="MinHeight" Value="32" />
+                <Setter Property="Padding" Value="10,4,8,4" />
+                <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                <Setter Property="VerticalContentAlignment" Value="Center" />
+                <Setter Property="ItemTemplate" Value="{StaticResource ReeledComboBoxItemTemplate}" />
                 <Setter Property="helpers:DropdownCursorFix.FixCursor" Value="True" />
             </Style>
             <Style TargetType="ComboBoxItem" BasedOn="{StaticResource DefaultComboBoxItemStyle}">
                 <Setter Property="FontFamily" Value="{StaticResource AppFontFamily}" />
+                <Setter Property="HorizontalContentAlignment" Value="Stretch" />
             </Style>
             <Style TargetType="MenuFlyoutItem" BasedOn="{StaticResource DefaultMenuFlyoutItemStyle}">
                 <Setter Property="FontFamily" Value="{StaticResource AppFontFamily}" />

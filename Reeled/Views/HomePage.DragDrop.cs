@@ -298,7 +298,7 @@ public sealed partial class HomePage
     {
         InternalDrag.SetPill(caption, glyph, allowed);
         if (e.DragUIOverride == null) return;
-        e.DragUIOverride.Caption = caption;
+        e.DragUIOverride.Caption = string.Empty;
         e.DragUIOverride.IsCaptionVisible = false;
         e.DragUIOverride.IsContentVisible = true;
         e.DragUIOverride.IsGlyphVisible = false;

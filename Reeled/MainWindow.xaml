@@ -154,7 +154,72 @@
             <Button x:Name="ZoomInIndicatorButton" Click="OnZoomInIndicatorClick" Style="{ThemeResource SubtleButtonStyle}" Width="30" Height="28" Padding="0">
                 <FontIcon Glyph="&#xE710;" FontSize="11" />
             </Button>
-            <Button x:Name="ZoomResetIndicatorButton" Click="OnZoomResetIndicatorClick" Padding="10,4" FontSize="12" Margin="4,0,0,0" Content="Reset" />
+            <Button x:Name="ZoomResetIndicatorButton" Click="OnZoomResetIndicatorClick" Style="{ThemeResource SubtleButtonStyle}" Width="30" Height="28" Padding="0" Margin="2,0,0,0">
+                <FontIcon Glyph="&#xE7A7;" FontSize="12" />
+            </Button>
+        </StackPanel>
+    </Border>
+
+    <!-- Floating background share progress & result card (visible when a share runs or completes while hidden) -->
+    <Border x:Name="ShareFloatingCard"
+            HorizontalAlignment="Right"
+            VerticalAlignment="Bottom"
+            Margin="0,0,20,20"
+            Width="356"
+            CornerRadius="10"
+            BorderThickness="1"
+            BorderBrush="{ThemeResource SurfaceStrokeColorFlyoutBrush}"
+            Padding="14,12,12,12"
+            Visibility="Collapsed"
+            Opacity="0"
+            PointerEntered="OnShareCardPointerEntered"
+            PointerExited="OnShareCardPointerExited"
+            Tapped="OnShareCardTapped">
+        <Border.RenderTransform>
+            <TranslateTransform x:Name="ShareFloatingCardTranslation" Y="14" />
+        </Border.RenderTransform>
+        <StackPanel x:Name="ShareCardContentStack" Spacing="8">
+            <StackPanel.RenderTransform>
+                <TranslateTransform x:Name="ShareCardContentTranslation" Y="0" />
+            </StackPanel.RenderTransform>
+            <Grid ColumnSpacing="10">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+
+                <FontIcon x:Name="ShareCardIcon" Glyph="&#xE72D;" FontSize="16" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" VerticalAlignment="Top" Margin="2,2,0,0" />
+
+                <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                    <TextBlock x:Name="ShareCardTitle" FontSize="13" FontWeight="SemiBold" TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis" Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
+                    <TextBlock x:Name="ShareCardSubtitle" FontSize="12" TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                </StackPanel>
+
+                <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="2" VerticalAlignment="Top">
+                    <Button x:Name="ShareCardOpenButton" Click="OnShareCardOpenClick" Style="{ThemeResource SubtleButtonStyle}" Width="28" Height="28" Padding="0" CornerRadius="6">
+                        <FontIcon Glyph="&#xE8A7;" FontSize="12" />
+                    </Button>
+                    <Button x:Name="ShareCardCancelButton" Click="OnShareCardCancelOrDismissClick" Style="{ThemeResource SubtleButtonStyle}" Width="28" Height="28" Padding="0" CornerRadius="6">
+                        <FontIcon x:Name="ShareCardCancelIcon" Glyph="&#xE711;" FontSize="11" />
+                    </Button>
+                </StackPanel>
+            </Grid>
+
+            <Grid x:Name="ShareCardProgressRow" ColumnSpacing="10">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <ProgressBar x:Name="ShareCardProgressBar" Minimum="0" Maximum="1" Height="4" CornerRadius="2" VerticalAlignment="Center" />
+                <TextBlock x:Name="ShareCardPercent" Grid.Column="1" FontSize="11.5" FontWeight="SemiBold" VerticalAlignment="Center" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Visibility="Collapsed" />
+            </Grid>
+
+            <StackPanel x:Name="ShareCardActions" Orientation="Horizontal" Spacing="6" Visibility="Collapsed" Margin="0,2,0,0">
+                <Button x:Name="ShareCardCopyLinkButton" Click="OnShareCardCopyLinkClick" Padding="10,4" CornerRadius="6" FontSize="12" Visibility="Collapsed" />
+                <Button x:Name="ShareCardCopyPlayerButton" Click="OnShareCardCopyPlayerClick" Padding="10,4" CornerRadius="6" FontSize="12" Visibility="Collapsed" />
+                <Button x:Name="ShareCardRetryButton" Click="OnShareCardOpenClick" Padding="10,4" CornerRadius="6" FontSize="12" Visibility="Collapsed" />
+            </StackPanel>
         </StackPanel>
     </Border>
     </Grid>

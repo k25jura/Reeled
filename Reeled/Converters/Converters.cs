@@ -126,7 +126,7 @@ public class FavoriteOpacityConverter : IValueConverter
 public class FavoriteForegroundConverter : IValueConverter
 {
     private static readonly Microsoft.UI.Xaml.Media.SolidColorBrush ActiveBrush =
-        new(Windows.UI.Color.FromArgb(255, 255, 229, 127)); // #FFE57F gold
+        new(Windows.UI.Color.FromArgb(255, 255, 107, 129)); // #FF6B81 coral heart (matches ListView, distinct from gold Moments)
     private static readonly Microsoft.UI.Xaml.Media.SolidColorBrush InactiveBrush =
         new(Microsoft.UI.Colors.White); // White outline
 

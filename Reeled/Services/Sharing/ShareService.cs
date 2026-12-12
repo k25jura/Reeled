@@ -26,6 +26,9 @@ public sealed partial class ShareJob : ObservableObject
     [ObservableProperty] private ShareStage _stage = ShareStage.Preparing;
     /// <summary>0..1 across the whole job.</summary>
     [ObservableProperty] private double _progress;
+    [ObservableProperty] private bool _isIndeterminate = true;
+    [ObservableProperty] private string _stageTitle = string.Empty;
+    [ObservableProperty] private string _detail = string.Empty;
     [ObservableProperty] private string _status = string.Empty;
     [ObservableProperty] private string? _link;
     /// <summary>The file that was (or would be) uploaded.</summary>
@@ -55,6 +58,9 @@ public sealed class ShareService
     private readonly ILocalizationService _loc;
 
     public ShareJob? Current { get; private set; }
+
+    /// <summary>Raised on the UI thread when a new job starts.</summary>
+    public event Action<ShareJob>? JobStarted;
 
     /// <summary>Raised on the UI thread when a job ends (done, failed or cancelled).</summary>
     public event Action<ShareJob>? JobFinished;
@@ -209,8 +215,14 @@ public sealed class ShareService
     public ShareJob Start(ShareRequest request)
     {
         if (Current?.IsRunning == true) throw new InvalidOperationException("A clip is already being shared.");
-        var job = new ShareJob(request);
+        var job = new ShareJob(request)
+        {
+            StageTitle = _loc["Share_Status_Preparing"],
+            Status = _loc["Share_Status_Preparing"],
+            IsIndeterminate = true
+        };
         Current = job;
+        JobStarted?.Invoke(job);
         _ = RunAsync(job);
         return job;
     }
@@ -243,8 +255,17 @@ public sealed class ShareService
                 string extension = options.Container == ExportContainer.WebM ? ".webm" : ".mp4";
                 workFile = Path.Combine(WorkFolder, $"{SafeName(request.Clip)}-{Guid.NewGuid():N}{extension}");
                 job.Stage = ShareStage.Compressing;
+                job.StageTitle = _loc["Export_Rendering"];
+                job.Detail = string.Empty;
                 job.Status = _loc["Export_Rendering"];
-                var progress = new Progress<double>(p => job.Progress = p * prepWeight);
+                job.IsIndeterminate = true;
+                var progress = new Progress<double>(p =>
+                {
+                    job.IsIndeterminate = p <= 0;
+                    job.Progress = p * prepWeight;
+                    job.Detail = string.Empty;
+                    job.Status = $"{_loc["Export_Rendering"]}  ·  {p:P0}";
+                });
                 await new EditRenderer().RenderAsync(sequence, workFile, options, progress, token);
                 fileToShare = workFile;
             }
@@ -256,10 +277,15 @@ public sealed class ShareService
                 var encoder = await ClipCompressor.DetectEncoderAsync(prefs.UseHardwareEncoder, token);
                 job.Stage = ShareStage.Compressing;
                 string label = string.Format(_loc["Share_Status_Compressing"], encoder.DisplayName);
+                job.StageTitle = label;
+                job.Detail = string.Empty;
                 job.Status = label;
+                job.IsIndeterminate = true;
                 var progress = new Progress<double>(p =>
                 {
+                    job.IsIndeterminate = p <= 0;
                     job.Progress = p * prepWeight;
+                    job.Detail = string.Empty;
                     job.Status = $"{label}  ·  {p:P0}";
                 });
                 var result = request.Quality == ShareQuality.Custom
@@ -280,8 +306,16 @@ public sealed class ShareService
                 string output = Path.Combine(WorkFolder, CopyName(request.Clip, Path.GetExtension(source)));
                 workFile = output;
                 job.Stage = ShareStage.Trimming;
+                job.StageTitle = _loc["Share_Status_Trimming"];
+                job.Detail = string.Empty;
                 job.Status = _loc["Share_Status_Trimming"];
-                var progress = new Progress<double>(p => job.Progress = p * prepWeight);
+                job.IsIndeterminate = true;
+                var progress = new Progress<double>(p =>
+                {
+                    job.IsIndeterminate = p <= 0;
+                    job.Progress = p * prepWeight;
+                    job.Detail = string.Empty;
+                });
                 await ClipCompressor.TrimAsync(source, output, request.Start!.Value, request.Length!.Value, progress, token);
                 fileToShare = output;
             }
@@ -296,12 +330,32 @@ public sealed class ShareService
                 string host = ShareUploader.HostName(request.Destination);
                 double start = fileToShare == source ? 0 : prepWeight;
                 long total = job.OutputBytes;
-                var progress = new Progress<double>(p =>
-                {
-                    job.Progress = start + p * (1 - start);
-                    job.Status = string.Format(_loc["Share_Status_Uploading"], host, FormatMb(total * p), FormatMb(total));
-                });
+                string mbUnit = _loc["Unit_MB"];
+                job.StageTitle = string.Format(_loc["Share_Stage_Uploading"], host);
+                job.Detail = $"{FormatMb(0)} / {FormatMb(total)} {mbUnit}";
                 job.Status = string.Format(_loc["Share_Status_Uploading"], host, FormatMb(0), FormatMb(total));
+                job.IsIndeterminate = start <= 0;
+
+                var progress = new Progress<UploadProgress>(up =>
+                {
+                    if (up.WaitingForHost)
+                    {
+                        job.IsIndeterminate = true;
+                        job.Progress = Math.Max(job.Progress, 0.98);
+                        job.StageTitle = string.Format(_loc["Share_Stage_Finalizing"], host);
+                        job.Detail = _loc["Share_Status_WaitingHost"];
+                        job.Status = string.Format(_loc["Share_Status_Finalizing"], host);
+                    }
+                    else
+                    {
+                        job.IsIndeterminate = false;
+                        // Reserve the last slice for the host's finalization response so the bar never falsely sits at 100%
+                        job.Progress = start + up.Fraction * (1 - start) * 0.96;
+                        job.StageTitle = string.Format(_loc["Share_Stage_Uploading"], host);
+                        job.Detail = $"{FormatMb(up.SentBytes)} / {FormatMb(up.TotalBytes)} {mbUnit}";
+                        job.Status = string.Format(_loc["Share_Status_Uploading"], host, FormatMb(up.SentBytes), FormatMb(up.TotalBytes));
+                    }
+                });
                 string? key = request.Destination == ShareDestination.PixelDrain
                     ? GameIconCredentials.Unprotect(prefs.ProtectedPixelDrainKey)
                     : null;
@@ -315,6 +369,7 @@ public sealed class ShareService
                 job.Status = _loc[job.FileCopied ? "Share_Status_FileCopied" : "Share_Status_FileReady"];
             }
 
+            job.IsIndeterminate = false;
             job.Progress = 1;
             job.Stage = ShareStage.Done;
             Record(job, source);

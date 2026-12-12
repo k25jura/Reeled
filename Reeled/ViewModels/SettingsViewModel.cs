@@ -354,8 +354,6 @@ public partial class SettingsViewModel : ObservableObject
         UpdateLastCheckedText();
 
         CalculateCacheSize();
-        CalculateClipCacheSize();
-        CalculateMomentsStats();
         UpdateFormattedStrings();
     }
 
@@ -395,7 +393,6 @@ public partial class SettingsViewModel : ObservableObject
         SampleDateFormatPreview = DateTime.Now.ToString("dddd, d MMMM yyyy, HH:mm", _localizationService.CurrentCulture);
         CalculateMomentsStats();
         CalculateClipCacheSize();
-        UpdateDiagnostics();
         UpdateLastCheckedText();
         RefreshUpdateStatusText();
     }
@@ -723,6 +720,31 @@ public partial class SettingsViewModel : ObservableObject
 
     public void UpdateDiagnostics()
     {
+        UpdateDiagnosticsCore(includeMemoryScan: true);
+    }
+
+    public async Task UpdateDiagnosticsAsync()
+    {
+        // Populate cheap fields right away, then run the 4MB QueryWorkingSet scan off the UI thread
+        UpdateDiagnosticsCore(includeMemoryScan: false);
+        try
+        {
+            double mb = await Task.Run(() =>
+            {
+                using var proc = System.Diagnostics.Process.GetCurrentProcess();
+                return GetActivePrivateWorkingSetMb(proc);
+            });
+            string mbUnit = _localizationService["Unit_MB"];
+            MemoryUsageFormatted = string.Format(_localizationService.CurrentCulture, "{0:F1} {1}", mb, mbUnit);
+        }
+        catch
+        {
+            MemoryUsageFormatted = "Normal";
+        }
+    }
+
+    private void UpdateDiagnosticsCore(bool includeMemoryScan)
+    {
         try
         {
             var os = Environment.OSVersion;
@@ -732,10 +754,13 @@ public partial class SettingsViewModel : ObservableObject
             ArchitectureFormatted = System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture.ToString().ToUpperInvariant();
             RuntimeFormatted = $".NET {Environment.Version.Major}.{Environment.Version.Minor}.{Environment.Version.Build}";
 
-            using var proc = System.Diagnostics.Process.GetCurrentProcess();
-            double mb = GetActivePrivateWorkingSetMb(proc);
-            string mbUnit = _localizationService["Unit_MB"];
-            MemoryUsageFormatted = string.Format(_localizationService.CurrentCulture, "{0:F1} {1}", mb, mbUnit);
+            if (includeMemoryScan)
+            {
+                using var proc = System.Diagnostics.Process.GetCurrentProcess();
+                double mb = GetActivePrivateWorkingSetMb(proc);
+                string mbUnit = _localizationService["Unit_MB"];
+                MemoryUsageFormatted = string.Format(_localizationService.CurrentCulture, "{0:F1} {1}", mb, mbUnit);
+            }
 
             int folderCount = WatchFolders.Count;
             int clipCount = _homeViewModel.AllClips.Count;
@@ -1514,6 +1539,7 @@ public partial class SettingsViewModel : ObservableObject
     {
         var settings = _storageService.CurrentSettings;
 
+        // Playback & player defaults
         settings.DefaultVolume = 100;
         settings.Volume = 100;
         settings.MaxVolume = 200;
@@ -1524,14 +1550,25 @@ public partial class SettingsViewModel : ObservableObject
         settings.RememberPlaybackSpeed = true;
         settings.DefaultRepeatMode = RepeatMode.Off;
         settings.RepeatMode = RepeatMode.Off;
+        settings.SkipSeconds = 5;
+        settings.PlayerWheelAction = WheelAction.Volume;
+        settings.HardwareDecoding = true;
         settings.AutoHideControlsSeconds = 2;
         settings.AutoHideCursor = true;
         settings.EnableOsdNotifications = true;
+        settings.ResumePlayback = true;
+        settings.PauseOtherMedia = true;
+        settings.ResumeOtherMedia = true;
+        settings.CloseButtonReturnsToLibrary = false;
+        settings.SnapshotFolder = null;
+        settings.PlayerToolbar = PlayerToolbarLayout.Default;
+        settings.Osd = new OsdPreferences();
+        settings.PlayerSession = new PlayerSessionPreferences();
 
+        // Appearance & library defaults
         settings.AppTheme = "Default";
         settings.AccentColor = Helpers.Accent.SystemMode;
         settings.UiZoom = 1.0;
-        settings.CloseButtonReturnsToLibrary = false;
         settings.SidebarPosition = SidebarPosition.Left;
         settings.FavoritesNavVisibility = NavSectionVisibility.Always;
         settings.MomentsNavVisibility = NavSectionVisibility.Always;
@@ -1542,29 +1579,48 @@ public partial class SettingsViewModel : ObservableObject
         settings.AlwaysShowTabs = false;
         settings.ReopenTabs = true;
         settings.EnableBackdropBlur = true;
+        settings.BackdropBlurLevel = 1;
         settings.ViewDensity = ViewDensityMode.Comfortable;
         settings.DateGrouping = DateGroupingMode.None;
         settings.MetadataHoverOnly = false;
         settings.SortIndex = 0;
         settings.ReduceMotion = false;
-        settings.ResumePlayback = true;
-        settings.PauseOtherMedia = true;
-        settings.ResumeOtherMedia = true;
-        settings.BackdropBlurLevel = 1;
 
+        // Clip Editor defaults
+        settings.EditorPreviewDivisor = 1;
+        settings.EditorTimelineSnap = true;
+        settings.EditorDefaultFormat = 0;
+        settings.EditorPreferHardwareEncoder = true;
+        settings.EditorDefaultAudioBitrateKbps = 160;
+        settings.EditorExportBesideSource = false;
+
+        // Sharing preferences (preserve saved encrypted PixelDrain API key)
+        string? savedPixelDrainKey = settings.Share?.ProtectedPixelDrainKey;
+        settings.Share = new SharePreferences
+        {
+            ProtectedPixelDrainKey = savedPixelDrainKey
+        };
+
+        // Storage, updates & language defaults
         settings.EnableSkeletonLoading = true;
         settings.EnableClipCache = true;
         settings.AutoCheckUpdates = true;
-
+        settings.AutoDownloadUpdates = true;
         settings.Language = "System";
 
         await _storageService.SaveSettingsAsync(settings);
+
+        // Propagate reset live across services and HomeViewModel
+        _homeViewModel.ViewDensity = ViewDensityMode.Comfortable;
+        _homeViewModel.DateGrouping = DateGroupingMode.None;
+        _homeViewModel.MetadataHoverOnly = false;
+        _homeViewModel.SortIndex = 0;
+        try { App.GetService<ILibVlcPlaybackService>().SetSubtitleStyle(new SubtitleStyle()); } catch { }
 
         App.ApplyTheme("Default");
         Helpers.Accent.Apply(Helpers.Accent.SystemMode);
         Helpers.UiZoom.Set(1.0);
         _localizationService.SetLanguage("System");
         Initialize();
-        UpdateFormattedStrings();
     }
 }

@@ -12,10 +12,16 @@ public sealed partial class EditRenderer
 {
     internal static string Ffmpeg => FfmpegLocator.Find() ?? throw new FileNotFoundException("FFmpeg was not found.");
 
+    private static Task<string> ResolveFfprobeAsync(CancellationToken ct) => Task.Run(() =>
+    {
+        ct.ThrowIfCancellationRequested();
+        var probe = Path.Combine(Path.GetDirectoryName(Ffmpeg)!, "ffprobe.exe");
+        return File.Exists(probe) ? probe : "ffprobe.exe";
+    }, ct);
+
     public async Task<TimeSpan> ProbeAudioDurationAsync(string path, CancellationToken ct = default)
     {
-        var probe = Path.Combine(Path.GetDirectoryName(Ffmpeg)!, "ffprobe.exe");
-        if (!File.Exists(probe)) probe = "ffprobe.exe";
+        var probe = await ResolveFfprobeAsync(ct).ConfigureAwait(false);
         var json = await CaptureAsync(probe, ["-v", "error", "-select_streams", "a:0", "-show_entries",
             "stream=duration:format=duration", "-of", "json", "-i", path], ct).ConfigureAwait(false);
         using var document = JsonDocument.Parse(json);
@@ -31,8 +37,7 @@ public sealed partial class EditRenderer
     public async Task<SourceMedia> ProbeAsync(string path, CancellationToken ct = default)
     {
         path = Path.GetFullPath(path);
-        var probe = Path.Combine(Path.GetDirectoryName(Ffmpeg)!, "ffprobe.exe");
-        if (!File.Exists(probe)) probe = "ffprobe.exe";
+        var probe = await ResolveFfprobeAsync(ct).ConfigureAwait(false);
         var json = await CaptureAsync(probe, ["-v", "error", "-show_format", "-show_streams", "-of", "json", "-i", path], ct).ConfigureAwait(false);
         using var doc = JsonDocument.Parse(json);
         var streams = doc.RootElement.GetProperty("streams").EnumerateArray().ToArray();

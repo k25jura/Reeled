@@ -6,6 +6,7 @@ using System.Threading.Tasks;
 using Windows.ApplicationModel.DataTransfer;
 using Windows.Storage;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media.Animation;
 using Reeled.Services;
@@ -226,16 +227,32 @@ public sealed partial class MainWindow : Window
         _navigationService.NavigatedToHome += OnNavigatedToHome;
         _navigationService.NavigatedToSettings += OnNavigatedToSettings;
 
-        App.GetService<Services.Sharing.ShareService>().JobFinished += OnShareFinished;
-        Helpers.ShareUi.OpenSettingsRequested += () =>
+        var shareService = App.GetService<Services.Sharing.ShareService>();
+        shareService.JobStarted += OnShareStarted;
+        shareService.JobFinished += OnShareFinished;
+        Helpers.ShareUi.IsOpenChanged += OnShareDialogOpenChanged;
+        InitializeShareFloatingCard();
+        Helpers.ShareUi.OpenSettingsRequested += reopen =>
         {
+            _pendingShareReturn = reopen;
+            if (IsPlayerVisible)
+            {
+                var pvm = App.GetService<PlayerViewModel>();
+                _pendingShareReturnPlayerClip = pvm.CurrentClip;
+                _pendingShareReturnPlaylist = pvm.Playlist?.ToList();
+            }
+            else
+            {
+                _pendingShareReturnPlayerClip = null;
+                _pendingShareReturnPlaylist = null;
+            }
             App.GetService<SettingsViewModel>().PendingSection = "SharingSection";
             _navigationService.NavigateToSettings();
         };
 
         AppWindow.Changed += (s, e) =>
         {
-            if (e.DidPresenterChange)
+            if (e.DidPresenterChange && !_isUpdatingFullscreen)
             {
                 if (AppWindow.Presenter.Kind == Microsoft.UI.Windowing.AppWindowPresenterKind.FullScreen)
                 {
@@ -271,6 +288,7 @@ public sealed partial class MainWindow : Window
         Activated += (s, e) =>
         {
             _isWindowActive = (e.WindowActivationState != WindowActivationState.Deactivated);
+            PlayerViewControl?.SetVideoGlassSuspended(!_isWindowActive || Helpers.EditorLauncher.HasOpenWindows);
             if (!_isWindowActive)
             {
                 SetCursorHidden(false);
@@ -540,6 +558,7 @@ public sealed partial class MainWindow : Window
         // Ensure caption buttons are white while media player is active
         SetCaptionControlsVisible(true, force: true);
         UpdateTitleBarTheme(ElementTheme.Dark);
+        UpdateShareCardPlacement();
         RefreshTitleBarRegions();
 
         AnimatePlayerOpen();
@@ -569,7 +588,10 @@ public sealed partial class MainWindow : Window
             _isPlayerClosing = false;
             SetCaptionControlsVisible(true, force: true);
             UpdateTitleBarTheme(RootWindowGrid.ActualTheme);
+            UpdateShareCardPlacement();
+            RefreshTitleBarRegions();
             EnsureWindowIcon();
+            TryRestoreShareDialogAfterSettings();
             return;
         }
 
@@ -604,6 +626,7 @@ public sealed partial class MainWindow : Window
             // Restore title bar buttons to the current app theme
             SetCaptionControlsVisible(true, force: true);
             UpdateTitleBarTheme(RootWindowGrid.ActualTheme);
+            UpdateShareCardPlacement();
 
             if (RootFrame.Content is not HomePage)
             {
@@ -645,40 +668,528 @@ public sealed partial class MainWindow : Window
 
         // Restore title bar buttons to the current app theme
         UpdateTitleBarTheme(RootWindowGrid.ActualTheme);
+        UpdateShareCardPlacement();
 
         NavigateFrameWithMotion(() => RootFrame.Navigate(typeof(SettingsPage), null, new SuppressNavigationTransitionInfo()), deeper: true);
+        RefreshTitleBarRegions();
+    }
+
+    // -----------------------------------------------------------------------------------------
+    // Floating background share progress & result card
+    // -----------------------------------------------------------------------------------------
+
+    private Services.Sharing.ShareJob? _trackedShareJob;
+    private Services.Sharing.ShareJob? _finishedShareJob;
+    private string? _finishedSharePlayerLink;
+    private Func<XamlRoot?, ElementTheme, Task>? _pendingShareReturn;
+    private Models.GameClip? _pendingShareReturnPlayerClip;
+    private List<Models.GameClip>? _pendingShareReturnPlaylist;
+    private Microsoft.UI.Dispatching.DispatcherQueueTimer? _shareCardHideTimer;
+
+    private void TryRestoreShareDialogAfterSettings()
+    {
+        var reopen = _pendingShareReturn;
+        if (reopen == null) return;
+        var playerClip = _pendingShareReturnPlayerClip;
+        var playlist = _pendingShareReturnPlaylist;
+        _pendingShareReturn = null;
+        _pendingShareReturnPlayerClip = null;
+        _pendingShareReturnPlaylist = null;
+
+        bool returnToPlayer = playerClip != null;
+        if (returnToPlayer)
+        {
+            OnNavigatedToPlayer(playerClip!, playlist ?? new List<Models.GameClip> { playerClip! });
+        }
+
+        // Wait briefly for the page/player transition to settle before reopening the ContentDialog
+        var timer = DispatcherQueue.CreateTimer();
+        timer.Interval = TimeSpan.FromMilliseconds(260);
+        timer.IsRepeating = false;
+        timer.Tick += (s, e) =>
+        {
+            timer.Stop();
+            if (Helpers.ShareUi.IsOpen || RootWindowGrid?.XamlRoot == null) return;
+            var theme = IsPlayerVisible ? ElementTheme.Dark : RootWindowGrid.ActualTheme;
+            _ = reopen(RootWindowGrid.XamlRoot, theme);
+        };
+        timer.Start();
+    }
+    private Microsoft.UI.Xaml.Media.Animation.Storyboard? _shareCardAnim;
+    private Microsoft.UI.Xaml.Media.Animation.Storyboard? _shareCardMoveAnim;
+    private Microsoft.UI.Xaml.Media.Animation.Storyboard? _shareCardStateAnim;
+    private Microsoft.UI.Xaml.Media.AcrylicBrush? _shareCardAcrylic;
+    private bool _shareCardHovered;
+    private bool _shareCardVisible;
+    private bool _shareCardShowingResult;
+    private double _shareCardTargetY;
+
+    private const double ShareCardBaseMargin = 20;
+
+    private void InitializeShareFloatingCard()
+    {
+        if (ShareFloatingCard == null) return;
+        _shareCardAcrylic = new Microsoft.UI.Xaml.Media.AcrylicBrush();
+        ShareFloatingCard.Background = _shareCardAcrylic;
+        Helpers.ThemeBrushes.Track(ShareFloatingCard, () =>
+        {
+            var theme = Helpers.ThemeBrushes.ThemeOf(ShareFloatingCard);
+            Helpers.Backdrop.ApplyAppSurface(_shareCardAcrylic, theme);
+            ShareFloatingCard.BorderBrush = Helpers.ThemeBrushes.Get("SurfaceStrokeColorFlyoutBrush", ShareFloatingCard);
+        });
+
+        if (PlayerViewControl != null)
+        {
+            PlayerViewControl.BottomBarClearanceChanged += (clearance, animate) =>
+            {
+                if (!IsPlayerVisible) return;
+                DispatcherQueue.TryEnqueue(() => UpdateShareCardPlacement(animate: animate));
+            };
+        }
+    }
+
+    private double ComputeShareCardTargetY()
+    {
+        if (!IsPlayerVisible || PlayerViewControl == null) return 0;
+        double clearance = PlayerViewControl.EffectiveBottomClearance;
+        return -Math.Max(0, clearance - ShareCardBaseMargin);
+    }
+
+    private void UpdateShareCardPlacement(bool animate = true)
+    {
+        if (ShareFloatingCard == null) return;
+        bool inPlayer = IsPlayerVisible;
+        ShareFloatingCard.RequestedTheme = inPlayer ? ElementTheme.Dark : ElementTheme.Default;
+        if (_shareCardAcrylic != null)
+        {
+            var theme = inPlayer ? ElementTheme.Dark : Helpers.ThemeBrushes.ThemeOf(ShareFloatingCard);
+            Helpers.Backdrop.ApplyAppSurface(_shareCardAcrylic, theme);
+        }
+
+        double targetY = ComputeShareCardTargetY();
+        bool moved = Math.Abs(targetY - _shareCardTargetY) >= 0.5;
+        _shareCardTargetY = targetY;
+
+        if (!_shareCardVisible)
+        {
+            ShareFloatingCardTranslation.Y = targetY + 14;
+            return;
+        }
+        if (!moved) return;
+
+        _shareCardMoveAnim?.Stop();
+        _shareCardMoveAnim = null;
+
+        if (!animate || Helpers.Motion.IsReduced)
+        {
+            ShareFloatingCardTranslation.Y = targetY;
+            return;
+        }
+
+        var sb = new Storyboard();
+        sb.Children.Add(Helpers.Motion.Spline(ShareFloatingCardTranslation, "Y", targetY, Helpers.Motion.Medium));
+        sb.Completed += (s, e) =>
+        {
+            if (!ReferenceEquals(_shareCardMoveAnim, sb)) return;
+            _shareCardMoveAnim = null;
+            ShareFloatingCardTranslation.Y = _shareCardTargetY;
+            sb.Stop();
+        };
+        _shareCardMoveAnim = sb;
+        Helpers.Motion.BeginExact(sb);
+    }
+
+    private void AnimateShareCardStateSwap()
+    {
+        if (ShareCardContentStack == null || ShareCardContentTranslation == null || Helpers.Motion.IsReduced) return;
+        _shareCardStateAnim?.Stop();
+        _shareCardStateAnim = null;
+
+        ShareCardContentStack.Opacity = 0;
+        ShareCardContentTranslation.Y = 6;
+        var sb = new Storyboard();
+        sb.Children.Add(Helpers.Motion.Spline(ShareCardContentStack, "Opacity", 1, Helpers.Motion.Short, from: 0));
+        sb.Children.Add(Helpers.Motion.Spline(ShareCardContentTranslation, "Y", 0, Helpers.Motion.Medium, from: 6));
+        sb.Completed += (s, e) =>
+        {
+            if (!ReferenceEquals(_shareCardStateAnim, sb)) return;
+            _shareCardStateAnim = null;
+            ShareCardContentStack.Opacity = 1;
+            ShareCardContentTranslation.Y = 0;
+            sb.Stop();
+        };
+        _shareCardStateAnim = sb;
+        Helpers.Motion.BeginExact(sb);
+    }
+
+    private void OnShareStarted(Services.Sharing.ShareJob job)
+    {
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            AttachTrackedShareJob(job);
+            _finishedShareJob = null;
+            _finishedSharePlayerLink = null;
+            StopShareCardTimer();
+            if (!Helpers.ShareUi.IsOpen)
+            {
+                RenderRunningShareCard(job);
+                ShowShareFloatingCard();
+            }
+        });
+    }
+
+    private void OnShareDialogOpenChanged(bool isOpen)
+    {
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            if (isOpen)
+            {
+                StopShareCardTimer();
+                HideShareFloatingCard();
+                return;
+            }
+
+            var current = App.GetService<Services.Sharing.ShareService>().Current;
+            if (current?.IsRunning == true)
+            {
+                AttachTrackedShareJob(current);
+                _finishedShareJob = null;
+                _finishedSharePlayerLink = null;
+                StopShareCardTimer();
+                RenderRunningShareCard(current);
+                ShowShareFloatingCard();
+            }
+        });
+    }
+
+    private void AttachTrackedShareJob(Services.Sharing.ShareJob job)
+    {
+        if (ReferenceEquals(_trackedShareJob, job)) return;
+        if (_trackedShareJob != null) _trackedShareJob.PropertyChanged -= OnTrackedShareJobChanged;
+        _trackedShareJob = job;
+        _trackedShareJob.PropertyChanged += OnTrackedShareJobChanged;
+    }
+
+    private void DetachTrackedShareJob()
+    {
+        if (_trackedShareJob == null) return;
+        _trackedShareJob.PropertyChanged -= OnTrackedShareJobChanged;
+        _trackedShareJob = null;
+    }
+
+    private void OnTrackedShareJobChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (sender is not Services.Sharing.ShareJob job) return;
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            if (!job.IsRunning || Helpers.ShareUi.IsOpen) return;
+            RenderRunningShareCard(job);
+            if (!_shareCardVisible) ShowShareFloatingCard();
+        });
+    }
+
+    private void RenderRunningShareCard(Services.Sharing.ShareJob job)
+    {
+        if (ShareFloatingCard == null) return;
+        var loc = App.GetService<ILocalizationService>();
+        bool swapped = _shareCardVisible && _shareCardShowingResult;
+        _shareCardShowingResult = false;
+        UpdateShareCardPlacement(animate: _shareCardVisible);
+
+        ShareCardIcon.Glyph = "\uE72D";
+        ShareCardIcon.Foreground = Helpers.ThemeBrushes.Get("AccentTextFillColorPrimaryBrush", ShareFloatingCard);
+        ShareCardTitle.Text = job.Clip.DisplayName;
+        // Avoid repeating a percentage in the subtitle when we already display it right beside the bar
+        ShareCardSubtitle.Text = job.Stage == Services.Sharing.ShareStage.Uploading && !job.IsIndeterminate
+            ? job.Status
+            : (string.IsNullOrEmpty(job.StageTitle) ? job.Status : job.StageTitle);
+
+        bool indeterminate = job.IsIndeterminate || job.Stage == Services.Sharing.ShareStage.Preparing;
+        ShareCardProgressRow.Visibility = Visibility.Visible;
+        ShareCardProgressBar.IsIndeterminate = indeterminate;
+        ShareCardProgressBar.Value = Math.Clamp(job.Progress, 0, 1);
+
+        if (indeterminate)
+        {
+            ShareCardPercent.Visibility = Visibility.Collapsed;
+        }
+        else
+        {
+            ShareCardPercent.Text = $"{Math.Clamp((int)Math.Round(job.Progress * 100), 0, 99)}%";
+            ShareCardPercent.Visibility = Visibility.Visible;
+        }
+
+        ShareCardOpenButton.Visibility = Visibility.Visible;
+        ToolTipService.SetToolTip(ShareCardOpenButton, loc["Share_OpenWindow"]);
+        ShareCardCancelIcon.Glyph = "\uE711";
+        ToolTipService.SetToolTip(ShareCardCancelButton, loc["Share_CancelJob"]);
+        ShareCardActions.Visibility = Visibility.Collapsed;
+        if (swapped) AnimateShareCardStateSwap();
     }
 
     /// <summary>
-    /// A share finished while its dialog was closed: say so where the user is (the player's OSD, or the
-    /// page's own notice). The link is already on the clipboard when that's turned on.
+    /// A share finished while its dialog was closed: show the interactive result card (with quick copy
+    /// / retry actions) right where the user is, and pause auto-dismiss while hovered.
     /// </summary>
     private void OnShareFinished(Services.Sharing.ShareJob job)
     {
-        if (Helpers.ShareUi.IsOpen || job.Stage == Services.Sharing.ShareStage.Cancelled) return;
-        var loc = App.GetService<ILocalizationService>();
-        bool failed = job.Stage == Services.Sharing.ShareStage.Failed;
-        string message = failed
-            ? string.Format(loc["Share_Notify_Failed"], job.Error)
-            : job.Link == null
-                ? loc["Share_Notify_File"]
-                : job.LinkCopied
-                    ? string.Format(loc["Share_Notify_Done"], job.Link)
-                    : string.Format(loc["Share_Notify_DoneNoCopy"], job.Clip.DisplayName);
+        DetachTrackedShareJob();
+        if (Helpers.ShareUi.IsOpen) return;
 
-        if (IsPlayerVisible)
+        DispatcherQueue.TryEnqueue(() =>
         {
-            // The OSD's big line stays short; the link goes on the details line
-            string title = failed ? loc["Share_Notify_Failed"].Split(':')[0] : job.Link == null ? loc["Share_Notify_File"] : loc[job.LinkCopied ? "Share_Status_DoneCopied" : "Share_Status_Done"];
-            App.GetService<PlayerViewModel>().ShowToast(title, failed ? job.Error : job.Link, ViewModels.OsdKind.Tracks);
+            if (job.Stage == Services.Sharing.ShareStage.Cancelled)
+            {
+                HideShareFloatingCard();
+                return;
+            }
+
+            var loc = App.GetService<ILocalizationService>();
+            var service = App.GetService<Services.Sharing.ShareService>();
+            bool failed = job.Stage == Services.Sharing.ShareStage.Failed;
+            _finishedShareJob = job;
+
+            var record = !failed && !string.IsNullOrEmpty(job.Link)
+                ? service.History.FirstOrDefault(r => r.Link == job.Link)
+                : null;
+            _finishedSharePlayerLink = record != null ? Helpers.PlayerLink.For(record) : null;
+
+            bool wasAlreadyVisible = _shareCardVisible;
+            _shareCardShowingResult = true;
+            UpdateShareCardPlacement(animate: wasAlreadyVisible);
+            ShareCardIcon.Glyph = failed ? "\uEA39" : "\uE73E";
+            ShareCardIcon.Foreground = Helpers.ThemeBrushes.Get(
+                failed ? "SystemFillColorCriticalBrush" : "AccentTextFillColorPrimaryBrush", ShareFloatingCard);
+
+            ShareCardTitle.Text = failed
+                ? loc["Share_Notify_FailedTitle"]
+                : job.Link == null
+                    ? loc["Share_Notify_File"]
+                    : loc[job.LinkCopied ? "Share_Status_DoneCopied" : "Share_Status_Done"];
+
+            ShareCardSubtitle.Text = failed
+                ? (job.Error ?? string.Empty)
+                : (job.Link ?? job.Clip.DisplayName);
+
+            ShareCardProgressRow.Visibility = Visibility.Collapsed;
+            ShareCardPercent.Visibility = Visibility.Collapsed;
+            ShareCardOpenButton.Visibility = Visibility.Collapsed;
+            ShareCardCancelIcon.Glyph = "\uE711";
+            ToolTipService.SetToolTip(ShareCardCancelButton, loc["Share_Close"]);
+
+            ShareCardCopyLinkButton.Content = BuildShareCardButtonContent("\uE71B", loc["Share_CopyLink"]);
+            ShareCardCopyLinkButton.Visibility = !failed && !string.IsNullOrEmpty(job.Link) ? Visibility.Visible : Visibility.Collapsed;
+
+            ShareCardCopyPlayerButton.Content = BuildShareCardButtonContent("\uE774", loc["Share_CopyPlayerLink"]);
+            ShareCardCopyPlayerButton.Visibility = !failed && !string.IsNullOrEmpty(_finishedSharePlayerLink) ? Visibility.Visible : Visibility.Collapsed;
+
+            ShareCardRetryButton.Content = BuildShareCardButtonContent("\uE72C", loc["Share_TryAgain"]);
+            ShareCardRetryButton.Visibility = failed ? Visibility.Visible : Visibility.Collapsed;
+
+            ShareCardActions.Visibility =
+                ShareCardCopyLinkButton.Visibility == Visibility.Visible ||
+                ShareCardCopyPlayerButton.Visibility == Visibility.Visible ||
+                ShareCardRetryButton.Visibility == Visibility.Visible
+                    ? Visibility.Visible
+                    : Visibility.Collapsed;
+
+            if (wasAlreadyVisible)
+            {
+                AnimateShareCardStateSwap();
+            }
+            else
+            {
+                ShowShareFloatingCard();
+            }
+            RestartShareCardHideTimer(failed ? 8500 : 7000);
+        });
+    }
+
+    private static StackPanel BuildShareCardButtonContent(string glyph, string text)
+    {
+        var sp = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+        sp.Children.Add(new FontIcon { Glyph = glyph, FontSize = 12, VerticalAlignment = VerticalAlignment.Center });
+        sp.Children.Add(new TextBlock { Text = text, FontSize = 12, VerticalAlignment = VerticalAlignment.Center });
+        return sp;
+    }
+
+    private void ShowShareFloatingCard()
+    {
+        if (ShareFloatingCard == null) return;
+        _shareCardTargetY = ComputeShareCardTargetY();
+        bool wasVisible = _shareCardVisible;
+        _shareCardVisible = true;
+        ShareFloatingCard.Visibility = Visibility.Visible;
+        _shareCardAnim?.Stop();
+        _shareCardMoveAnim?.Stop();
+        _shareCardAnim = null;
+        _shareCardMoveAnim = null;
+
+        if (Helpers.Motion.IsReduced)
+        {
+            ShareFloatingCard.Opacity = 1;
+            ShareFloatingCardTranslation.Y = _shareCardTargetY;
+            return;
         }
-        else if (RootFrame.Content is HomePage home)
+
+        double fromY = wasVisible ? ShareFloatingCardTranslation.Y : _shareCardTargetY + 14;
+        var sb = new Storyboard();
+        sb.Children.Add(Helpers.Motion.Spline(ShareFloatingCard, "Opacity", 1, Helpers.Motion.Short, from: ShareFloatingCard.Opacity));
+        sb.Children.Add(Helpers.Motion.Spline(ShareFloatingCardTranslation, "Y", _shareCardTargetY, Helpers.Motion.Medium, from: fromY));
+        sb.Completed += (s, e) =>
         {
-            home.ShowShareMessage(message, failed);
+            if (!ReferenceEquals(_shareCardAnim, sb)) return;
+            _shareCardAnim = null;
+            ShareFloatingCard.Opacity = 1;
+            ShareFloatingCardTranslation.Y = _shareCardTargetY;
+            sb.Stop();
+        };
+        _shareCardAnim = sb;
+        Helpers.Motion.BeginExact(sb);
+    }
+
+    private void HideShareFloatingCard()
+    {
+        if (ShareFloatingCard == null || !_shareCardVisible) return;
+        _shareCardVisible = false;
+        _shareCardShowingResult = false;
+        _shareCardAnim?.Stop();
+        _shareCardMoveAnim?.Stop();
+        _shareCardAnim = null;
+        _shareCardMoveAnim = null;
+
+        if (Helpers.Motion.IsReduced)
+        {
+            ShareFloatingCard.Opacity = 0;
+            ShareFloatingCardTranslation.Y = _shareCardTargetY + 14;
+            ShareFloatingCard.Visibility = Visibility.Collapsed;
+            return;
         }
-        else if (RootFrame.Content is SettingsPage settings)
+
+        double exitY = _shareCardTargetY + 14;
+        var sb = new Storyboard();
+        sb.Children.Add(Helpers.Motion.Spline(ShareFloatingCard, "Opacity", 0, Helpers.Motion.Short, accelerate: true));
+        sb.Children.Add(Helpers.Motion.Spline(ShareFloatingCardTranslation, "Y", exitY, Helpers.Motion.Short, accelerate: true));
+        sb.Completed += (s, e) =>
         {
-            settings.ShowShareMessage(message, failed);
+            if (!ReferenceEquals(_shareCardAnim, sb)) return;
+            _shareCardAnim = null;
+            if (!_shareCardVisible && ShareFloatingCard != null)
+            {
+                ShareFloatingCard.Opacity = 0;
+                ShareFloatingCardTranslation.Y = exitY;
+                ShareFloatingCard.Visibility = Visibility.Collapsed;
+            }
+            sb.Stop();
+        };
+        _shareCardAnim = sb;
+        Helpers.Motion.BeginExact(sb);
+    }
+
+    private void RestartShareCardHideTimer(int ms = 7000)
+    {
+        _shareCardHideTimer ??= DispatcherQueue.CreateTimer();
+        _shareCardHideTimer.Stop();
+        _shareCardHideTimer.Interval = TimeSpan.FromMilliseconds(ms);
+        _shareCardHideTimer.IsRepeating = false;
+        _shareCardHideTimer.Tick -= OnShareCardHideTimerTick;
+        _shareCardHideTimer.Tick += OnShareCardHideTimerTick;
+        if (!_shareCardHovered) _shareCardHideTimer.Start();
+    }
+
+    private void StopShareCardTimer() => _shareCardHideTimer?.Stop();
+
+    private void OnShareCardHideTimerTick(Microsoft.UI.Dispatching.DispatcherQueueTimer sender, object args)
+    {
+        sender.Stop();
+        if (!_shareCardHovered && App.GetService<Services.Sharing.ShareService>().Current?.IsRunning != true)
+        {
+            HideShareFloatingCard();
+        }
+    }
+
+    private void OnShareCardPointerEntered(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
+    {
+        _shareCardHovered = true;
+        StopShareCardTimer();
+    }
+
+    private void OnShareCardPointerExited(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
+    {
+        _shareCardHovered = false;
+        if (App.GetService<Services.Sharing.ShareService>().Current?.IsRunning != true && _shareCardVisible)
+        {
+            RestartShareCardHideTimer(3500);
+        }
+    }
+
+    private void OnShareCardTapped(object sender, Microsoft.UI.Xaml.Input.TappedRoutedEventArgs e)
+    {
+        // Ignore taps originating from buttons inside the card
+        DependencyObject? cur = e.OriginalSource as DependencyObject;
+        while (cur != null && !ReferenceEquals(cur, ShareFloatingCard))
+        {
+            if (cur is Microsoft.UI.Xaml.Controls.Primitives.ButtonBase) return;
+            cur = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(cur);
+        }
+        ReopenShareDialogFromCard();
+    }
+
+    private void OnShareCardOpenClick(object sender, RoutedEventArgs e) => ReopenShareDialogFromCard();
+
+    private void ReopenShareDialogFromCard()
+    {
+        var service = App.GetService<Services.Sharing.ShareService>();
+        var targetJob = service.Current?.IsRunning == true ? service.Current : _finishedShareJob;
+        if (targetJob == null || Helpers.ShareUi.IsOpen) return;
+
+        StopShareCardTimer();
+        HideShareFloatingCard();
+        var theme = IsPlayerVisible ? ElementTheme.Dark : RootWindowGrid.ActualTheme;
+        if (targetJob.Stage == Services.Sharing.ShareStage.Done)
+        {
+            _ = Helpers.ShareUi.ShowHistoryAsync(targetJob.Clip, RootWindowGrid.XamlRoot, theme);
+        }
+        else
+        {
+            _ = Helpers.ShareUi.ShowAsync(targetJob.Clip, RootWindowGrid.XamlRoot, theme,
+                editBeforeSharing: (range, destination) => Helpers.EditorLauncher.Open(targetJob.Clip, range: range, destination: destination));
+        }
+    }
+
+    private void OnShareCardCancelOrDismissClick(object sender, RoutedEventArgs e)
+    {
+        var service = App.GetService<Services.Sharing.ShareService>();
+        if (service.Current?.IsRunning == true)
+        {
+            service.Cancel();
+        }
+        else
+        {
+            StopShareCardTimer();
+            HideShareFloatingCard();
+        }
+    }
+
+    private void OnShareCardCopyLinkClick(object sender, RoutedEventArgs e)
+    {
+        if (string.IsNullOrEmpty(_finishedShareJob?.Link)) return;
+        if (Services.Sharing.ShareService.CopyText(_finishedShareJob.Link))
+        {
+            var loc = App.GetService<ILocalizationService>();
+            ShareCardCopyLinkButton.Content = BuildShareCardButtonContent("\uE73E", loc["Share_Copied"]);
+            RestartShareCardHideTimer(4500);
+        }
+    }
+
+    private void OnShareCardCopyPlayerClick(object sender, RoutedEventArgs e)
+    {
+        if (string.IsNullOrEmpty(_finishedSharePlayerLink)) return;
+        if (Services.Sharing.ShareService.CopyText(_finishedSharePlayerLink))
+        {
+            var loc = App.GetService<ILocalizationService>();
+            ShareCardCopyPlayerButton.Content = BuildShareCardButtonContent("\uE73E", loc["Share_Copied"]);
+            RestartShareCardHideTimer(4500);
         }
     }
 
@@ -686,6 +1197,13 @@ public sealed partial class MainWindow : Window
     {
         var playerVM = App.GetService<PlayerViewModel>();
         SetFullscreen(!playerVM.IsFullscreen);
+    }
+
+    private bool _isUpdatingFullscreen;
+
+    public void SetPlayerGlassSuspended(bool suspended)
+    {
+        PlayerViewControl?.SetVideoGlassSuspended(suspended || !_isWindowActive || Helpers.EditorLauncher.HasOpenWindows);
     }
 
     public void SetFullscreen(bool isFullscreen)
@@ -696,40 +1214,54 @@ public sealed partial class MainWindow : Window
             playerVM.IsFullscreen = isFullscreen;
         }
 
+        // Pause VideoGlass D3D11 mirror during presenter switch so swapchain resize doesn't contend on UI thread
+        PlayerViewControl?.SetVideoGlassSuspended(true);
+        _isUpdatingFullscreen = true;
         try
         {
-            var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
-            int disableTransitions = isFullscreen ? 1 : 0;
-            DwmSetWindowAttribute(hwnd, DWMWA_TRANSITIONS_FORCEDISABLED, ref disableTransitions, sizeof(int));
-        }
-        catch { }
-
-        if (isFullscreen)
-        {
-            AppWindow.SetPresenter(Microsoft.UI.Windowing.AppWindowPresenterKind.FullScreen);
-            AppTitleBar.Visibility = Visibility.Collapsed;
-            SetTitleBar(null);
-            PlayerViewControl.SetFullscreenLayout(true);
-        }
-        else
-        {
-            AppWindow.SetPresenter(Microsoft.UI.Windowing.AppWindowPresenterKind.Default);
-            PlayerViewControl.SetFullscreenLayout(false);
-
-            bool shouldShowCaption = true;
-            if (IsPlayerVisible && playerVM != null)
+            try
             {
-                shouldShowCaption = playerVM.IsControlsVisible;
+                var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
+                int disableTransitions = isFullscreen ? 1 : 0;
+                DwmSetWindowAttribute(hwnd, DWMWA_TRANSITIONS_FORCEDISABLED, ref disableTransitions, sizeof(int));
             }
+            catch { }
 
-            SetCaptionControlsVisible(shouldShowCaption, force: true);
-            EnsureWindowIcon();
-            UpdateTitleBarTheme(IsPlayerVisible ? ElementTheme.Dark : RootWindowGrid.ActualTheme);
+            if (isFullscreen)
+            {
+                AppWindow.SetPresenter(Microsoft.UI.Windowing.AppWindowPresenterKind.FullScreen);
+                AppTitleBar.Visibility = Visibility.Collapsed;
+                SetTitleBar(null);
+                PlayerViewControl?.SetFullscreenLayout(true);
+            }
+            else
+            {
+                AppWindow.SetPresenter(Microsoft.UI.Windowing.AppWindowPresenterKind.Default);
+                PlayerViewControl?.SetFullscreenLayout(false);
+
+                bool shouldShowCaption = true;
+                if (IsPlayerVisible && playerVM != null)
+                {
+                    shouldShowCaption = playerVM.IsControlsVisible;
+                }
+
+                SetCaptionControlsVisible(shouldShowCaption, force: true);
+                EnsureWindowIcon();
+                UpdateTitleBarTheme(IsPlayerVisible ? ElementTheme.Dark : RootWindowGrid.ActualTheme);
+            }
+        }
+        finally
+        {
+            _isUpdatingFullscreen = false;
+            DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+            {
+                SetPlayerGlassSuspended(false);
+            });
         }
 
         if (IsPlayerVisible)
         {
-            PlayerViewControl.SyncControlsVisibility(forceCursor: true);
+            PlayerViewControl?.SyncControlsVisibility(forceCursor: true);
         }
     }
 
@@ -870,6 +1402,7 @@ public sealed partial class MainWindow : Window
                 if (visible)
                 {
                     ExtendsContentIntoTitleBar = true;
+                    ApplyTitleBarHeightOption();
                     UpdateTitleBarTheme(IsPlayerVisible ? ElementTheme.Dark : RootWindowGrid.ActualTheme);
                     EnsureWindowIcon();
                 }
@@ -1069,7 +1602,9 @@ public sealed partial class MainWindow : Window
         ZoomIndicatorText.Text = Helpers.UiZoom.Format(Helpers.UiZoom.Current);
         ZoomInIndicatorButton.IsEnabled = Helpers.UiZoom.CanZoomIn;
         ZoomOutIndicatorButton.IsEnabled = Helpers.UiZoom.CanZoomOut;
-        ZoomResetIndicatorButton.Content = App.GetService<ILocalizationService>()["Zoom_Reset"];
+        var resetLabel = App.GetService<ILocalizationService>()["Zoom_Reset"];
+        Microsoft.UI.Xaml.Controls.ToolTipService.SetToolTip(ZoomResetIndicatorButton, resetLabel);
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(ZoomResetIndicatorButton, resetLabel);
     }
 
     private void ShowZoomIndicator()
@@ -1161,14 +1696,14 @@ public sealed partial class MainWindow : Window
         RefreshTitleBarRegions();
     }
 
-    /// <summary>Applies the drag region for whatever is on screen: player, settings or library.</summary>
+    /// <summary>Applies the drag region and OS caption button height (Tall 48px vs Standard 32px) for the active view.</summary>
     private void RefreshTitleBarRegions()
     {
         if (AppTitleBar == null) return;
         if (IsPlayerVisible)
         {
             AppTitleBar.Margin = new Thickness(48, 0, CaptionInset, 0);
-            AppTitleBar.Height = 36;
+            AppTitleBar.Height = 48;
         }
         else if (RootFrame.Content is Views.SettingsPage)
         {
@@ -1180,6 +1715,27 @@ public sealed partial class MainWindow : Window
             AppTitleBar.Margin = new Thickness(_libraryTitleBarLeft, 0, CaptionInset + _libraryTitleBarRight, 0);
             AppTitleBar.Height = _libraryTitleBarHeight;
         }
+        ApplyTitleBarHeightOption();
+    }
+
+    private void ApplyTitleBarHeightOption()
+    {
+        if (!Microsoft.UI.Windowing.AppWindowTitleBar.IsCustomizationSupported() || AppWindow?.TitleBar == null) return;
+        try
+        {
+            // Match Windows 11 Tall (48px) caption buttons whenever a 48px top chrome bar owns the top edge
+            // (video player header bar and HomePage's top horizontal nav bar). Use Standard (32px) elsewhere.
+            bool useTall = IsPlayerVisible ||
+                           (RootFrame.Content is not Views.SettingsPage && _libraryTitleBarHeight >= 44);
+            var target = useTall
+                ? Microsoft.UI.Windowing.TitleBarHeightOption.Tall
+                : Microsoft.UI.Windowing.TitleBarHeightOption.Standard;
+            if (AppWindow.TitleBar.PreferredHeightOption != target)
+            {
+                AppWindow.TitleBar.PreferredHeightOption = target;
+            }
+        }
+        catch { }
     }
 
     public void UpdateSettingsTitleBarMargin(double leftOffset)
@@ -1358,6 +1914,7 @@ public sealed partial class MainWindow : Window
         {
             _dragDepth = 0;
             ShowDropOverlay(false);
+            HideDragPill();
             ResetDragInfo();
         }
     }
@@ -1369,6 +1926,7 @@ public sealed partial class MainWindow : Window
         bool add = ZoneAt(e) == DropZone.Add;
         _dragDepth = 0;
         ShowDropOverlay(false);
+        HideDragPill(immediate: true);
         ResetDragInfo();
         if (Reeled.Views.InternalDrag.Active) return;
 

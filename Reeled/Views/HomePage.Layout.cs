@@ -106,6 +106,7 @@ public sealed partial class HomePage
         SidebarTranslate.X = 0;
         MainContentTranslate.X = 0;
         HeaderToolbarTranslate.X = 0;
+        HeaderSearchTranslate.X = 0;
 
         if (horizontal)
         {
@@ -135,6 +136,7 @@ public sealed partial class HomePage
 
         // The tab strip moves with the navigation: above the bar when it is at the top, else over the content
         PlaceTabStrip();
+        if (horizontal) LimitHorizontalNavWidth();
         // The floating selection bar / progress card clears the bottom bar
         FileOpHost.Margin = new Thickness(16, 0, 16, position == SidebarPosition.Bottom ? BottomBarHeight + 16 : 24);
 
@@ -144,6 +146,7 @@ public sealed partial class HomePage
         UpdateLibraryTitleBar();
         DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
         {
+            LimitHorizontalNavWidth();
             UpdateActiveIndicator(animate: false);
             UpdateLibraryTitleBar();
         });
@@ -190,8 +193,14 @@ public sealed partial class HomePage
         {
             case SidebarPosition.Top:
                 if (_tabStripStoryboard == null) HorizontalNavCaptionSpacer.Width = 140 / Helpers.UiZoom.Current;
+                LimitHorizontalNavWidth();
                 var (left, right) = TopBarDragGap(mw);
                 mw.SetLibraryTitleBar(left, right, TopBarHeight);
+                break;
+            case SidebarPosition.Bottom:
+                HorizontalNavCaptionSpacer.Width = 0;
+                LimitHorizontalNavWidth();
+                mw.SetLibraryTitleBar(48, 0, 36);
                 break;
             case SidebarPosition.Right:
                 mw.SetLibraryTitleBar(0, 0, 36);
@@ -220,19 +229,34 @@ public sealed partial class HomePage
         }
     }
 
-    /// <summary>Items scroll before they swallow the whole bar, so there is always room to drag.</summary>
+    /// <summary>
+    /// Lets the horizontal nav fill all available bar width on Bottom (and whenever the TabStrip owns
+    /// the title bar), reserving only a small drag strip on Top when the bar itself is the title bar.
+    /// </summary>
     private void LimitHorizontalNavWidth()
     {
-        if (!IsHorizontalNav) return;
-        double reserved = HorizontalNavLogo.ActualWidth + 32 + HorizontalNavFooterHost.ActualWidth + HorizontalNavCaptionSpacer.Width;
-        double max = HorizontalNavBar.ActualWidth - reserved - (_sidebarPosition == SidebarPosition.Top ? 72 : 0);
+        if (!IsHorizontalNav || HorizontalNavBar == null || HorizontalNavScroller == null) return;
+        bool needTopDragGap = _sidebarPosition == SidebarPosition.Top && !_tabStripShown;
+        if (!needTopDragGap)
+        {
+            HorizontalNavScroller.MaxWidth = double.PositiveInfinity;
+            HorizontalNavScroller.HorizontalAlignment = HorizontalAlignment.Stretch;
+            return;
+        }
+        if (HorizontalNavBar.ActualWidth <= 0) return;
+        double logoSpan = HorizontalNavLogo.ActualWidth + HorizontalNavLogo.Margin.Left + HorizontalNavLogo.Margin.Right;
+        double reserved = logoSpan + HorizontalNavFooterHost.ActualWidth + HorizontalNavCaptionSpacer.Width;
+        double max = HorizontalNavBar.ActualWidth - reserved - 24;
         HorizontalNavScroller.MaxWidth = Math.Max(120, max);
         HorizontalNavScroller.HorizontalAlignment = HorizontalAlignment.Left;
     }
 
     private void OnHorizontalNavLayoutChanged(object sender, SizeChangedEventArgs e)
     {
-        if (ReferenceEquals(sender, HorizontalNavBar)) LimitHorizontalNavWidth();
+        if (ReferenceEquals(sender, HorizontalNavBar) || ReferenceEquals(sender, HorizontalNavFooterHost) || ReferenceEquals(sender, HorizontalNavLogo))
+        {
+            LimitHorizontalNavWidth();
+        }
         if (_sidebarPosition == SidebarPosition.Top) UpdateLibraryTitleBar();
         QueueHorizontalIndicator(animate: false);
     }
@@ -252,6 +276,18 @@ public sealed partial class HomePage
 
     private readonly List<(FrameworkElement Element, Func<bool> IsSelected, TextBlock Label, FontIcon Icon)> _hNavEntries = new();
     private bool _hNavIndicatorShown;
+    private bool _navSectionsInitialized;
+    private bool _lastFavShown;
+    private bool _lastMomentsShown;
+    private bool _lastSharedShown;
+
+    private Border? _hFavHost;
+    private Border? _hMomentsHost;
+    private Border? _hSharedHost;
+    private TextBlock? _hHomeCount;
+    private TextBlock? _hFavCount;
+    private TextBlock? _hMomentsCount;
+    private TextBlock? _hSharedCount;
 
     private void BuildHorizontalNav(bool snapIndicator = true)
     {
@@ -259,28 +295,33 @@ public sealed partial class HomePage
         var loc = LayoutLoc;
         HorizontalNavItems.Children.Clear();
         _hNavEntries.Clear();
+        _hFavHost = null;
+        _hMomentsHost = null;
+        _hSharedHost = null;
+        _hHomeCount = null;
+        _hFavCount = null;
+        _hMomentsCount = null;
+        _hSharedCount = null;
 
         AddHorizontalTab("", loc["Nav_Home"], ViewModel.AllClipsCount, () => ViewModel.IsHomeSelected,
-            () => OnHomeTabClick(this, new RoutedEventArgs()));
-        if (IsNavSectionShown(NavigationSection.Favorites))
-        {
-            AddHorizontalTab("", loc["Nav_Favorites"], ViewModel.FavoritesCount, () => ViewModel.IsFavoritesSelected,
-                () => OnFavoritesTabClick(this, new RoutedEventArgs()), NavigationSection.Favorites);
-        }
-        if (IsNavSectionShown(NavigationSection.SavedMoments))
-        {
-            AddHorizontalTab("", loc["Nav_SavedMoments"], ViewModel.SavedMomentsCount, () => ViewModel.IsSavedMomentsSelected,
-                () => OnSavedMomentsTabClick(this, new RoutedEventArgs()), NavigationSection.SavedMoments);
-        }
-        var editor = CreateHorizontalItemButton("\uE70F", loc["Nav_ClipEditor"], 0, out var editorLabel, out var editorIcon);
+            () => OnHomeTabClick(this, new RoutedEventArgs()), out _hHomeCount);
+
+        _hFavHost = AddHorizontalTab("", loc["Nav_Favorites"], ViewModel.FavoritesCount, () => ViewModel.IsFavoritesSelected,
+            () => OnFavoritesTabClick(this, new RoutedEventArgs()), out _hFavCount, NavigationSection.Favorites,
+            initiallyVisible: IsNavSectionShown(NavigationSection.Favorites));
+
+        _hMomentsHost = AddHorizontalTab("", loc["Nav_SavedMoments"], ViewModel.SavedMomentsCount, () => ViewModel.IsSavedMomentsSelected,
+            () => OnSavedMomentsTabClick(this, new RoutedEventArgs()), out _hMomentsCount, NavigationSection.SavedMoments,
+            initiallyVisible: IsNavSectionShown(NavigationSection.SavedMoments));
+
+        var editor = CreateHorizontalItemButton("\uE8B2", loc["Nav_ClipEditor"], 0, out var editorLabel, out var editorIcon, out _);
         _hNavEntries.Add((editor, () => false, editorLabel, editorIcon));
         editor.Click += OnOpenEditorClick;
-        HorizontalNavItems.Children.Add(editor);
-        if (IsNavSectionShown(NavigationSection.Shared))
-        {
-            AddHorizontalTab("", loc["Nav_Shared"], ViewModel.SharedCount, () => ViewModel.IsSharedSelected,
-                () => OnSharedTabClick(this, new RoutedEventArgs()), NavigationSection.Shared);
-        }
+        HorizontalNavItems.Children.Add(WrapHorizontalHost(editor, visible: true));
+
+        _hSharedHost = AddHorizontalTab("", loc["Nav_Shared"], ViewModel.SharedCount, () => ViewModel.IsSharedSelected,
+            () => OnSharedTabClick(this, new RoutedEventArgs()), out _hSharedCount, NavigationSection.Shared,
+            initiallyVisible: IsNavSectionShown(NavigationSection.Shared));
 
         if (ViewModel.Directories.Count > 0)
         {
@@ -312,24 +353,23 @@ public sealed partial class HomePage
         if (snapIndicator) QueueHorizontalIndicator(animate: false);
     }
 
-    private Button CreateHorizontalItemButton(string glyph, string label, int count, out TextBlock labelText, out FontIcon icon, ImageSource? gameIcon = null)
+    private Button CreateHorizontalItemButton(string glyph, string label, int count, out TextBlock labelText, out FontIcon icon, out TextBlock countText, ImageSource? gameIcon = null)
     {
         icon = new FontIcon { Glyph = glyph, FontSize = 14, VerticalAlignment = VerticalAlignment.Center };
         labelText = new TextBlock { Text = label, FontSize = 13, VerticalAlignment = VerticalAlignment.Center, MaxWidth = 220, TextTrimming = TextTrimming.CharacterEllipsis };
+        countText = new TextBlock
+        {
+            Text = count > 0 ? count.ToString() : string.Empty,
+            FontSize = 11.5,
+            Foreground = Helpers.ThemeBrushes.Get("TextFillColorTertiaryBrush", this),
+            VerticalAlignment = VerticalAlignment.Center,
+            Visibility = count > 0 ? Visibility.Visible : Visibility.Collapsed
+        };
         var panel = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
         // A folder with a game icon shows that instead of the glyph (the glyph element stays for the tint logic)
         panel.Children.Add(gameIcon != null ? CreateGameIconElement(gameIcon, 18) : icon);
         panel.Children.Add(labelText);
-        if (count > 0)
-        {
-            panel.Children.Add(new TextBlock
-            {
-                Text = count.ToString(),
-                FontSize = 11.5,
-                Foreground = Helpers.ThemeBrushes.Get("TextFillColorTertiaryBrush", this),
-                VerticalAlignment = VerticalAlignment.Center
-            });
-        }
+        panel.Children.Add(countText);
         return new Button
         {
             Style = (Style)Application.Current.Resources["SubtleButtonStyle"],
@@ -339,9 +379,24 @@ public sealed partial class HomePage
         };
     }
 
-    private void AddHorizontalTab(string glyph, string label, int count, Func<bool> isSelected, Action invoke, NavigationSection? section = null)
+    private Border WrapHorizontalHost(UIElement child, bool visible)
     {
-        var button = CreateHorizontalItemButton(glyph, label, count, out var text, out var icon);
+        var host = new Border
+        {
+            Padding = new Thickness(0, 0, 2, 0),
+            VerticalAlignment = VerticalAlignment.Center,
+            Visibility = visible ? Visibility.Visible : Visibility.Collapsed,
+            Opacity = visible ? 1 : 0,
+            Child = child
+        };
+        host.SizeChanged += OnNavSectionHostSizeChanged;
+        return host;
+    }
+
+    private Border AddHorizontalTab(string glyph, string label, int count, Func<bool> isSelected, Action invoke,
+        out TextBlock countText, NavigationSection? section = null, bool initiallyVisible = true)
+    {
+        var button = CreateHorizontalItemButton(glyph, label, count, out var text, out var icon, out countText);
         NavigationSection target = section ?? NavigationSection.Home;
         // Ctrl+click and middle-click open the section in a new background tab
         button.Click += (s, e) =>
@@ -352,7 +407,25 @@ public sealed partial class HomePage
         AttachMiddleClickToOpen(button, () => OpenSectionInNewTab(target));
         button.ContextFlyout = CreateSectionVisibilityMenu(target);
         _hNavEntries.Add((button, isSelected, text, icon));
-        HorizontalNavItems.Children.Add(button);
+        var host = WrapHorizontalHost(button, initiallyVisible);
+        HorizontalNavItems.Children.Add(host);
+        return host;
+    }
+
+    private void UpdateHorizontalNavCounts()
+    {
+        if (!IsHorizontalNav) return;
+        static void SetCount(TextBlock? tb, int count)
+        {
+            if (tb == null) return;
+            tb.Text = count > 0 ? count.ToString() : string.Empty;
+            tb.Visibility = count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        }
+        SetCount(_hHomeCount, ViewModel.AllClipsCount);
+        SetCount(_hFavCount, ViewModel.FavoritesCount);
+        SetCount(_hMomentsCount, ViewModel.SavedMomentsCount);
+        SetCount(_hSharedCount, ViewModel.SharedCount);
+        QueueHorizontalIndicator(animate: false);
     }
 
     private void AddHorizontalFolder(DirectoryNode root)
@@ -368,7 +441,7 @@ public sealed partial class HomePage
             count = ViewModel.SelectedDirectory.ClipCount;
         }
 
-        var button = CreateHorizontalItemButton("", label, count, out var text, out var icon, root.GameIcon);
+        var button = CreateHorizontalItemButton("", label, count, out var text, out var icon, out _, root.GameIcon);
         button.Click += async (s, e) =>
         {
             if (IsCtrlDown())
@@ -383,7 +456,7 @@ public sealed partial class HomePage
         AttachMiddleClickToOpen(button, () => OpenFolderInNewTab(root));
         button.ContextFlyout = CreateHorizontalFolderMenu(root);
 
-        var group = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 0, VerticalAlignment = VerticalAlignment.Center };
+        var group = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 0, Margin = new Thickness(0, 0, 2, 0), VerticalAlignment = VerticalAlignment.Center };
         group.Children.Add(button);
         bool hasSubfolders = root.HasSubDirectories || root.SubDirectories.Count > 0;
 
@@ -473,13 +546,23 @@ public sealed partial class HomePage
         return entries;
     }
 
-    /// <summary>A folder row's menu in the dropdown: open in a new tab, game icon, file commands.</summary>
+    /// <summary>A folder row's menu in the dropdown: open in a new tab, Explorer/copy, file commands, game icon.</summary>
     private MenuFlyout CreateFolderRowMenu(DirectoryNode node)
     {
+        var loc = LayoutLoc;
         var menu = new MenuFlyout();
+        menu.Opening += OnFlyoutOpening;
+        menu.Opened += OnFlyoutOpened;
         menu.Items.Add(CreateOpenInNewTabItem(node));
-        AddGameIconMenu(menu.Items, node);
+        menu.Items.Add(new MenuFlyoutSeparator());
+        var open = new MenuFlyoutItem { Text = loc["FolderMenu_RevealExplorer"], Icon = new FontIcon { Glyph = "\uEC50" } };
+        open.Click += (s, e) => ViewModel.OpenFolderInExplorer(node);
+        var copy = new MenuFlyoutItem { Text = loc["FolderMenu_CopyPath"], Icon = new FontIcon { Glyph = "\uE8C8" } };
+        copy.Click += (s, e) => ViewModel.CopyFolderPath(node);
+        menu.Items.Add(open);
+        menu.Items.Add(copy);
         AddFolderFileMenuItems(menu.Items, node);
+        AddGameIconMenu(menu.Items, node);
         return menu;
     }
 
@@ -487,29 +570,60 @@ public sealed partial class HomePage
     {
         var loc = LayoutLoc;
         var menu = new MenuFlyout();
+        menu.Opening += OnFlyoutOpening;
+        menu.Opened += OnFlyoutOpened;
         menu.Items.Add(CreateOpenInNewTabItem(root));
         menu.Items.Add(new MenuFlyoutSeparator());
-        var open = new MenuFlyoutItem { Text = loc["FolderMenu_RevealExplorer"], Icon = new FontIcon { Glyph = "" } };
+        var open = new MenuFlyoutItem { Text = loc["FolderMenu_RevealExplorer"], Icon = new FontIcon { Glyph = "\uEC50" } };
         open.Click += (s, e) => ViewModel.OpenFolderInExplorer(root);
-        var copy = new MenuFlyoutItem { Text = loc["FolderMenu_CopyPath"], Icon = new FontIcon { Glyph = "" } };
+        var copy = new MenuFlyoutItem { Text = loc["FolderMenu_CopyPath"], Icon = new FontIcon { Glyph = "\uE8C8" } };
         copy.Click += (s, e) => ViewModel.CopyFolderPath(root);
         menu.Items.Add(open);
         menu.Items.Add(copy);
         AddFolderFileMenuItems(menu.Items, root);
         AddGameIconMenu(menu.Items, root);
+
+        int index = ViewModel.Directories.IndexOf(root);
+        if (root.IsWatchRoot && index >= 0 && ViewModel.Directories.Count > 1)
+        {
+            int last = ViewModel.Directories.Count - 1;
+            menu.Items.Add(new MenuFlyoutSeparator());
+            var moveItem = new MenuFlyoutSubItem { Text = loc["FolderMenu_Move"], Icon = new FontIcon { Glyph = "\uE8CB" } };
+            void MoveItem(string key, string glyph, int target, bool enabled)
+            {
+                var item = new MenuFlyoutItem { Text = loc[key], Icon = new FontIcon { Glyph = glyph }, IsEnabled = enabled };
+                item.Click += (s, args) => MoveWatchFolder(root, target);
+                moveItem.Items.Add(item);
+            }
+            MoveItem("FolderMenu_MoveUp", "\uE74A", index - 1, index > 0);
+            MoveItem("FolderMenu_MoveDown", "\uE74B", index + 1, index < last);
+            moveItem.Items.Add(new MenuFlyoutSeparator());
+            MoveItem("FolderMenu_MoveTop", "\uEDDB", 0, index > 0);
+            MoveItem("FolderMenu_MoveBottom", "\uEDDC", last, index < last);
+            menu.Items.Add(moveItem);
+        }
+
+        if (root.IsWatchRoot)
+        {
+            menu.Items.Add(new MenuFlyoutSeparator());
+            var remove = new MenuFlyoutItem { Text = loc["FolderMenu_Remove"], Icon = new FontIcon { Glyph = "\uECC9" } };
+            remove.Click += (s, e) => _ = ViewModel.RemoveDirectoryAsync(root);
+            menu.Items.Add(remove);
+        }
         return menu;
     }
 
     private void UpdateHorizontalNavVisuals()
     {
         if (!IsHorizontalNav) return;
-        var primary = Helpers.ThemeBrushes.Get("TextFillColorPrimaryBrush", this);
-        var secondary = Helpers.ThemeBrushes.Get("TextFillColorSecondaryBrush", this);
+        bool isLight = (ActualTheme != ElementTheme.Default ? ActualTheme : App.CurrentTheme) == ElementTheme.Light;
+        Brush selectedBrush = isLight ? NavSelectedLightBrush : NavSelectedDarkBrush;
+        Brush idleBrush = isLight ? NavIdleLightBrush : NavIdleDarkBrush;
         foreach (var (_, isSelected, label, icon) in _hNavEntries)
         {
             bool selected = isSelected();
-            label.Foreground = selected ? primary : secondary;
-            icon.Foreground = selected ? primary : secondary;
+            label.Foreground = selected ? selectedBrush : idleBrush;
+            icon.Foreground = selected ? selectedBrush : idleBrush;
             label.FontWeight = selected ? Microsoft.UI.Text.FontWeights.SemiBold : Microsoft.UI.Text.FontWeights.Normal;
         }
     }
@@ -692,29 +806,65 @@ public sealed partial class HomePage
         };
     }
 
+    private void OnNavSectionHostSizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        if (sender is FrameworkElement fe)
+        {
+            fe.Clip = new RectangleGeometry { Rect = new Windows.Foundation.Rect(0, 0, e.NewSize.Width, e.NewSize.Height) };
+        }
+    }
+
     private void ApplyNavSectionVisibility()
     {
         bool favorites = IsNavSectionShown(NavigationSection.Favorites);
         bool moments = IsNavSectionShown(NavigationSection.SavedMoments);
         bool shared = IsNavSectionShown(NavigationSection.Shared);
-        bool changed = (FavoritesNavButton.Visibility == Visibility.Visible) != favorites ||
-                       (SavedMomentsNavButton.Visibility == Visibility.Visible) != moments ||
-                       (SharedNavButton.Visibility == Visibility.Visible) != shared;
 
-        FavoritesNavButton.Visibility = favorites ? Visibility.Visible : Visibility.Collapsed;
-        SavedMomentsNavButton.Visibility = moments ? Visibility.Visible : Visibility.Collapsed;
-        SharedNavButton.Visibility = shared ? Visibility.Visible : Visibility.Collapsed;
+        if (!_navSectionsInitialized)
+        {
+            _navSectionsInitialized = true;
+            _lastFavShown = favorites;
+            _lastMomentsShown = moments;
+            _lastSharedShown = shared;
+            FavoritesNavHost.Visibility = favorites ? Visibility.Visible : Visibility.Collapsed;
+            SavedMomentsNavHost.Visibility = moments ? Visibility.Visible : Visibility.Collapsed;
+            SharedNavHost.Visibility = shared ? Visibility.Visible : Visibility.Collapsed;
+            return;
+        }
+
+        bool favChanged = _lastFavShown != favorites;
+        bool momentsChanged = _lastMomentsShown != moments;
+        bool sharedChanged = _lastSharedShown != shared;
+        bool changed = favChanged || momentsChanged || sharedChanged;
+
+        _lastFavShown = favorites;
+        _lastMomentsShown = moments;
+        _lastSharedShown = shared;
+
+        if (changed)
+        {
+            void SyncIndicator() => DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () => UpdateActiveIndicator(animate: true));
+            if (favChanged) Helpers.Motion.Reveal(FavoritesNavHost, favorites, SyncIndicator);
+            if (momentsChanged) Helpers.Motion.Reveal(SavedMomentsNavHost, moments, SyncIndicator);
+            if (sharedChanged) Helpers.Motion.Reveal(SharedNavHost, shared, SyncIndicator);
+
+            if (IsHorizontalNav)
+            {
+                void SyncHorizontal()
+                {
+                    LimitHorizontalNavWidth();
+                    QueueHorizontalIndicator(animate: true);
+                }
+                if (favChanged && _hFavHost != null) Helpers.Motion.RevealHorizontal(_hFavHost, favorites, SyncHorizontal);
+                if (momentsChanged && _hMomentsHost != null) Helpers.Motion.RevealHorizontal(_hMomentsHost, moments, SyncHorizontal);
+                if (sharedChanged && _hSharedHost != null) Helpers.Motion.RevealHorizontal(_hSharedHost, shared, SyncHorizontal);
+            }
+        }
 
         if ((ViewModel.IsFavoritesSelected && !favorites) || (ViewModel.IsSavedMomentsSelected && !moments) ||
             (ViewModel.IsSharedSelected && !shared))
         {
             OnHomeTabClick(this, new RoutedEventArgs());
-        }
-
-        if (changed)
-        {
-            DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () => UpdateActiveIndicator(animate: false));
-            BuildHorizontalNav();
         }
     }
 
@@ -722,6 +872,8 @@ public sealed partial class HomePage
     {
         var loc = LayoutLoc;
         var menu = new MenuFlyout();
+        menu.Opening += OnFlyoutOpening;
+        menu.Opened += OnFlyoutOpened;
         menu.Items.Add(CreateOpenInNewTabItem(() => OpenSectionInNewTab(section)));
         // Home can't be hidden, so it has nothing but the tab entry
         if (section == NavigationSection.Home) return menu;
@@ -763,6 +915,7 @@ public sealed partial class HomePage
         HorizontalNavItems.SizeChanged += OnHorizontalNavLayoutChanged;
         HorizontalNavScroller.SizeChanged += OnHorizontalNavLayoutChanged;
         HorizontalNavFooterHost.SizeChanged += OnHorizontalNavLayoutChanged;
+        HorizontalNavLogo.SizeChanged += OnHorizontalNavLayoutChanged;
         HorizontalNavBar.SizeChanged += OnHorizontalNavLayoutChanged;
 
         ViewModel.Directories.CollectionChanged += (s, e) => BuildHorizontalNav();
@@ -784,8 +937,8 @@ public sealed partial class HomePage
                 case nameof(HomeViewModel.FavoritesCount):
                 case nameof(HomeViewModel.SavedMomentsCount):
                 case nameof(HomeViewModel.SharedCount):
+                    UpdateHorizontalNavCounts();
                     ApplyNavSectionVisibility();
-                    BuildHorizontalNav();
                     break;
             }
         };

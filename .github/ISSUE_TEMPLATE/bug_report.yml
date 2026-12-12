@@ -13,8 +13,8 @@ body:
     id: version
     attributes:
       label: Reeled version
-      description: Settings › About shows it (e.g. 1.2.0).
-      placeholder: "1.2.0"
+      description: Settings › About shows it (e.g. 2.2.0).
+      placeholder: "2.2.0"
     validations:
       required: true
 
@@ -25,6 +25,8 @@ body:
       options:
         - Library (clips, folders, search)
         - Player
+        - Clip Editor
+        - Sharing
         - Moments
         - Settings
         - Updates

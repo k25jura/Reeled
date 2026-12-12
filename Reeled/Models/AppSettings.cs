@@ -87,6 +87,11 @@ public class AppSettings
     public double EditorTimelineHeight { get; set; } = 250;
     public int EditorPreviewDivisor { get; set; } = 1;
     public bool EditorTimelineSnap { get; set; } = true;
+    /// <summary>0 = MP4 (H.264), 1 = WebM (VP9).</summary>
+    public int EditorDefaultFormat { get; set; } = 0;
+    public bool EditorPreferHardwareEncoder { get; set; } = true;
+    public int EditorDefaultAudioBitrateKbps { get; set; } = 160;
+    public bool EditorExportBesideSource { get; set; } = false;
     public List<string> RecentEditorProjects { get; set; } = new();
     public DateTime? LastUpdateCheckUtc { get; set; }
     /// <summary>Download updates in the background; they install when Reeled closes.</summary>

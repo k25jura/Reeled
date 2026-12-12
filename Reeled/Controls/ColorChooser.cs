@@ -130,6 +130,42 @@ public sealed class ColorChooser : UserControl
     // Public surface
     // ---------------------------------------------------------------------------------------------
 
+    /// <summary>Updates presets and recents in one pass, skipping rebuild when nothing changed.</summary>
+    public void SetChoices(IReadOnlyList<ColorChoice>? presets, IReadOnlyList<string>? recents)
+    {
+        var nextPresets = presets ?? Array.Empty<ColorChoice>();
+        var nextRecents = recents ?? Array.Empty<string>();
+        if (PresetsEqual(_presets, nextPresets) && RecentsEqual(_recents, nextRecents)) return;
+        _presets = nextPresets;
+        _recents = nextRecents;
+        RequestRebuild();
+    }
+
+    private static bool PresetsEqual(IReadOnlyList<ColorChoice> a, IReadOnlyList<ColorChoice> b)
+    {
+        if (a.Count != b.Count) return false;
+        for (int i = 0; i < a.Count; i++)
+        {
+            if (!string.Equals(a[i].Value, b[i].Value, StringComparison.OrdinalIgnoreCase) ||
+                a[i].Color != b[i].Color ||
+                !string.Equals(a[i].Name, b[i].Name, StringComparison.Ordinal) ||
+                !string.Equals(a[i].Glyph, b[i].Glyph, StringComparison.Ordinal) ||
+                a[i].DividerAfter != b[i].DividerAfter)
+                return false;
+        }
+        return true;
+    }
+
+    private static bool RecentsEqual(IReadOnlyList<string> a, IReadOnlyList<string> b)
+    {
+        if (a.Count != b.Count) return false;
+        for (int i = 0; i < a.Count; i++)
+        {
+            if (!string.Equals(a[i], b[i], StringComparison.OrdinalIgnoreCase)) return false;
+        }
+        return true;
+    }
+
     public IReadOnlyList<ColorChoice> Presets
     {
         get => _presets;
@@ -261,11 +297,14 @@ public sealed class ColorChooser : UserControl
 
     private void AddDivider()
     {
-        var divider = (Border)XamlReader.Load(
-            "<Border xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation' Width='1' VerticalAlignment='Center' " +
-            "Background='{ThemeResource DividerStrokeColorDefaultBrush}' />");
-        divider.Height = (_swatchSize + 8) * 0.62;
-        divider.Margin = new Thickness(4, 0, 4, 0);
+        var divider = new Border
+        {
+            Width = 1,
+            Height = (_swatchSize + 8) * 0.62,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(4, 0, 4, 0)
+        };
+        ThemeBrushes.Bind(divider, Border.BackgroundProperty, "DividerStrokeColorDefaultBrush");
         _row.Children.Add(divider);
     }
 
@@ -274,11 +313,15 @@ public sealed class ColorChooser : UserControl
         double inner = _swatchSize, outer = inner + 8;
         double checkSize = Math.Max(10, Math.Round(inner * 0.5));
 
-        var ring = (Ellipse)XamlReader.Load(
-            "<Ellipse xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation' StrokeThickness='2' " +
-            "Stroke='{ThemeResource TextFillColorPrimaryBrush}' IsHitTestVisible='False' />");
-        ring.Width = ring.Height = outer;
-        ring.Opacity = 0;
+        var ring = new Ellipse
+        {
+            Width = outer,
+            Height = outer,
+            StrokeThickness = 2,
+            Opacity = 0,
+            IsHitTestVisible = false
+        };
+        ThemeBrushes.Bind(ring, Shape.StrokeProperty, "TextFillColorPrimaryBrush");
 
         var fill = new Ellipse
         {

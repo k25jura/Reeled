@@ -68,8 +68,8 @@ public sealed partial class MainWindow
         // answer for outside drags and where the pill takes over from the system caption.
         RootWindowGrid.AddHandler(UIElement.DragOverEvent, new DragEventHandler(OnAnyDragOver), true);
         RootWindowGrid.AddHandler(UIElement.DragLeaveEvent, new DragEventHandler((s, e) => SchedulePillHide()), true);
-        RootWindowGrid.AddHandler(UIElement.DropEvent, new DragEventHandler((s, e) => HideDragPill()), true);
-        InternalDrag.Ended += () => DispatcherQueue.TryEnqueue(HideDragPill);
+        RootWindowGrid.AddHandler(UIElement.DropEvent, new DragEventHandler((s, e) => HideDragPill(immediate: true)), true);
+        InternalDrag.Ended += () => DispatcherQueue.TryEnqueue(() => HideDragPill());
     }
 
     private static bool HasStorageItems(DragEventArgs e)
@@ -81,6 +81,7 @@ public sealed partial class MainWindow
     private static void HideSystemCaption(DragEventArgs e)
     {
         if (e.DragUIOverride == null) return;
+        e.DragUIOverride.Caption = string.Empty;
         e.DragUIOverride.IsCaptionVisible = false;
         e.DragUIOverride.IsGlyphVisible = false;
     }
@@ -112,10 +113,7 @@ public sealed partial class MainWindow
             else
             {
                 e.AcceptedOperation = DataPackageOperation.Copy;
-                if (e.DragUIOverride != null)
-                {
-                    e.DragUIOverride.Caption = zone == DropZone.Add ? (loc?["Drag_AddToLibrary"] ?? "Add to library") : (loc?["Drag_Open"] ?? "Open");
-                }
+                HideSystemCaption(e);
                 pill = zone == DropZone.Add
                     ? (loc?["Drag_AddToLibrary"] ?? "Add to library", InternalDrag.GlyphAdd, true)
                     : (loc?["Drag_Open"] ?? "Open", InternalDrag.GlyphOpen, true);
@@ -359,9 +357,19 @@ public sealed partial class MainWindow
         HideDragPill();
     }
 
-    private void HideDragPill()
+    private void HideDragPill(bool immediate = false)
     {
         _pillHideTimer?.Stop();
+        if (immediate)
+        {
+            _pillShown = false;
+            _pillStoryboard?.Stop();
+            _pillStoryboard = null;
+            DragPill.Opacity = 0;
+            DragPillScale.ScaleX = DragPillScale.ScaleY = 0.92;
+            DragPillHost.Visibility = Visibility.Collapsed;
+            return;
+        }
         if (!_pillShown) return;
         _pillShown = false;
         AnimatePill(false);

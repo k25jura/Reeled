@@ -37,7 +37,7 @@ public static partial class PlayerLink
         {
             link += "&e=" + new DateTimeOffset(DateTime.SpecifyKind(expires, DateTimeKind.Utc)).ToUnixTimeSeconds();
         }
-        string name = Path.GetFileNameWithoutExtension(share.ClipPath).Trim();
+        string name = (share.EditedTitle ?? Path.GetFileNameWithoutExtension(share.ClipPath)).Trim();
         // Cut by characters, never through the middle of an emoji's surrogate pair
         if (name.Length > NameMax) name = name[..(char.IsHighSurrogate(name[NameMax - 1]) ? NameMax - 1 : NameMax)];
         if (name.Length > 0) link += "&n=" + Uri.EscapeDataString(name);

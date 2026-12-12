@@ -79,7 +79,7 @@ public static class SingleInstanceService
                     string? line;
                     while ((line = await reader.ReadLineAsync()) != null)
                     {
-                        if (!string.IsNullOrWhiteSpace(line) && File.Exists(line) && NavigationService.IsVideoFilePath(line))
+                        if (!string.IsNullOrWhiteSpace(line) && App.CanOpenFile(line))
                         {
                             files.Add(line);
                         }
@@ -90,8 +90,7 @@ public static class SingleInstanceService
                         App.DispatcherQueue?.TryEnqueue(async () =>
                         {
                             BringToForeground();
-                            var nav = App.GetService<INavigationService>();
-                            await nav.OpenVideoFilesAsync(files);
+                            await App.OpenFilesAsync(files);
                         });
                     }
                     else

@@ -10,15 +10,20 @@ namespace Reeled.Controls;
 
 /// <summary>
 /// The player's timeline. A thin track that thickens under the pointer, an accent progress fill, a
-/// "where you would land" preview fill with a time bubble, and a thumb that grows on hover and gets a
-/// soft halo while dragging. Everything that moves per frame is a render transform, so playback
-/// updates never cause layout.
+/// "where you would land" preview fill with a time bubble, and a Windows 11 Slider-style concentric
+/// thumb (elevated outer ring + accent inner dot that expands on hover and contracts while dragging).
+/// Everything that moves per frame is a render transform, so playback updates never cause layout.
 /// </summary>
 public sealed class SeekBar : Grid
 {
     private const double TrackHeight = 4;
     private const double HoverTrackScale = 1.6;
-    private const double ThumbSize = 14;
+    private const double ThumbOuterSize = 20;
+    private const double ThumbInnerSize = 18;
+    private const double ThumbIdleInnerScale = 0.58;
+    private const double ThumbHoverInnerScale = 0.72;
+    private const double ThumbDragInnerScale = 0.45;
+    private const double TrackInset = 16;
 
     private readonly Grid _trackHost = new() { Height = TrackHeight * HoverTrackScale + 6, VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = false };
     private readonly Border _track = new() { Height = TrackHeight, CornerRadius = new CornerRadius(TrackHeight / 2), VerticalAlignment = VerticalAlignment.Center };
@@ -28,12 +33,11 @@ public sealed class SeekBar : Grid
     private readonly ScaleTransform _hoverFillScale = new() { ScaleX = 0, ScaleY = 1 };
     private readonly ScaleTransform _fillScale = new() { ScaleX = 0, ScaleY = 1 };
 
-    private readonly Grid _thumbHost = new() { Width = ThumbSize * 2.4, Height = ThumbSize * 2.4, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = false };
-    private readonly Ellipse _halo = new() { Width = ThumbSize * 2.4, Height = ThumbSize * 2.4, Opacity = 0 };
-    private readonly Ellipse _thumb = new() { Width = ThumbSize, Height = ThumbSize };
+    private readonly Grid _thumbHost = new() { Width = TrackInset * 2, Height = TrackInset * 2, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = false };
+    private readonly Ellipse _thumbOuter = new() { Width = ThumbOuterSize, Height = ThumbOuterSize, StrokeThickness = 1, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+    private readonly Ellipse _thumbInner = new() { Width = ThumbInnerSize, Height = ThumbInnerSize, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
     private readonly TranslateTransform _thumbTranslate = new();
-    private readonly ScaleTransform _thumbScale = new() { ScaleX = 0.72, ScaleY = 0.72, CenterX = ThumbSize / 2, CenterY = ThumbSize / 2 };
-    private readonly ScaleTransform _haloScale = new() { ScaleX = 0.5, ScaleY = 0.5, CenterX = ThumbSize * 1.2, CenterY = ThumbSize * 1.2 };
+    private readonly ScaleTransform _thumbInnerScale = new() { ScaleX = ThumbIdleInnerScale, ScaleY = ThumbIdleInnerScale, CenterX = ThumbInnerSize / 2, CenterY = ThumbInnerSize / 2 };
 
     private readonly Border _bubble = new()
     {
@@ -44,13 +48,15 @@ public sealed class SeekBar : Grid
         IsHitTestVisible = false,
         Opacity = 0
     };
-    private readonly TextBlock _bubbleText = new() { FontSize = 12, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold };
-    private readonly TranslateTransform _bubbleTranslate = new() { Y = -26 };
+    private readonly TextBlock _bubbleText = new() { FontSize = 12, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+        TextTrimming = TextTrimming.CharacterEllipsis };
+    private readonly TranslateTransform _bubbleTranslate = new() { Y = -32 };
 
     private bool _isHovered;
     private bool _isDragging;
     private double _value;
     private double _hoverX;
+    private double TrackWidth => Math.Max(0, ActualWidth - 2 * TrackInset);
 
     /// <summary>Moment markers are drawn here, aligned with the track.</summary>
     public Canvas MarkersCanvas { get; } = new() { Height = 8, VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = false };
@@ -77,16 +83,8 @@ public sealed class SeekBar : Grid
 
     public SeekBar()
     {
-        Height = 32;
+        Height = Math.Ceiling(2 * TrackInset);
         Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
-
-        _track.Background = new SolidColorBrush(Windows.UI.Color.FromArgb(64, 255, 255, 255));
-        _hoverFill.Background = new SolidColorBrush(Windows.UI.Color.FromArgb(60, 255, 255, 255));
-        _fill.Background = Helpers.ThemeBrushes.Get("AccentFillColorDefaultBrush", ElementTheme.Dark);
-        _halo.Fill = Helpers.ThemeBrushes.Get("AccentFillColorDefaultBrush", ElementTheme.Dark);
-        _thumb.Fill = new SolidColorBrush(Microsoft.UI.Colors.White);
-        _thumb.Stroke = new SolidColorBrush(Windows.UI.Color.FromArgb(60, 0, 0, 0));
-        _thumb.StrokeThickness = 1;
 
         _track.RenderTransform = _trackScale;
         _track.RenderTransformOrigin = new Windows.Foundation.Point(0.5, 0.5);
@@ -98,26 +96,24 @@ public sealed class SeekBar : Grid
         _trackHost.Children.Add(_track);
         _trackHost.Children.Add(_hoverFill);
         _trackHost.Children.Add(_fill);
+        _trackHost.Margin = MarkersCanvas.Margin = new Thickness(TrackInset, 0, TrackInset, 0);
         Children.Add(_trackHost);
         Children.Add(MarkersCanvas);
 
-        _halo.RenderTransform = _haloScale;
-        _thumb.RenderTransform = _thumbScale;
-        _thumb.HorizontalAlignment = HorizontalAlignment.Center;
-        _thumb.VerticalAlignment = VerticalAlignment.Center;
-        _thumbHost.Children.Add(_halo);
-        _thumbHost.Children.Add(_thumb);
+        _thumbInner.RenderTransform = _thumbInnerScale;
+        _thumbHost.Children.Add(_thumbOuter);
+        _thumbHost.Children.Add(_thumbInner);
         _thumbHost.RenderTransform = _thumbTranslate;
-        _halo.Opacity = 0;
         Children.Add(_thumbHost);
 
-        _bubble.Background = new SolidColorBrush(Windows.UI.Color.FromArgb(235, 28, 28, 28));
-        _bubble.BorderBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(40, 255, 255, 255));
         _bubble.BorderThickness = new Thickness(1);
-        _bubbleText.Foreground = new SolidColorBrush(Microsoft.UI.Colors.White);
         _bubble.Child = _bubbleText;
         _bubble.RenderTransform = _bubbleTranslate;
         Children.Add(_bubble);
+
+        ApplyTheme();
+        Loaded += (_, _) => ApplyTheme();
+        ActualThemeChanged += (_, _) => ApplyTheme();
 
         PointerEntered += OnPointerEntered;
         PointerExited += OnPointerExited;
@@ -128,39 +124,38 @@ public sealed class SeekBar : Grid
         PointerCaptureLost += OnPointerCaptureLost;
         SizeChanged += (s, e) =>
         {
-            Clip = null;
+            _fill.Width = _hoverFill.Width = TrackWidth;
+            _bubble.MaxWidth = ActualWidth;
             SetVisualValue(_value);
-            UpdateHover(_hoverX);
+            if (_isHovered || _isDragging) UpdateHover(_hoverX);
         };
     }
 
     private void SetVisualValue(double value)
     {
         _value = Math.Clamp(double.IsFinite(value) ? value : 0, 0, 100);
-        double width = ActualWidth;
+        double width = TrackWidth;
         if (width <= 0) return;
         double fraction = _value / 100.0;
-        _fill.Width = width;
-        _hoverFill.Width = width;
         _fillScale.ScaleX = fraction;
-        _thumbTranslate.X = fraction * width - _thumbHost.Width / 2;
+        _thumbTranslate.X = fraction * width;
     }
 
-    private double ValueAt(double x) => ActualWidth <= 0 ? 0 : Math.Clamp(x / ActualWidth * 100.0, 0, 100);
+    private double ValueAt(double x) => TrackWidth <= 0 ? 0 : Math.Clamp((x - TrackInset) / TrackWidth * 100.0, 0, 100);
 
     private void UpdateHover(double x)
     {
         _hoverX = x;
-        double width = ActualWidth;
-        if (width <= 0) return;
-        double fraction = Math.Clamp(x / width, 0, 1);
+        if (TrackWidth <= 0) return;
+        double value = ValueAt(x);
+        double fraction = value / 100;
         _hoverFillScale.ScaleX = fraction;
 
-        string text = FormatPreview?.Invoke(fraction * 100.0) ?? string.Empty;
-        _bubbleText.Text = text;
-        _bubble.Measure(new Windows.Foundation.Size(double.PositiveInfinity, double.PositiveInfinity));
+        string text = FormatPreview?.Invoke(value) ?? string.Empty;
+        if (_bubbleText.Text != text) _bubbleText.Text = text;
+        _bubble.Measure(new Windows.Foundation.Size(ActualWidth, double.PositiveInfinity));
         double bw = _bubble.DesiredSize.Width;
-        _bubbleTranslate.X = Math.Clamp(fraction * width - bw / 2, -8, width - bw + 8);
+        _bubbleTranslate.X = Math.Clamp(TrackInset + fraction * TrackWidth - bw / 2, 0, Math.Max(0, ActualWidth - bw));
     }
 
     private void OnPointerEntered(object sender, PointerRoutedEventArgs e)
@@ -224,23 +219,51 @@ public sealed class SeekBar : Grid
         DragCompleted?.Invoke(this, value);
     }
 
-    /// <summary>Idle: thin track, small thumb. Hover: thicker track, full thumb, preview. Drag: halo.</summary>
+    private void ApplyTheme()
+    {
+        var theme = RequestedTheme != ElementTheme.Default ? RequestedTheme : ActualTheme;
+        bool isLight = theme == ElementTheme.Light;
+        var accent = Helpers.ThemeBrushes.Get("AccentFillColorDefaultBrush", isLight ? ElementTheme.Light : ElementTheme.Dark);
+
+        _fill.Background = accent;
+        _thumbInner.Fill = accent;
+
+        if (isLight)
+        {
+            _track.Background = new SolidColorBrush(Windows.UI.Color.FromArgb(56, 0, 0, 0));
+            _hoverFill.Background = new SolidColorBrush(Windows.UI.Color.FromArgb(36, 0, 0, 0));
+            _thumbOuter.Fill = new SolidColorBrush(Microsoft.UI.Colors.White);
+            _thumbOuter.Stroke = new SolidColorBrush(Windows.UI.Color.FromArgb(46, 0, 0, 0));
+            _bubble.Background = new SolidColorBrush(Windows.UI.Color.FromArgb(242, 249, 249, 249));
+            _bubble.BorderBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(32, 0, 0, 0));
+            _bubbleText.Foreground = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 24, 24, 24));
+        }
+        else
+        {
+            _track.Background = new SolidColorBrush(Windows.UI.Color.FromArgb(64, 255, 255, 255));
+            _hoverFill.Background = new SolidColorBrush(Windows.UI.Color.FromArgb(60, 255, 255, 255));
+            _thumbOuter.Fill = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 69, 69, 69));
+            _thumbOuter.Stroke = new SolidColorBrush(Windows.UI.Color.FromArgb(26, 255, 255, 255));
+            _bubble.Background = new SolidColorBrush(Windows.UI.Color.FromArgb(235, 28, 28, 28));
+            _bubble.BorderBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(40, 255, 255, 255));
+            _bubbleText.Foreground = new SolidColorBrush(Microsoft.UI.Colors.White);
+        }
+    }
+
+    /// <summary>Idle: thin track, standard Windows inner dot. Hover: thicker track, expanded dot, preview. Drag: contracted dot.</summary>
     private void AnimateState()
     {
         bool active = _isHovered || _isDragging;
         double trackScale = active ? HoverTrackScale : 1.0;
-        double thumbScale = _isDragging ? 1.12 : active ? 1.0 : 0.72;
+        double innerScale = _isDragging ? ThumbDragInnerScale : active ? ThumbHoverInnerScale : ThumbIdleInnerScale;
 
         var sb = new Storyboard();
         double ms = active ? Helpers.Motion.Short : Helpers.Motion.Short - 40;
         sb.Children.Add(Helpers.Motion.Spline(_trackScale, "ScaleY", trackScale, ms));
         sb.Children.Add(Helpers.Motion.Spline(_hoverFillScale, "ScaleY", trackScale, ms));
         sb.Children.Add(Helpers.Motion.Spline(_fillScale, "ScaleY", trackScale, ms));
-        sb.Children.Add(Helpers.Motion.Spline(_thumbScale, "ScaleX", thumbScale, ms));
-        sb.Children.Add(Helpers.Motion.Spline(_thumbScale, "ScaleY", thumbScale, ms));
-        sb.Children.Add(Helpers.Motion.Spline(_halo, "Opacity", _isDragging ? 0.28 : 0, ms));
-        sb.Children.Add(Helpers.Motion.Spline(_haloScale, "ScaleX", _isDragging ? 1 : 0.5, Helpers.Motion.Medium));
-        sb.Children.Add(Helpers.Motion.Spline(_haloScale, "ScaleY", _isDragging ? 1 : 0.5, Helpers.Motion.Medium));
+        sb.Children.Add(Helpers.Motion.Spline(_thumbInnerScale, "ScaleX", innerScale, ms));
+        sb.Children.Add(Helpers.Motion.Spline(_thumbInnerScale, "ScaleY", innerScale, ms));
         sb.Children.Add(Helpers.Motion.Spline(_hoverFill, "Opacity", active && !_isDragging ? 1 : 0, ms));
         sb.Children.Add(Helpers.Motion.Spline(_bubble, "Opacity", active ? 1 : 0, ms));
         sb.Children.Add(Helpers.Motion.Spline(_bubbleTranslate, "Y", active ? -28 : -22, ms));

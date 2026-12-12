@@ -7,140 +7,96 @@
 </p>
 
 <p align="center">
-  A local video player and library manager for gameplay clips on Windows.
-</p>
-
----
-
-**Reeled** is a desktop player and organizer built for gameplay recordings (NVIDIA Shadowplay, OBS Studio, Medal, SteelSeries Moments, etc.). Instead of digging through folders or opening clips one-by-one in a generic video player, Reeled gives you a dedicated library to browse your recordings and a Direct3D11 player made for reviewing gameplay — with real-time timeline scrubbing, multi-audio track mixing, volume boost, and timestamp bookmarks.
-
-Built with unpackaged WinUI 3 (Windows App SDK), .NET 8, and LibVLC 3.0.
-
-<p align="center">
-  <img src=".github/assets/screenshots/library.png" alt="The Reeled library: gameplay clips as cards with thumbnails, length and size" width="900">
-</p>
-
-<p align="center">
-  <img src=".github/assets/screenshots/player.png" alt="The player with a Counter-Strike 2 clip and its control bar" width="445">
-  <img src=".github/assets/screenshots/share.png" alt="Sharing a clip: compressed to 20 MB for Discord and uploaded to Litterbox" width="445">
+  A local video player, clip editor, and library manager for gameplay clips on Windows.
 </p>
 
 <p align="center">
   <a href="https://github.com/k25jura/Reeled/releases/latest"><b>Download the latest release</b></a>
+  &nbsp;·&nbsp;
+  <a href="docs/shortcuts.md">Keyboard &amp; Mouse Shortcuts</a>
 </p>
 
----
+**Reeled** is built for gameplay recordings from NVIDIA ShadowPlay, OBS Studio, Medal, SteelSeries Moments, and similar tools. Instead of digging through folders or opening clips one by one in a basic media player, you get one place to browse your clips, watch them with multi-track audio and bookmark markers, edit highlights, and share them to Discord in a couple of clicks.
+
+<p align="center">
+  <img src=".github/assets/screenshots/library.png" alt="Reeled library showing date-grouped gameplay clips and the watch folder switcher" width="900">
+</p>
 
 ## Features
 
 ### Library & Folders
-- **Folder Watching**: Add your recording directories (e.g. Shadowplay or OBS output folders). Newly recorded, renamed, or deleted clips update automatically.
-- **Organization**: Filter clips by date, group by month, and search by title or tags.
-- **Tags**: Label clips with your own tags, give tags and folders icons, and filter the library by tag or by game with searchable pickers.
-- **Game Icons**: Game folders get their icon automatically from Steam, then SteamGridDB or IGDB if you add your own keys (only confident matches; can be turned off), or pick one yourself.
-- **Tabs**: Keep several folders open side by side in tabs, reopened on the next start.
-- **Grid or List**: Browse as cards or as a sortable details list.
-- **File Management**: Select several clips, copy, cut and paste them (also to and from File Explorer), drag them onto folders or out to other apps, and create, rename or delete folders. Deletes always go to the Recycle Bin.
-- **Favorites, Saved Moments and Shared**: Sections for clips you starred, clips with bookmarks, and clips you've shared, each shown always, only when not empty, or hidden.
-- **Clip Context Menu**: View video metadata (resolution, bitrate, codecs, audio tracks), favorite clips, tag, rename, open in File Explorer, or delete to the Windows Recycle Bin.
+- **Auto-updating folders**: Point Reeled at your recording folders and new, renamed, or deleted clips appear automatically.
+- **Fast browsing & search**: Browse as thumbnail cards or a sortable list, group by date, filter by folder or tags, and keep multiple folders open in tabs.
+- **Tags & game icons**: Organize clips with custom tags and icons. Game folders can automatically pull their game icon from Steam (or SteamGridDB / IGDB if you add your own keys).
+- **Easy file management**: Multi-select clips to copy, cut, paste, or drag them between folders, File Explorer, and Discord. Deleted clips always go safely to the Recycle Bin.
+- **Favorites, Moments & Shared**: Dedicated views for starred clips, bookmarked highlights, and clips you've already shared.
 
-### Sharing
-- **Share in two clicks**: From a clip's menu or the player's title bar, send it compressed to fit Discord (20 MB, 50 MB with Nitro Basic, or any limit you set), as it is, or with your own resolution, frame rate and bitrate.
-- **Only the loop**: With an A-B loop set, share just that part.
-- **Where it goes**: Litterbox (deleted after 1 to 72 hours), Catbox (permanent), GoFile, PixelDrain with your API key, or just copy the video to paste into Discord. Links from Litterbox and Catbox play right in Discord.
-- **Graphics card encoding**: Compression runs on NVIDIA, AMD or Intel encoders when available, with FFmpeg (installed for you through winget if you allow it).
-- **Shared section**: Every share keeps its link, how long until it expires, and the compressed copy, with a badge on the clip. Copy a link again, open the original, or clean up the copies from Settings › Storage.
-- **Player link**: Catbox and Litterbox shares also get a link to a clean browser player on the Reeled website.
-
-### Customization
-- **Accent Colour**: Follow Windows, pick a preset, or choose any colour.
-- **Interface Size**: Scale the whole interface from 80% to 175% (`Ctrl` + `+` / `-` / `0`).
-- **Navigation**: Put the navigation on any window edge and hide sections you don't use.
-- **Player Toolbar**: Drag and drop the buttons you want, in a two-row or a one-row layout.
-- **On-screen Display**: Choose its position, size, duration and backdrop.
+<p align="center">
+  <img src=".github/assets/screenshots/library-list.png" alt="Reeled library list view with multi-select action bar and tags filter menu" width="900">
+</p>
 
 ### Video Player
-- **Direct3D11 Playback**: Hardware-accelerated rendering powered by LibVLC 3.0.
-- **Timeline Scrubbing**: Smooth video seeking while dragging the timeline slider.
-- **Audio Control**: Multi-track audio switching, output device choice, volume boost above 100%, and scroll-wheel volume adjustment.
-- **Session Settings**: Speed, repeat, A-B loop, picture adjustments, aspect ratio, a 10-band equalizer, audio and subtitle delay, and subtitle style in one panel.
-- **Subtitles**: Load SRT, VTT or ASS files and style them live.
-- **Playback Tools**: Frame-by-frame stepping, playback speed controls, snapshots, mini player, and repeat modes (off, loop one, loop all).
-- **Clip Queue**: Quick slide-out drawer (`Q`) to switch, sort, shuffle or reorder clips without heading back to the library.
-- **Right-click Menu**: Everything the player can do, one right-click away.
-- **Background Music**: Spotify or any other app's music pauses while a clip plays and starts again when you're done (can be turned off).
+- **Smooth playback & scrubbing**: Scrub smoothly through recordings, step frame by frame, change speed, take snapshots, loop any A-B section, or pop out a mini player.
+- **Multi-track audio & volume boost**: Mix multiple audio tracks at once (like game audio + mic + Discord), boost quiet clips past 100%, switch output devices, or tweak sound with a 10-band equalizer.
+- **Subtitles & picture controls**: Load SRT, VTT, or ASS subtitles with live styling, and adjust brightness, contrast, saturation, aspect ratio, or audio/subtitle sync on the fly.
+- **Clip Queue**: Slide out the queue (`Q`) to jump between clips, sort, shuffle, or drag to reorder without leaving the player.
+- **Auto-pause music**: Automatically pauses Spotify or other background music while a clip plays and resumes it when you're done.
+
+<p align="center">
+  <img src=".github/assets/screenshots/player.png" alt="Reeled video player playing a Counter-Strike 2 clip with the Clip Queue sidebar and right-click menu open" width="900">
+</p>
+
+### Clip Editor
+- **Multi-track timeline**: Trim, split, layer, and rearrange video, image, audio, and text clips with snapping and undo/redo.
+- **Instant live preview**: Scrub and preview edits, overlays, and effects in real time without waiting for slow preview renders.
+- **Motion & keyframes**: Animate position, scale, rotation, opacity, and effects over time.
+- **Effects & color presets**: Add mirror, invert, pixelate, RGB split, fisheye, vignette, sepia, sharpen, or quick color presets.
+- **Captions & text**: Add styled text with any installed font, gradients, outlines, backgrounds, and drop shadows.
+- **Speed, audio & export**: Speed up or slow down clips, adjust audio volume or mute tracks, save `.reeled` projects to finish later, export straight to video, or send directly to Share.
+
+<p align="center">
+  <img src=".github/assets/screenshots/editor.png" alt="Reeled Clip Editor with multi-track timeline, live preview canvas, transform properties, and export panel" width="900">
+</p>
+
+### Sharing
+- **Discord-ready in two clicks**: Automatically compress clips to fit 20 MB, 50 MB (Nitro Basic), or any custom size limit, or send them in original quality.
+- **Share just the best part**: If you set an A-B loop in the player, you can share only that trimmed range.
+- **Flexible upload options**: Upload to Litterbox (temporary, 1 to 72 hours), Catbox (permanent), GoFile, PixelDrain (with your API key), or copy the compressed video straight to your clipboard.
+- **Hardware-accelerated compression**: Uses your NVIDIA, AMD, or Intel GPU when available via FFmpeg (which Reeled can install automatically through winget).
+- **Link history & web player**: Reeled keeps track of every shared link, its expiration time, and its compressed copy. Catbox and Litterbox uploads also include a clean browser player link.
+
+<p align="center">
+  <img src=".github/assets/screenshots/share.png" alt="Reeled Share dialog configured to compress a clip to 20 MB for Discord and upload to Litterbox" width="800">
+</p>
 
 ### Moments & Bookmarks
-- **Mark Highlights**: Press `B` during playback to mark a moment at the current timestamp.
-- **Timeline Markers**: Bookmarked moments appear directly as tick markers on the seek bar.
-- **Moments Drawer**: Open the slide-out drawer to review marks, rename descriptions, or jump between timestamps.
+- **Mark single points or ranges**: Press `B` while watching to save a timestamp or pick a start-to-end range right on the progress bar, with color labels and notes.
+- **Timeline markers**: Saved moments show up as colored markers on the seek bar so you can jump straight back to any highlight.
 
----
+<p align="center">
+  <img src=".github/assets/screenshots/bookmarks.png" alt="Reeled Moments flyout and color-coded bookmark markers on the player timeline" width="800">
+</p>
 
-## Keyboard & Mouse Shortcuts
+### Customization
+- **Themes & accent color**: Follow Windows, pick a preset, or choose any custom accent color.
+- **Flexible layout**: Move the navigation bar to any window edge, hide sections you don't use, scale the interface from 80% to 175%, and drag-and-drop your own player toolbar layout.
+- **On-screen display**: Customize the position, size, duration, and backdrop of playback notifications.
 
-**Player**
+<p align="center">
+  <img src=".github/assets/screenshots/settings.gif" alt="Scrolling through Reeled's Settings page with animated section navigation" width="800">
+</p>
 
-| Input | Action |
-| --- | --- |
-| `Space` | Play / Pause |
-| `Left` / `Right Arrow` | Seek backward / forward 5 seconds (5, 10, 15 or 30 in Settings) |
-| `Shift + Left` / `Right Arrow` | Fine seek backward / forward 1 second |
-| `,` / `.` | Step one frame backward / forward (pauses) |
-| `Home` / `End` | Jump to start / end |
-| `0` – `9` | Jump to 0% – 90% of the clip |
-| `N` / `P` (or `Page Down` / `Page Up`) | Next / previous clip |
-| `[` / `]` | Playback speed down / up 0.25x |
-| `\` | Reset playback speed |
-| `Up` / `Down Arrow` | Volume up / down 5% |
-| `Mouse Scroll Wheel` | Volume adjust (over canvas or volume slider); can skip or do nothing instead |
-| `M` | Toggle mute |
-| `B` | Mark moment bookmark at current timestamp |
-| `L` | A-B loop: set start, set end, clear |
-| `H` | Hide the controls |
-| `Q` | Toggle Clip Queue drawer |
-| `R` | Cycle repeat mode (Off / All / One) |
-| `S` | Stop playback |
-| `Ctrl + O` | Open a video file |
-| `F` or `F11` | Toggle fullscreen |
-| `Double Click` (Canvas) | Toggle fullscreen |
-| `Escape` | Exit fullscreen / Return to library |
-
-**Library**
-
-| Input | Action |
-| --- | --- |
-| `Ctrl + F` | Open search |
-| `Ctrl + O` | Open a video file |
-| `Ctrl + Click` / `Shift + Click` (clips) | Select clips / select a range |
-| `Ctrl + A` / `Escape` | Select all clips / clear the selection |
-| `Ctrl + C` / `Ctrl + X` / `Ctrl + V` | Copy / cut / paste clips (works with File Explorer too) |
-| `Ctrl + Shift + N` | New folder |
-| `Drag` (clips) | Move onto a folder (hold `Ctrl` to copy), or drag out to Explorer or Discord |
-| `Ctrl + T` / `Ctrl + W` | New tab / close tab |
-| `Ctrl + Tab` / `Ctrl + Shift + Tab` | Next / previous tab |
-| `Ctrl + 1` – `9` | Go to tab 1–8 / last tab |
-| `Middle Click` / `Ctrl + Click` (folder) | Open the folder in a new tab |
-| `Ctrl + +` / `Ctrl + -` / `Ctrl + 0` | Interface size up / down / reset (works everywhere) |
-| `Escape` (in search) | Clear search, press again to close it |
-| `Right Click` (folder) | Open in a new tab, set a game icon, reveal in File Explorer, reorder or remove watch folders |
-| `F5` | Rescan watch folders |
-| `F2` | Rename the clip under the cursor (in app) |
-| `Delete` | Move the clip under the cursor to the Recycle Bin (asks first) |
-| `Middle Click` (clips) | Autoscroll |
-
----
+See [docs/shortcuts.md](docs/shortcuts.md) for the full list of keyboard and mouse shortcuts across the Player, Library, and Clip Editor.
 
 ## Tech Stack
 
-- **UI Framework**: WinUI 3 (Windows App SDK 2.4) unpackaged
+- **UI Framework**: WinUI 3 (Windows App SDK) unpackaged
 - **Runtime**: .NET 8 (`net8.0-windows10.0.26100.0`)
 - **Architecture**: MVVM via `CommunityToolkit.Mvvm` with dependency injection
-- **Video Engine**: `LibVLCSharp.WinUI` and native VideoLAN LibVLC 3.0 (Direct3D11 SwapChainPanel)
+- **Video Player**: `LibVLCSharp.WinUI` and native VideoLAN LibVLC 3.0 (Direct3D11 SwapChainPanel)
+- **Clip Editor**: Win2D (`Microsoft.Graphics.Win2D`) GPU compositor, Windows `AudioGraph` audio engine, and FFmpeg (`FFMpegCore`) for encoding and export
 - **Thumbnails**: Windows Shell `StorageItemThumbnail` with persistent disk caching
-- **Storage**: JSON storage for user settings, watched folders, and clip metadata
-
----
+- **Storage**: JSON storage for user settings, watched folders, clip metadata, and `.reeled` editor projects
 
 ## Getting Started
 
@@ -166,15 +122,10 @@ Built with unpackaged WinUI 3 (Windows App SDK), .NET 8, and LibVLC 3.0.
    dotnet run --project Reeled\Reeled.csproj
    ```
 
----
-
 ## Feedback & Contributing
 
-Found a bug or have an idea? Use **Send feedback** in the app (sidebar or Settings › About): it opens a pre-filled
-[GitHub issue form](https://github.com/k25jura/Reeled/issues/new/choose) with your version and diagnostics.
+Found a bug or have an idea? Use **Send feedback** in the app (sidebar or Settings › About): it opens a pre-filled [GitHub issue form](https://github.com/k25jura/Reeled/issues/new/choose) with your version and diagnostics.
 See [CONTRIBUTING.md](CONTRIBUTING.md) to build Reeled and send changes, and [SECURITY.md](SECURITY.md) to report security issues privately.
-
----
 
 ## License
 

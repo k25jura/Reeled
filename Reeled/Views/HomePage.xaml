@@ -503,7 +503,7 @@
                           VerticalScrollBarVisibility="Disabled"
                           PointerWheelChanged="OnHorizontalNavWheel">
                 <Grid x:Name="HorizontalNavItemsHost" HorizontalAlignment="Left">
-                    <StackPanel x:Name="HorizontalNavItems" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center" Padding="0,0,8,0" />
+                    <StackPanel x:Name="HorizontalNavItems" Orientation="Horizontal" Spacing="0" VerticalAlignment="Center" Padding="0,0,8,0" />
                     <Border x:Name="HorizontalNavIndicator"
                             Width="16" Height="3" CornerRadius="1.5"
                             HorizontalAlignment="Left" VerticalAlignment="Bottom"
@@ -578,10 +578,11 @@
                     </Image>
                 </Grid>
 
-                <!-- Row 1: Top Navigation Tabs (Home, Favorites, Saved Moments) -->
+                <!-- Row 1: Top Navigation Tabs (Home, Favorites, Saved Moments, Clip Editor, Shared) -->
                 <Grid Grid.Row="1" Margin="10,0,10,8" x:Name="TopNavContainer">
-                    <StackPanel Spacing="3">
+                    <StackPanel Spacing="0">
                         <!-- Home Tab -->
+                        <Border Padding="0,0,0,3">
                         <Button x:Name="HomeNavButton"
                                 Click="OnHomeTabClick"
                                 Style="{StaticResource NavTabButtonStyle}"
@@ -615,8 +616,10 @@
                                 </Grid>
                             </Grid>
                         </Button>
+                        </Border>
 
                         <!-- Favorites Tab -->
+                        <Border x:Name="FavoritesNavHost" Padding="0,0,0,3" SizeChanged="OnNavSectionHostSizeChanged">
                         <Button x:Name="FavoritesNavButton"
                                 Click="OnFavoritesTabClick"
                                 Style="{StaticResource NavTabButtonStyle}"
@@ -650,8 +653,10 @@
                                 </Grid>
                             </Grid>
                         </Button>
+                        </Border>
 
                         <!-- Saved Moments Tab -->
+                        <Border x:Name="SavedMomentsNavHost" Padding="0,0,0,3" SizeChanged="OnNavSectionHostSizeChanged">
                         <Button x:Name="SavedMomentsNavButton"
                                 Click="OnSavedMomentsTabClick"
                                 Style="{StaticResource NavTabButtonStyle}"
@@ -685,7 +690,21 @@
                                 </Grid>
                             </Grid>
                         </Button>
+                        </Border>
+
+                        <!-- Clip Editor -->
+                        <Border Padding="0,0,0,3">
+                        <Button x:Name="EditorNavButton" Click="OnOpenEditorClick"
+                                Style="{StaticResource NavTabButtonStyle}" PointerPressed="OnItemPointerPressed">
+                            <StackPanel Orientation="Horizontal" Height="38" Padding="14,0,12,0" Spacing="12">
+                                <FontIcon x:Name="EditorNavIcon" Glyph="&#xE8B2;" FontSize="16" />
+                                <TextBlock x:Name="EditorNavText" FontSize="13" VerticalAlignment="Center" />
+                            </StackPanel>
+                        </Button>
+                        </Border>
+
                         <!-- Shared Tab -->
+                        <Border x:Name="SharedNavHost" Padding="0,0,0,0" SizeChanged="OnNavSectionHostSizeChanged">
                         <Button x:Name="SharedNavButton"
                                 Click="OnSharedTabClick"
                                 Style="{StaticResource NavTabButtonStyle}"
@@ -719,6 +738,7 @@
                                 </Grid>
                             </Grid>
                         </Button>
+                        </Border>
                     </StackPanel>
                 </Grid>
 
@@ -1008,8 +1028,16 @@
                         </Button>
                     </Grid>
 
+                    <!-- Title and stats + Open/Search group isolated inside the * column so expanding Search
+                         never shifts the right-hand Tags/Sort/View column by even 1 subpixel -->
+                    <Grid Grid.Column="1" ColumnSpacing="12">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" MinWidth="120" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+
                     <!-- Title and stats -->
-                    <StackPanel Grid.Column="1" x:Name="HeaderTitlePanel" Spacing="4" VerticalAlignment="Center">
+                    <StackPanel Grid.Column="0" x:Name="HeaderTitlePanel" Spacing="4" VerticalAlignment="Center">
                         <TextBlock Text="{x:Bind ViewModel.CurrentDirectoryTitle, Mode=OneWay}"
                                    Style="{ThemeResource TitleTextBlockStyle}"
                                    FontSize="24"
@@ -1073,16 +1101,17 @@
                         </StackPanel>
                     </StackPanel>
 
-                    <!-- Toolbar. Counter-translated during sidebar transitions so it stays pinned to the window edge -->
-                    <StackPanel Grid.Column="2" x:Name="HeaderToolbar" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                    <!-- Open file & Search (grows leftward inside the * column; never moves Tags/Sort/View) -->
+                    <StackPanel Grid.Column="1" x:Name="HeaderSearchGroup" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
                         <StackPanel.RenderTransform>
-                            <TranslateTransform x:Name="HeaderToolbarTranslate" X="0" />
+                            <TranslateTransform x:Name="HeaderSearchTranslate" X="0" />
                         </StackPanel.RenderTransform>
 
                         <!-- Open a video file that isn't in the library (Ctrl+O) -->
                         <Button x:Name="OpenFileHeaderButton"
                                 Click="OnOpenVideoFileClick"
                                 Width="34" Height="32"
+                                CornerRadius="6"
                                 Padding="0"
                                 VerticalAlignment="Center"
                                 ToolTipService.ToolTip="Open video file">
@@ -1092,7 +1121,7 @@
                         <!-- Search: a button that morphs into a field (width opens, then the text fades in) -->
                         <Grid x:Name="SearchHost" Width="34" Height="32" VerticalAlignment="Center">
                             <Border x:Name="SearchChrome"
-                                    CornerRadius="4"
+                                    CornerRadius="6"
                                     Background="{ThemeResource ControlFillColorDefaultBrush}"
                                     BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}"
                                     BorderThickness="1" />
@@ -1124,99 +1153,114 @@
                                     HorizontalAlignment="Left"
                                     Width="32" Height="30" Margin="1,0,0,0"
                                     Padding="0"
+                                    CornerRadius="5"
                                     Style="{ThemeResource SubtleButtonStyle}"
                                     Click="OnSearchToggleClick">
                                 <FontIcon Glyph="&#xE721;" FontSize="13" />
                             </Button>
                         </Grid>
+                    </StackPanel>
+                    </Grid>
+
+                    <!-- Right-anchored actions toolbar. Counter-translated during sidebar transitions so it stays pinned to the window edge -->
+                    <StackPanel Grid.Column="2" x:Name="HeaderToolbar" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                        <StackPanel.RenderTransform>
+                            <TranslateTransform x:Name="HeaderToolbarTranslate" X="0" />
+                        </StackPanel.RenderTransform>
 
                         <!-- Tags filter: the user's tags and folder tags (a searchable picker, set in code);
                              the label carries the active filter count -->
                         <DropDownButton x:Name="TagsFilterButton"
-                                        Padding="12,5,10,6"
+                                        Padding="10,5,10,5"
+                                        CornerRadius="6"
+                                        MinHeight="32"
                                         VerticalAlignment="Center">
                             <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
                                 <FontIcon x:Name="TagsFilterIcon" Glyph="&#xE1CB;" FontSize="13" />
-                                <TextBlock x:Name="TagsFilterText" Text="Tags" FontSize="12.5" />
+                                <TextBlock x:Name="TagsFilterText" Text="Tags" FontSize="12.5" MaxWidth="130" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
                             </StackPanel>
                         </DropDownButton>
 
                         <!-- Sort DropDown Button -->
                         <DropDownButton x:Name="SortOptionsButton"
-                                        Padding="12,5,10,6"
+                                        Padding="10,5,10,5"
+                                        CornerRadius="6"
+                                        MinHeight="32"
                                         SizeChanged="OnSortButtonSizeChanged"
                                         VerticalAlignment="Center">
                             <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
                                 <FontIcon x:Name="CurrentSortIcon" Glyph="&#xE787;" FontSize="13" />
-                                <TextBlock x:Name="CurrentSortText" Text="Newest Date" FontSize="12.5" />
+                                <TextBlock x:Name="CurrentSortText" Text="Newest Date" FontSize="12.5" MaxWidth="148" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
                             </StackPanel>
                             <DropDownButton.Flyout>
                                 <MenuFlyout x:Name="SortMenuFlyout" Placement="BottomEdgeAlignedRight" Opening="OnFlyoutOpening" Opened="OnFlyoutOpened">
-                                    <MenuFlyoutItem x:Name="SortNewestItem" Click="OnSortMenuItemClick" Tag="0">
-                                        <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE787;" FontSize="14" /></MenuFlyoutItem.Icon>
-                                    </MenuFlyoutItem>
-                                    <MenuFlyoutItem x:Name="SortOldestItem" Click="OnSortMenuItemClick" Tag="1">
-                                        <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE787;" FontSize="14" /></MenuFlyoutItem.Icon>
-                                    </MenuFlyoutItem>
+                                    <RadioMenuFlyoutItem x:Name="SortNewestItem" GroupName="SortMode" Click="OnSortMenuItemClick" Tag="0">
+                                        <RadioMenuFlyoutItem.Icon><FontIcon Glyph="&#xE787;" FontSize="14" /></RadioMenuFlyoutItem.Icon>
+                                    </RadioMenuFlyoutItem>
+                                    <RadioMenuFlyoutItem x:Name="SortOldestItem" GroupName="SortMode" Click="OnSortMenuItemClick" Tag="1">
+                                        <RadioMenuFlyoutItem.Icon><FontIcon Glyph="&#xE787;" FontSize="14" /></RadioMenuFlyoutItem.Icon>
+                                    </RadioMenuFlyoutItem>
                                     <MenuFlyoutSeparator />
-                                    <MenuFlyoutItem x:Name="SortNameAZItem" Click="OnSortMenuItemClick" Tag="2">
-                                        <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8D2;" FontSize="14" /></MenuFlyoutItem.Icon>
-                                    </MenuFlyoutItem>
-                                    <MenuFlyoutItem x:Name="SortNameZAItem" Click="OnSortMenuItemClick" Tag="3">
-                                        <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8D2;" FontSize="14" /></MenuFlyoutItem.Icon>
-                                    </MenuFlyoutItem>
+                                    <RadioMenuFlyoutItem x:Name="SortNameAZItem" GroupName="SortMode" Click="OnSortMenuItemClick" Tag="2">
+                                        <RadioMenuFlyoutItem.Icon><FontIcon Glyph="&#xE8D2;" FontSize="14" /></RadioMenuFlyoutItem.Icon>
+                                    </RadioMenuFlyoutItem>
+                                    <RadioMenuFlyoutItem x:Name="SortNameZAItem" GroupName="SortMode" Click="OnSortMenuItemClick" Tag="3">
+                                        <RadioMenuFlyoutItem.Icon><FontIcon Glyph="&#xE8D2;" FontSize="14" /></RadioMenuFlyoutItem.Icon>
+                                    </RadioMenuFlyoutItem>
                                     <MenuFlyoutSeparator />
-                                    <MenuFlyoutItem x:Name="SortDurationItem" Click="OnSortMenuItemClick" Tag="4">
-                                        <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE916;" FontSize="14" /></MenuFlyoutItem.Icon>
-                                    </MenuFlyoutItem>
-                                    <MenuFlyoutItem x:Name="SortDurationShortestItem" Click="OnSortMenuItemClick" Tag="6">
-                                        <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE916;" FontSize="14" /></MenuFlyoutItem.Icon>
-                                    </MenuFlyoutItem>
+                                    <RadioMenuFlyoutItem x:Name="SortDurationItem" GroupName="SortMode" Click="OnSortMenuItemClick" Tag="4">
+                                        <RadioMenuFlyoutItem.Icon><FontIcon Glyph="&#xE916;" FontSize="14" /></RadioMenuFlyoutItem.Icon>
+                                    </RadioMenuFlyoutItem>
+                                    <RadioMenuFlyoutItem x:Name="SortDurationShortestItem" GroupName="SortMode" Click="OnSortMenuItemClick" Tag="6">
+                                        <RadioMenuFlyoutItem.Icon><FontIcon Glyph="&#xE916;" FontSize="14" /></RadioMenuFlyoutItem.Icon>
+                                    </RadioMenuFlyoutItem>
                                     <MenuFlyoutSeparator />
-                                    <MenuFlyoutItem x:Name="SortFileSizeItem" Click="OnSortMenuItemClick" Tag="5">
-                                        <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE74C;" FontSize="14" /></MenuFlyoutItem.Icon>
-                                    </MenuFlyoutItem>
-                                    <MenuFlyoutItem x:Name="SortFileSizeSmallestItem" Click="OnSortMenuItemClick" Tag="7">
-                                        <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE74C;" FontSize="14" /></MenuFlyoutItem.Icon>
-                                    </MenuFlyoutItem>
+                                    <RadioMenuFlyoutItem x:Name="SortFileSizeItem" GroupName="SortMode" Click="OnSortMenuItemClick" Tag="5">
+                                        <RadioMenuFlyoutItem.Icon><FontIcon Glyph="&#xEDA2;" FontSize="14" /></RadioMenuFlyoutItem.Icon>
+                                    </RadioMenuFlyoutItem>
+                                    <RadioMenuFlyoutItem x:Name="SortFileSizeSmallestItem" GroupName="SortMode" Click="OnSortMenuItemClick" Tag="7">
+                                        <RadioMenuFlyoutItem.Icon><FontIcon Glyph="&#xEDA2;" FontSize="14" /></RadioMenuFlyoutItem.Icon>
+                                    </RadioMenuFlyoutItem>
                                 </MenuFlyout>
                             </DropDownButton.Flyout>
                         </DropDownButton>
 
                         <!-- View Options DropDown Button -->
                         <DropDownButton x:Name="ViewOptionsButton"
-                                        Padding="12,5,10,6"
+                                        Padding="10,5,10,5"
+                                        CornerRadius="6"
+                                        MinHeight="32"
                                         VerticalAlignment="Center">
                             <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
                                 <FontIcon Glyph="&#xE74C;" FontSize="13" />
-                                <TextBlock x:Name="ViewOptionsText" Text="View" FontSize="12.5" />
+                                <TextBlock x:Name="ViewOptionsText" Text="View" FontSize="12.5" MaxWidth="120" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
                             </StackPanel>
                             <DropDownButton.Flyout>
                                 <MenuFlyout x:Name="ViewMenuFlyout" Placement="BottomEdgeAlignedRight" Opening="OnFlyoutOpening" Opened="OnFlyoutOpened">
                                     <MenuFlyoutItem x:Name="ViewDensityHeader" Text="Card Size" IsEnabled="False" />
-                                    <ToggleMenuFlyoutItem x:Name="ViewDensityComfortableItem" Click="OnViewDensityItemClick" Tag="0">
-                                        <ToggleMenuFlyoutItem.Icon><FontIcon Glyph="&#xE790;" FontSize="14" /></ToggleMenuFlyoutItem.Icon>
-                                    </ToggleMenuFlyoutItem>
-                                    <ToggleMenuFlyoutItem x:Name="ViewDensityCompactItem" Click="OnViewDensityItemClick" Tag="1">
-                                        <ToggleMenuFlyoutItem.Icon><FontIcon Glyph="&#xE74C;" FontSize="14" /></ToggleMenuFlyoutItem.Icon>
-                                    </ToggleMenuFlyoutItem>
-                                    <ToggleMenuFlyoutItem x:Name="ViewDensityLargeItem" Click="OnViewDensityItemClick" Tag="2">
-                                        <ToggleMenuFlyoutItem.Icon><FontIcon Glyph="&#xE8B9;" FontSize="14" /></ToggleMenuFlyoutItem.Icon>
-                                    </ToggleMenuFlyoutItem>
+                                    <RadioMenuFlyoutItem x:Name="ViewDensityCompactItem" GroupName="ViewDensity" Click="OnViewDensityItemClick" Tag="1">
+                                        <RadioMenuFlyoutItem.Icon><FontIcon Glyph="&#xE74C;" FontSize="14" /></RadioMenuFlyoutItem.Icon>
+                                    </RadioMenuFlyoutItem>
+                                    <RadioMenuFlyoutItem x:Name="ViewDensityComfortableItem" GroupName="ViewDensity" Click="OnViewDensityItemClick" Tag="0">
+                                        <RadioMenuFlyoutItem.Icon><FontIcon Glyph="&#xE790;" FontSize="14" /></RadioMenuFlyoutItem.Icon>
+                                    </RadioMenuFlyoutItem>
+                                    <RadioMenuFlyoutItem x:Name="ViewDensityLargeItem" GroupName="ViewDensity" Click="OnViewDensityItemClick" Tag="2">
+                                        <RadioMenuFlyoutItem.Icon><FontIcon Glyph="&#xE8B9;" FontSize="14" /></RadioMenuFlyoutItem.Icon>
+                                    </RadioMenuFlyoutItem>
                                     <MenuFlyoutSeparator x:Name="ViewDensitySeparator" />
                                     <MenuFlyoutItem x:Name="ViewGroupingHeader" Text="Group by Date" IsEnabled="False" />
-                                    <ToggleMenuFlyoutItem x:Name="ViewGroupingNoneItem" Click="OnViewGroupingItemClick" Tag="0">
-                                        <ToggleMenuFlyoutItem.Icon><FontIcon Glyph="&#xE711;" FontSize="14" /></ToggleMenuFlyoutItem.Icon>
-                                    </ToggleMenuFlyoutItem>
-                                    <ToggleMenuFlyoutItem x:Name="ViewGroupingDayItem" Click="OnViewGroupingItemClick" Tag="1">
-                                        <ToggleMenuFlyoutItem.Icon><FontIcon Glyph="&#xE787;" FontSize="14" /></ToggleMenuFlyoutItem.Icon>
-                                    </ToggleMenuFlyoutItem>
-                                    <ToggleMenuFlyoutItem x:Name="ViewGroupingMonthItem" Click="OnViewGroupingItemClick" Tag="2">
-                                        <ToggleMenuFlyoutItem.Icon><FontIcon Glyph="&#xE787;" FontSize="14" /></ToggleMenuFlyoutItem.Icon>
-                                    </ToggleMenuFlyoutItem>
-                                    <ToggleMenuFlyoutItem x:Name="ViewGroupingYearItem" Click="OnViewGroupingItemClick" Tag="3">
-                                        <ToggleMenuFlyoutItem.Icon><FontIcon Glyph="&#xEC92;" FontSize="14" /></ToggleMenuFlyoutItem.Icon>
-                                    </ToggleMenuFlyoutItem>
+                                    <RadioMenuFlyoutItem x:Name="ViewGroupingNoneItem" GroupName="ViewGrouping" Click="OnViewGroupingItemClick" Tag="0">
+                                        <RadioMenuFlyoutItem.Icon><FontIcon Glyph="&#xE711;" FontSize="14" /></RadioMenuFlyoutItem.Icon>
+                                    </RadioMenuFlyoutItem>
+                                    <RadioMenuFlyoutItem x:Name="ViewGroupingDayItem" GroupName="ViewGrouping" Click="OnViewGroupingItemClick" Tag="1">
+                                        <RadioMenuFlyoutItem.Icon><FontIcon Glyph="&#xE787;" FontSize="14" /></RadioMenuFlyoutItem.Icon>
+                                    </RadioMenuFlyoutItem>
+                                    <RadioMenuFlyoutItem x:Name="ViewGroupingMonthItem" GroupName="ViewGrouping" Click="OnViewGroupingItemClick" Tag="2">
+                                        <RadioMenuFlyoutItem.Icon><FontIcon Glyph="&#xE8BF;" FontSize="14" /></RadioMenuFlyoutItem.Icon>
+                                    </RadioMenuFlyoutItem>
+                                    <RadioMenuFlyoutItem x:Name="ViewGroupingYearItem" GroupName="ViewGrouping" Click="OnViewGroupingItemClick" Tag="3">
+                                        <RadioMenuFlyoutItem.Icon><FontIcon Glyph="&#xEC92;" FontSize="14" /></RadioMenuFlyoutItem.Icon>
+                                    </RadioMenuFlyoutItem>
                                     <MenuFlyoutSeparator x:Name="ViewMetadataSeparator" />
                                     <ToggleMenuFlyoutItem x:Name="ViewMetadataHoverItem" Click="OnViewMetadataHoverToggleClick">
                                         <ToggleMenuFlyoutItem.Icon><FontIcon Glyph="&#xE890;" FontSize="14" /></ToggleMenuFlyoutItem.Icon>
@@ -1281,6 +1325,18 @@
                                     <Setter Property="MinHeight" Value="0" />
                                     <Setter Property="Padding" Value="0" />
                                     <Setter Property="Margin" Value="0,0,0,8" />
+                                    <Setter Property="Template">
+                                        <Setter.Value>
+                                            <ControlTemplate TargetType="GridViewHeaderItem">
+                                                <ContentPresenter Content="{TemplateBinding Content}"
+                                                                  ContentTemplate="{TemplateBinding ContentTemplate}"
+                                                                  ContentTransitions="{TemplateBinding ContentTransitions}"
+                                                                  Padding="{TemplateBinding Padding}"
+                                                                  HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                                                  VerticalContentAlignment="{TemplateBinding VerticalContentAlignment}" />
+                                            </ControlTemplate>
+                                        </Setter.Value>
+                                    </Setter>
                                 </Style>
                             </GroupStyle.HeaderContainerStyle>
                             <GroupStyle.HeaderTemplate>
@@ -1381,10 +1437,10 @@
                                 </Grid>
 
                                 <!-- 2. Top Scrim Gradient Overlay for Badges & Favorite -->
-                                <Border VerticalAlignment="Top" Height="48" IsHitTestVisible="False">
+                                <Border VerticalAlignment="Top" Height="38" IsHitTestVisible="False">
                                     <Border.Background>
                                         <LinearGradientBrush StartPoint="0.5,0" EndPoint="0.5,1">
-                                            <GradientStop Color="#88000000" Offset="0.0" />
+                                            <GradientStop Color="#66000000" Offset="0.0" />
                                             <GradientStop Color="#00000000" Offset="1.0" />
                                         </LinearGradientBrush>
                                     </Border.Background>
@@ -1397,37 +1453,46 @@
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
 
-                                    <!-- Left: Saved Moments Frosted Badge, then the clip's tags (at most two and a "+N") -->
+                                    <!-- Left: Unified high-contrast frosted pills (Moments, Shared, Tags) -->
                                     <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="4" HorizontalAlignment="Left" Margin="0,0,6,0">
                                         <Border VerticalAlignment="Top"
-                                                Background="#80000000"
-                                                BorderBrush="#33FFFFFF"
+                                                Height="22"
+                                                Background="#BF0E0E12"
+                                                BorderBrush="#2EFFFFFF"
                                                 BorderThickness="1"
-                                                CornerRadius="10"
-                                                Padding="6,2"
+                                                CornerRadius="6"
+                                                Padding="7,0"
                                                 Visibility="{x:Bind ShowBookmarkBadge, Mode=OneWay, Converter={StaticResource BoolToVisibilityConverter}}">
                                             <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
-                                                <FontIcon Glyph="&#xE8A4;" FontSize="10" Foreground="#FFD700" VerticalAlignment="Center" />
+                                                <FontIcon Glyph="&#xE8A4;" FontSize="10" Foreground="#FFD54F" VerticalAlignment="Center" />
                                                 <TextBlock Text="{x:Bind FormattedBookmarkCount, Mode=OneWay}"
-                                                           FontSize="11" FontWeight="SemiBold" Foreground="#FFF0A0" VerticalAlignment="Center" />
+                                                           FontSize="11" FontWeight="SemiBold" Foreground="#FFF3C4" VerticalAlignment="Center" />
                                             </StackPanel>
                                         </Border>
-                                        <!-- Shared: same frosted badge; a button, so it opens the shares instead of playing -->
+                                        <!-- Shared: clickable frosted pill opening share history; dark theme forced so Light mode hover stays dark -->
                                         <Button VerticalAlignment="Top"
-                                                Background="#80000000"
-                                                BorderBrush="#33FFFFFF"
+                                                RequestedTheme="Dark"
+                                                Height="22"
+                                                Background="#BF0E0E12"
+                                                BorderBrush="#2EFFFFFF"
                                                 BorderThickness="1"
-                                                CornerRadius="10"
-                                                Padding="6,2"
+                                                CornerRadius="6"
+                                                Padding="7,0"
                                                 MinWidth="0"
                                                 MinHeight="0"
                                                 Click="OnShareBadgeClick"
                                                 ToolTipService.ToolTip="Shared"
                                                 Visibility="{x:Bind IsShared, Mode=OneWay, Converter={StaticResource BoolToVisibilityConverter}}">
+                                            <Button.Resources>
+                                                <SolidColorBrush x:Key="ButtonBackgroundPointerOver" Color="#D91E242E" />
+                                                <SolidColorBrush x:Key="ButtonBackgroundPressed" Color="#E6161B24" />
+                                                <SolidColorBrush x:Key="ButtonBorderBrushPointerOver" Color="#55FFFFFF" />
+                                                <SolidColorBrush x:Key="ButtonBorderBrushPressed" Color="#44FFFFFF" />
+                                            </Button.Resources>
                                             <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
-                                                <FontIcon Glyph="&#xE72D;" FontSize="10" Foreground="#8FD8FF" VerticalAlignment="Center" />
+                                                <FontIcon Glyph="&#xE72D;" FontSize="10" Foreground="#7CCBFF" VerticalAlignment="Center" />
                                                 <TextBlock Text="{x:Bind ShareCount, Mode=OneWay}"
-                                                           FontSize="11" FontWeight="SemiBold" Foreground="#D6F1FF" VerticalAlignment="Center" />
+                                                           FontSize="11" FontWeight="SemiBold" Foreground="#E2F4FF" VerticalAlignment="Center" />
                                             </StackPanel>
                                         </Button>
                                         <ItemsControl ItemsSource="{x:Bind TagsPreview, Mode=OneWay}"
@@ -1441,24 +1506,29 @@
                                             </ItemsControl.ItemsPanel>
                                             <ItemsControl.ItemTemplate>
                                                 <DataTemplate x:DataType="x:String">
-                                                    <Border Background="#59000000" CornerRadius="4" Padding="5,1,5,2">
-                                                        <TextBlock Text="{x:Bind}" FontSize="11" FontWeight="SemiBold" Foreground="White"
-                                                                   MaxWidth="84" TextTrimming="CharacterEllipsis" />
+                                                    <Border Height="22"
+                                                            Background="#BF0E0E12"
+                                                            BorderBrush="#2EFFFFFF"
+                                                            BorderThickness="1"
+                                                            CornerRadius="6"
+                                                            Padding="7,0">
+                                                        <TextBlock Text="{x:Bind}" FontSize="11" FontWeight="SemiBold" Foreground="#F2FFFFFF"
+                                                                   VerticalAlignment="Center" MaxWidth="92" TextTrimming="CharacterEllipsis" />
                                                     </Border>
                                                 </DataTemplate>
                                             </ItemsControl.ItemTemplate>
                                         </ItemsControl>
                                     </StackPanel>
 
-                                    <!-- Right: Glassmorphic Favorite Button with Pulse Ring & Sparkles -->
+                                    <!-- Right: Frosted Favorite Button with Pulse Ring & Sparkles -->
                                     <!-- Shown on hover, or always once the clip is a favorite -->
-                                    <Grid Grid.Column="1" x:Name="FavoriteHost" Width="28" Height="28" HorizontalAlignment="Right" RequestedTheme="Dark"
+                                    <Grid Grid.Column="1" x:Name="FavoriteHost" Width="26" Height="26" HorizontalAlignment="Right" RequestedTheme="Dark"
                                           Opacity="{x:Bind IsFavorite, Mode=OneWay, Converter={StaticResource FavoriteHostOpacityConverter}}">
                                         <!-- Pulse Expansion Ring on Favorite -->
                                         <Border x:Name="FavoritePulseRing"
                                                 x:Load="False"
-                                                Width="28" Height="28" CornerRadius="14"
-                                                BorderBrush="#FFE57F" BorderThickness="1.5"
+                                                Width="26" Height="26" CornerRadius="13"
+                                                BorderBrush="#FF6B81" BorderThickness="1.5"
                                                 Opacity="0" IsHitTestVisible="False"
                                                 RenderTransformOrigin="0.5,0.5">
                                             <Border.RenderTransform>
@@ -1467,68 +1537,72 @@
                                         </Border>
 
                                         <!-- Sparkle Particles Canvas -->
-                                        <Canvas x:Name="FavoriteSparklesCanvas" x:Load="False" Width="28" Height="28" Opacity="0" IsHitTestVisible="False" RenderTransformOrigin="0.5,0.5">
+                                        <Canvas x:Name="FavoriteSparklesCanvas" x:Load="False" Width="26" Height="26" Opacity="0" IsHitTestVisible="False" RenderTransformOrigin="0.5,0.5">
                                             <Canvas.RenderTransform>
                                                 <ScaleTransform x:Name="FavoriteSparklesScale" ScaleX="0.8" ScaleY="0.8" />
                                             </Canvas.RenderTransform>
-                                            <Ellipse Canvas.Left="2" Canvas.Top="3" Width="3" Height="3" Fill="#FFE082" />
-                                            <Ellipse Canvas.Left="23" Canvas.Top="4" Width="2.5" Height="2.5" Fill="#FFD54F" />
-                                            <Ellipse Canvas.Left="1" Canvas.Top="21" Width="2.5" Height="2.5" Fill="#FFCA28" />
-                                            <Ellipse Canvas.Left="22" Canvas.Top="20" Width="3" Height="3" Fill="#FFE082" />
+                                            <Ellipse Canvas.Left="2" Canvas.Top="3" Width="3" Height="3" Fill="#FF8FA0" />
+                                            <Ellipse Canvas.Left="21" Canvas.Top="4" Width="2.5" Height="2.5" Fill="#FF6B81" />
+                                            <Ellipse Canvas.Left="1" Canvas.Top="19" Width="2.5" Height="2.5" Fill="#FF8FA0" />
+                                            <Ellipse Canvas.Left="20" Canvas.Top="18" Width="3" Height="3" Fill="#FFB3BE" />
                                         </Canvas>
 
                                         <Button x:Name="FavoriteButton"
                                                 Style="{ThemeResource SubtleButtonStyle}" 
-                                                Padding="0" Width="28" Height="28"
-                                                CornerRadius="14"
-                                                Background="#55000000"
-                                                BorderBrush="#25FFFFFF"
+                                                Padding="0" Width="26" Height="26"
+                                                CornerRadius="13"
+                                                Background="#BF0E0E12"
+                                                BorderBrush="#2EFFFFFF"
                                                 BorderThickness="1"
                                                 Click="OnFavoriteClick"
                                                 Loaded="OnFavoriteButtonLoaded"
                                                 Tag="{x:Bind}"
                                                 RenderTransformOrigin="0.5,0.5">
+                                            <Button.Resources>
+                                                <SolidColorBrush x:Key="SubtleFillColorSecondaryBrush" Color="#D91E1E24" />
+                                                <SolidColorBrush x:Key="SubtleFillColorTertiaryBrush" Color="#E616161C" />
+                                            </Button.Resources>
                                             <Button.RenderTransform>
                                                 <ScaleTransform x:Name="FavoriteScale" ScaleX="1.0" ScaleY="1.0" />
                                             </Button.RenderTransform>
                                             <FontIcon x:Name="FavoriteIcon"
                                                       Glyph="{x:Bind IsFavorite, Mode=OneWay, Converter={StaticResource FavoriteGlyphConverter}}" 
-                                                      FontSize="12" 
+                                                      FontSize="11.5" 
                                                       Foreground="{x:Bind IsFavorite, Mode=OneWay, Converter={StaticResource FavoriteForegroundConverter}}"
                                                       Opacity="{x:Bind IsFavorite, Mode=OneWay, Converter={StaticResource FavoriteOpacityConverter}}" />
                                         </Button>
                                     </Grid>
                                 </Grid>
 
-                                <!-- 3. Center Play Overlay Icon (Scale & Fade on hover) -->
+                                <!-- 3. Center Play Overlay Icon (Refined frosted ring, gentle scale & fade on hover) -->
                                 <Border x:Name="PlayOverlay"
                                         HorizontalAlignment="Center" VerticalAlignment="Center"
-                                        Background="#80000000"
-                                        BorderBrush="#33FFFFFF"
-                                        BorderThickness="1"
-                                        CornerRadius="24" Width="48" Height="48"
+                                        Background="#CC121216"
+                                        BorderBrush="#4DFFFFFF"
+                                        BorderThickness="1.25"
+                                        CornerRadius="21" Width="42" Height="42"
                                         Opacity="0"
                                         IsHitTestVisible="False"
                                         RenderTransformOrigin="0.5,0.5">
                                     <Border.RenderTransform>
-                                        <ScaleTransform x:Name="PlayOverlayScale" ScaleX="0.8" ScaleY="0.8" />
+                                        <ScaleTransform x:Name="PlayOverlayScale" ScaleX="0.86" ScaleY="0.86" />
                                     </Border.RenderTransform>
-                                    <FontIcon Glyph="&#xE768;" FontSize="20" Foreground="White" Margin="3,0,0,0" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                    <FontIcon Glyph="&#xE768;" FontSize="15" Foreground="#F5FFFFFF" Margin="2,0,0,0" HorizontalAlignment="Center" VerticalAlignment="Center" />
                                 </Border>
 
                                 <!-- 4. Bottom Scrim Gradient Overlay for Title & Metadata -->
-                                <Border VerticalAlignment="Bottom" Height="86" IsHitTestVisible="False">
+                                <Border x:Name="BottomScrim" VerticalAlignment="Bottom" Height="68" IsHitTestVisible="False">
                                     <Border.Background>
                                         <LinearGradientBrush StartPoint="0.5,0" EndPoint="0.5,1">
                                             <GradientStop Color="#00000000" Offset="0.0" />
-                                            <GradientStop Color="#80000000" Offset="0.3" />
-                                            <GradientStop Color="#EE000000" Offset="1.0" />
+                                            <GradientStop Color="#73000000" Offset="0.38" />
+                                            <GradientStop Color="#E6000000" Offset="1.0" />
                                         </LinearGradientBrush>
                                     </Border.Background>
                                 </Border>
 
                                 <!-- 5. Bottom info: title with the duration beside it, then a quiet date · size line -->
-                                <Grid VerticalAlignment="Bottom" Padding="11,0,10,9">
+                                <Grid VerticalAlignment="Bottom" Padding="10,0,10,9">
                                     <Grid.RowDefinitions>
                                         <RowDefinition Height="Auto" />
                                         <RowDefinition Height="Auto" />
@@ -1546,25 +1620,27 @@
                                                    Text="{x:Bind DisplayName, Mode=OneWay}"
                                                    FontSize="13"
                                                    FontWeight="SemiBold"
-                                                   Foreground="White"
+                                                   Foreground="#F8FFFFFF"
                                                    MaxLines="1"
                                                    VerticalAlignment="Center"
                                                    TextTrimming="CharacterEllipsis"
                                                    ToolTipService.ToolTip="{x:Bind DisplayName, Mode=OneWay}" />
                                         <Border Grid.Column="1"
-                                                Background="#59000000"
-                                                CornerRadius="4"
-                                                Padding="5,1,5,2"
+                                                Background="#CC0C0C10"
+                                                BorderBrush="#29FFFFFF"
+                                                BorderThickness="1"
+                                                CornerRadius="5"
+                                                Padding="6,1.5,6,2"
                                                 VerticalAlignment="Center">
                                             <TextBlock Text="{x:Bind FormattedDuration, Mode=OneWay}"
                                                        FontSize="11"
                                                        FontWeight="SemiBold"
-                                                       Foreground="White" />
+                                                       Foreground="#F5FFFFFF" />
                                         </Border>
                                     </Grid>
 
                                     <!-- Date on the left, size aligned to the right edge -->
-                                    <Grid x:Name="MetadataRow" Grid.Row="1" Margin="0,3,0,0" Opacity="0.85" ColumnSpacing="8">
+                                    <Grid x:Name="MetadataRow" Grid.Row="1" Margin="0,3,0,0" Opacity="0.88" ColumnSpacing="8">
                                         <Grid.RenderTransform>
                                             <TranslateTransform x:Name="MetadataTransform" Y="0" />
                                         </Grid.RenderTransform>
@@ -1572,8 +1648,8 @@
                                             <ColumnDefinition Width="*" />
                                             <ColumnDefinition Width="Auto" />
                                         </Grid.ColumnDefinitions>
-                                        <TextBlock Text="{x:Bind FormattedDate, Mode=OneWay}" FontSize="11" Foreground="#D9FFFFFF" TextTrimming="CharacterEllipsis" />
-                                        <TextBlock Grid.Column="1" Text="{x:Bind FormattedFileSize, Mode=OneWay}" FontSize="11" Foreground="#D9FFFFFF" />
+                                        <TextBlock Text="{x:Bind FormattedDate, Mode=OneWay}" FontSize="11" Foreground="#CCFFFFFF" TextTrimming="CharacterEllipsis" />
+                                        <TextBlock Grid.Column="1" Text="{x:Bind FormattedFileSize, Mode=OneWay}" FontSize="11" Foreground="#CCFFFFFF" />
                                     </Grid>
                                 </Grid>
 
@@ -1679,6 +1755,18 @@
                                         <Setter Property="Padding" Value="8,0,0,0" />
                                         <Setter Property="Margin" Value="0,0,0,4" />
                                         <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                                        <Setter Property="Template">
+                                            <Setter.Value>
+                                                <ControlTemplate TargetType="ListViewHeaderItem">
+                                                    <ContentPresenter Content="{TemplateBinding Content}"
+                                                                      ContentTemplate="{TemplateBinding ContentTemplate}"
+                                                                      ContentTransitions="{TemplateBinding ContentTransitions}"
+                                                                      Padding="{TemplateBinding Padding}"
+                                                                      HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                                                      VerticalContentAlignment="{TemplateBinding VerticalContentAlignment}" />
+                                                </ControlTemplate>
+                                            </Setter.Value>
+                                        </Setter>
                                     </Style>
                                 </GroupStyle.HeaderContainerStyle>
                                 <GroupStyle.HeaderTemplate>

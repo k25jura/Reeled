@@ -78,8 +78,17 @@ public sealed partial class SettingsPage : Page
             BuildSubNavigation();
             // Scrolling with the wheel is the user taking over, so it ends any programmatic-scroll lock
             // (a click on a category that is already in view never produces a final ViewChanged to clear it)
-            SettingsScrollViewer.AddHandler(UIElement.PointerWheelChangedEvent,
-                new PointerEventHandler((_, _) => _isProgrammaticScroll = false), true);
+            if (!_wheelHandlerWired)
+            {
+                _wheelHandlerWired = true;
+                SettingsScrollViewer.AddHandler(UIElement.PointerWheelChangedEvent,
+                    new PointerEventHandler((_, _) => _isProgrammaticScroll = false), true);
+                if (SettingsContentRoot != null)
+                {
+                    SettingsContentRoot.SizeChanged += (_, _) => _scrollOffsetsDirty = true;
+                }
+            }
+            _scrollOffsetsDirty = true;
             // OnNavigatedTo already localized and themed this visit (Loaded follows it on every visit, the
             // page is cached); doing it twice made opening Settings visibly slower
             if (!_preparedThisVisit)
@@ -94,9 +103,14 @@ public sealed partial class SettingsPage : Page
             DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
             {
                 _isInitializing = false;
-                string targetCategory = ViewModel.ConsumePendingSection()
+                string? pending = ViewModel.ConsumePendingSection();
+                string targetCategory = pending
                     ?? (string.IsNullOrEmpty(_activeSectionTag) ? "FoldersSection" : _activeSectionTag);
                 SetActiveCategory(targetCategory, animate: false);
+                if (!string.IsNullOrEmpty(pending))
+                {
+                    ScrollToPendingSection(pending);
+                }
                 UpdateTitleBarDragArea();
             });
         };
@@ -122,6 +136,9 @@ public sealed partial class SettingsPage : Page
         };
     }
 
+    private bool _wheelHandlerWired;
+    private string? _localizedLanguage;
+    private ElementTheme? _appliedTheme;
     private bool _preparedThisVisit;
 
     protected override void OnNavigatedTo(NavigationEventArgs e)
@@ -136,8 +153,20 @@ public sealed partial class SettingsPage : Page
         UpdateTitleBarDragArea();
 
         SyncControlsToViewModel();
+        SyncLightweightSettingsState();
         LoadIconSources();
         LoadSharing();
+    }
+
+    /// <summary>Refreshes dynamic controls on cached revisits when full re-localization was skipped.</summary>
+    private void SyncLightweightSettingsState()
+    {
+        UpdateAccentSelection();
+        UpdateZoomControls();
+        UpdateNavPositionTiles();
+        SyncNavSectionSelection();
+        SyncPlayerSettingsState();
+        SyncExtraSettingsState();
     }
 
     private void SyncControlsToViewModel()
@@ -164,6 +193,13 @@ public sealed partial class SettingsPage : Page
         if (AutoHideTimeoutComboBox != null) AutoHideTimeoutComboBox.SelectedIndex = ViewModel.SelectedAutoHideIndex;
         if (ThemeComboBox != null) ThemeComboBox.SelectedIndex = ViewModel.SelectedThemeIndex;
         if (LanguageComboBox != null) LanguageComboBox.SelectedIndex = ViewModel.SelectedLanguageIndex;
+        if (BlurStrengthComboBox != null) BlurStrengthComboBox.SelectedIndex = Math.Clamp(ViewModel.BackdropBlurLevel, 0, 2);
+        if (BlurStrengthHost != null)
+        {
+            bool blurOn = ViewModel.EnableBackdropBlur;
+            BlurStrengthHost.Visibility = blurOn ? Visibility.Visible : Visibility.Collapsed;
+            BlurStrengthHost.Opacity = blurOn ? 1 : 0;
+        }
         _isInitializing = false;
     }
 
@@ -186,8 +222,10 @@ public sealed partial class SettingsPage : Page
         {
             await ViewModel.ResetOptionsToDefaultAsync();
             SyncControlsToViewModel();
-            ApplyLocalization(loc);
-            UpdateThemeVisuals(ActualTheme);
+            ApplyLocalization(loc, force: true);
+            SyncLightweightSettingsState();
+            LoadSharing();
+            UpdateThemeVisuals(ActualTheme, force: true);
             ViewModel.MarkStatus(SettingsViewModel.StatusGlyphs.Reset);
             ViewModel.AboutStatusMessage = loc["About_Reset_Success"];
         }
@@ -209,6 +247,12 @@ public sealed partial class SettingsPage : Page
             ViewModel.SetAppTheme(ThemeComboBox.SelectedIndex);
             UpdateThemeVisuals(App.CurrentTheme);
         }
+    }
+
+    private void OnBackdropBlurToggled(object sender, RoutedEventArgs e)
+    {
+        if (_isInitializing || BlurStrengthHost == null) return;
+        Helpers.Motion.Reveal(BlurStrengthHost, BackdropBlurToggle.IsOn, null, SettingsScrollViewer, OnRevealScrolling);
     }
 
     private void OnBlurStrengthSelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -251,18 +295,18 @@ public sealed partial class SettingsPage : Page
         }
     }
 
-    private void UpdateThemeVisuals(ElementTheme theme)
+    private void UpdateThemeVisuals(ElementTheme theme, bool force = false)
     {
+        if (!force && _appliedTheme == theme) return;
+        _appliedTheme = theme;
         UpdateLogo(theme);
-        if (SettingsScrollViewer != null)
+        // Only touch RequestedTheme when ActualTheme differs; setting it unconditionally forces WinUI to
+        // re-walk the entire 3,200-line visual tree and re-evaluate every ThemeResource on open.
+        if (SettingsScrollViewer != null && SettingsScrollViewer.ActualTheme != theme)
         {
             SettingsScrollViewer.RequestedTheme = theme;
         }
-        if (SettingsContentRoot != null)
-        {
-            SettingsContentRoot.RequestedTheme = theme;
-        }
-        if (CategoriesNavRoot != null)
+        if (CategoriesNavRoot != null && CategoriesNavRoot.ActualTheme != theme)
         {
             CategoriesNavRoot.RequestedTheme = theme;
         }
@@ -287,6 +331,11 @@ public sealed partial class SettingsPage : Page
         if (UpdateLogoSvg != null && UpdateLogoSvg.UriSource != uri)
         {
             UpdateLogoSvg.UriSource = uri;
+        }
+        var author = new System.Uri(isLight ? "ms-appx:///Assets/author-dark.png" : "ms-appx:///Assets/author-light.png");
+        if (AboutAuthorLogo != null && AboutAuthorLogo.UriSource != author)
+        {
+            AboutAuthorLogo.UriSource = author;
         }
     }
 
@@ -378,7 +427,7 @@ public sealed partial class SettingsPage : Page
     private void OnDiagnosticsToggleClick(object sender, RoutedEventArgs e)
     {
         _isDiagnosticsOpen = !_isDiagnosticsOpen;
-        if (_isDiagnosticsOpen) ViewModel.UpdateDiagnostics();
+        if (_isDiagnosticsOpen) _ = ViewModel.UpdateDiagnosticsAsync();
         Helpers.Motion.Reveal(DiagnosticsDetails, _isDiagnosticsOpen, null, SettingsScrollViewer, OnRevealScrolling);
         DiagnosticsToggleText.Text = ViewModel.Loc[_isDiagnosticsOpen ? "About_DiagnosticsHide" : "About_DiagnosticsShow"];
 
@@ -527,13 +576,43 @@ public sealed partial class SettingsPage : Page
         Helpers.Motion.Begin(sb);
     }
 
-    private void ScrollToSection(string sectionName)
+    private void ScrollToPendingSection(string sectionName)
+    {
+        void TryScroll(int attempt)
+        {
+            if (SettingsScrollViewer == null || SettingsContentRoot == null) return;
+            SettingsScrollViewer.UpdateLayout();
+            if (SettingsScrollViewer.ScrollableHeight <= 0 && attempt < 6)
+            {
+                DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () => TryScroll(attempt + 1));
+                return;
+            }
+            _isProgrammaticScroll = true;
+            SetActiveCategory(sectionName, animate: false);
+            ScrollToSection(sectionName, disableAnimation: true);
+            var release = DispatcherQueue.CreateTimer();
+            release.Interval = TimeSpan.FromMilliseconds(120);
+            release.IsRepeating = false;
+            release.Tick += (s, e) =>
+            {
+                release.Stop();
+                _isProgrammaticScroll = false;
+                SetActiveCategory(sectionName, animate: false);
+            };
+            release.Start();
+        }
+
+        TryScroll(0);
+    }
+
+    private void ScrollToSection(string sectionName, bool disableAnimation = false)
     {
         FrameworkElement? target = sectionName switch
         {
             "FoldersSection" => FoldersSection,
             "PlaybackSection" => PlaybackSection,
             "AppearanceSection" => AppearanceSection,
+            "EditorSection" => EditorSection,
             "SharingSection" => SharingSection,
             "LocalizationSection" => LocalizationSection,
             "StorageSection" => StorageSection,
@@ -548,13 +627,13 @@ public sealed partial class SettingsPage : Page
             {
                 if (sectionName == "AboutSection")
                 {
-                    SettingsScrollViewer.ChangeView(null, SettingsScrollViewer.ScrollableHeight, null, false);
+                    SettingsScrollViewer.ChangeView(null, SettingsScrollViewer.ScrollableHeight, null, disableAnimation);
                     return;
                 }
                 var transform = target.TransformToVisual(SettingsContentRoot);
                 var pt = transform.TransformPoint(new Windows.Foundation.Point(0, 0));
                 double targetY = Math.Max(0, pt.Y - 14);
-                SettingsScrollViewer.ChangeView(null, targetY, null, false);
+                SettingsScrollViewer.ChangeView(null, targetY, null, disableAnimation);
             }
             catch
             {
@@ -563,19 +642,31 @@ public sealed partial class SettingsPage : Page
         }
     }
 
+    private static readonly SolidColorBrush LightSelectedBrush = new(Windows.UI.Color.FromArgb(255, 20, 20, 20));
+    private static readonly SolidColorBrush DarkSelectedBrush = new(Windows.UI.Color.FromArgb(255, 255, 255, 255));
+    private static readonly SolidColorBrush LightDefaultTextBrush = new(Windows.UI.Color.FromArgb(255, 70, 70, 75));
+    private static readonly SolidColorBrush DarkDefaultTextBrush = new(Windows.UI.Color.FromArgb(255, 210, 210, 210));
+    private readonly Dictionary<Button, Border?> _selectedBorderCache = new();
+    private DispatcherTimer? _subNavScrollDebounce;
+    private string? _pendingSubNavSection;
+
+    private Border? GetSelectedBorder(Button btn)
+    {
+        if (_selectedBorderCache.TryGetValue(btn, out var cached) && cached != null) return cached;
+        var found = FindVisualChildByName<Border>(btn, "SelectedBorder");
+        if (found != null) _selectedBorderCache[btn] = found;
+        return found;
+    }
+
     private void UpdateCategoryButtonColors(ElementTheme theme)
     {
-        var buttons = new[] { CatFoldersBtn, CatPlaybackBtn, CatAppearanceBtn, CatSharingBtn, CatLanguageBtn, CatStorageBtn, CatUpdatesBtn, CatAboutBtn };
-        var icons = new[] { CatFoldersIcon, CatPlaybackIcon, CatAppearanceIcon, CatSharingIcon, CatLanguageIcon, CatStorageIcon, CatUpdatesIcon, CatAboutIcon };
-        var texts = new[] { CatFoldersText, CatPlaybackText, CatAppearanceText, CatSharingText, CatLanguageText, CatStorageText, CatUpdatesText, CatAboutText };
+        var buttons = new[] { CatFoldersBtn, CatPlaybackBtn, CatAppearanceBtn, CatEditorBtn, CatSharingBtn, CatLanguageBtn, CatStorageBtn, CatUpdatesBtn, CatAboutBtn };
+        var icons = new[] { CatFoldersIcon, CatPlaybackIcon, CatAppearanceIcon, CatEditorIcon, CatSharingIcon, CatLanguageIcon, CatStorageIcon, CatUpdatesIcon, CatAboutIcon };
+        var texts = new[] { CatFoldersText, CatPlaybackText, CatAppearanceText, CatEditorText, CatSharingText, CatLanguageText, CatStorageText, CatUpdatesText, CatAboutText };
 
         bool isLight = (theme == ElementTheme.Light);
-        var selectedBrush = isLight
-            ? new SolidColorBrush(Windows.UI.Color.FromArgb(255, 20, 20, 20))
-            : new SolidColorBrush(Windows.UI.Color.FromArgb(255, 255, 255, 255));
-        var defaultTextBrush = isLight
-            ? new SolidColorBrush(Windows.UI.Color.FromArgb(255, 70, 70, 75))
-            : new SolidColorBrush(Windows.UI.Color.FromArgb(255, 210, 210, 210));
+        var selectedBrush = isLight ? LightSelectedBrush : DarkSelectedBrush;
+        var defaultTextBrush = isLight ? LightDefaultTextBrush : DarkDefaultTextBrush;
 
         for (int i = 0; i < buttons.Length; i++)
         {
@@ -595,12 +686,13 @@ public sealed partial class SettingsPage : Page
         }
     }
 
-    private void SetActiveCategory(string sectionTag, bool animate)
+    private void SetActiveCategory(string sectionTag, bool animate, bool deferSubNav = false)
     {
         if (_activeSectionTag == sectionTag && _isIndicatorVisible) return;
+        string previousTag = _activeSectionTag;
         _activeSectionTag = sectionTag;
 
-        var buttons = new[] { CatFoldersBtn, CatPlaybackBtn, CatAppearanceBtn, CatSharingBtn, CatLanguageBtn, CatStorageBtn, CatUpdatesBtn, CatAboutBtn };
+        var buttons = new[] { CatFoldersBtn, CatPlaybackBtn, CatAppearanceBtn, CatEditorBtn, CatSharingBtn, CatLanguageBtn, CatStorageBtn, CatUpdatesBtn, CatAboutBtn };
         Button? selectedBtn = null;
 
         for (int i = 0; i < buttons.Length; i++)
@@ -608,11 +700,14 @@ public sealed partial class SettingsPage : Page
             var btn = buttons[i];
             if (btn == null) continue;
 
-            bool isSelected = (btn.Tag as string) == sectionTag;
+            string? tag = btn.Tag as string;
+            bool isSelected = tag == sectionTag;
             if (isSelected) selectedBtn = btn;
 
-            // Animate SelectedBorder opacity inside ControlTemplate
-            var selectedBorder = FindVisualChildByName<Border>(btn, "SelectedBorder");
+            // Only touch buttons whose selection state actually changed (or all when snapping without animation)
+            if (animate && !isSelected && tag != previousTag) continue;
+
+            var selectedBorder = GetSelectedBorder(btn);
             if (selectedBorder != null)
             {
                 double targetOpacity = isSelected ? 1.0 : 0.0;
@@ -638,12 +733,43 @@ public sealed partial class SettingsPage : Page
         }
 
         UpdateCategoryButtonColors(ActualTheme);
-        UpdateSubNavigation(sectionTag, animate);
+
+        if (deferSubNav && animate)
+        {
+            ScheduleSubNavUpdate(sectionTag);
+        }
+        else
+        {
+            _subNavScrollDebounce?.Stop();
+            _pendingSubNavSection = null;
+            UpdateSubNavigation(sectionTag, animate);
+        }
 
         if (selectedBtn != null)
         {
             AnimateIndicatorTo(selectedBtn, animate);
         }
+    }
+
+    private void ScheduleSubNavUpdate(string sectionTag)
+    {
+        _pendingSubNavSection = sectionTag;
+        if (_subNavScrollDebounce == null)
+        {
+            _subNavScrollDebounce = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(110) };
+            _subNavScrollDebounce.Tick += (s, e) =>
+            {
+                _subNavScrollDebounce.Stop();
+                if (!string.IsNullOrEmpty(_pendingSubNavSection))
+                {
+                    string target = _pendingSubNavSection;
+                    _pendingSubNavSection = null;
+                    UpdateSubNavigation(target, animate: true);
+                }
+            };
+        }
+        _subNavScrollDebounce.Stop();
+        _subNavScrollDebounce.Start();
     }
 
     // ---------------------------------------------------------------------------------------------
@@ -714,7 +840,7 @@ public sealed partial class SettingsPage : Page
 
     private void AnimateIndicatorTo(Button targetBtn, bool animate)
     {
-        if (animate && _isIndicatorVisible && !Helpers.Motion.IsReduced)
+        if (animate && _isIndicatorVisible && !Helpers.Motion.IsReduced && (_navLoopRunning || _pendingSwapLayout))
         {
             FollowIndicatorTo(targetBtn);
             return;
@@ -867,7 +993,7 @@ public sealed partial class SettingsPage : Page
 
     private static readonly (string Section, string[] Headers)[] SubCategories =
     {
-        ("PlaybackSection", new[] { "SubPlaybackSpeed", "SubPlaybackBehavior", "SubPlaybackControls", "SubPlaybackBar", "SubPlaybackOsd", "SubPlaybackDecoding" }),
+        ("PlaybackSection", new[] { "SubPlaybackSpeed", "SubPlaybackBehavior", "SubPlaybackControls", "SubPlaybackBar", "SubPlaybackOsd", "SubPlaybackSubtitles", "SubPlaybackDecoding" }),
         ("AppearanceSection", new[] { "SubAppearanceTheme", "SubAppearanceLayout", "SubAppearanceLibrary", "SubAppearanceEffects" }),
         ("SharingSection", new[] { "SubSharingCompression", "SubSharingUpload" }),
         ("StorageSection", new[] { "SubStoragePerformance", "SubStorageCaches" }),
@@ -966,15 +1092,66 @@ public sealed partial class SettingsPage : Page
         }
     }
 
-    /// <summary>The group label nearest above the focus line in the active section.</summary>
-    private void UpdateActiveSubHeaderFromScroll(string sectionTag, double focusY)
+    private bool _scrollOffsetsDirty = true;
+    private (string Tag, double TopY)[] _cachedSectionOffsets = Array.Empty<(string, double)>();
+    private (string Section, string Name, double TopY)[] _cachedSubHeaderOffsets = Array.Empty<(string, string, double)>();
+    private double _cachedAboutTopY = double.MaxValue;
+
+    private void EnsureScrollOffsets()
     {
-        string? best = null;
+        if (!_scrollOffsetsDirty || SettingsContentRoot == null) return;
+        _scrollOffsetsDirty = false;
+
+        var sections = new (FrameworkElement? Section, string Tag)[]
+        {
+            (FoldersSection, "FoldersSection"),
+            (PlaybackSection, "PlaybackSection"),
+            (AppearanceSection, "AppearanceSection"),
+            (EditorSection, "EditorSection"),
+            (SharingSection, "SharingSection"),
+            (LocalizationSection, "LocalizationSection"),
+            (StorageSection, "StorageSection"),
+            (UpdateSection, "UpdateSection"),
+            (AboutSection, "AboutSection")
+        };
+
+        var sectionList = new List<(string Tag, double TopY)>(sections.Length);
+        _cachedAboutTopY = double.MaxValue;
+        foreach (var (section, tag) in sections)
+        {
+            if (section == null) continue;
+            try
+            {
+                double y = section.TransformToVisual(SettingsContentRoot).TransformPoint(new Windows.Foundation.Point(0, 0)).Y;
+                sectionList.Add((tag, y));
+                if (tag == "AboutSection") _cachedAboutTopY = y;
+            }
+            catch { }
+        }
+        _cachedSectionOffsets = sectionList.ToArray();
+
+        var subList = new List<(string Section, string Name, double TopY)>(_subNavItems.Count);
         foreach (var (_, _, header, section) in _subNavItems)
         {
-            if (section != sectionTag) continue;
-            var pt = header.TransformToVisual(SettingsScrollViewer).TransformPoint(new Windows.Foundation.Point(0, 0));
-            if (best == null || pt.Y <= focusY) best = header.Name;
+            try
+            {
+                double y = header.TransformToVisual(SettingsContentRoot).TransformPoint(new Windows.Foundation.Point(0, 0)).Y;
+                subList.Add((section, header.Name, y));
+            }
+            catch { }
+        }
+        _cachedSubHeaderOffsets = subList.ToArray();
+    }
+
+    /// <summary>The group label nearest above the focus line in the active section (uses cached content offsets).</summary>
+    private void UpdateActiveSubHeaderFromScroll(string sectionTag, double focusContentY)
+    {
+        string? best = null;
+        var offsets = _cachedSubHeaderOffsets;
+        for (int i = 0; i < offsets.Length; i++)
+        {
+            if (offsets[i].Section != sectionTag) continue;
+            if (best == null || offsets[i].TopY <= focusContentY) best = offsets[i].Name;
         }
         SetActiveSubHeader(best);
     }
@@ -1098,50 +1275,35 @@ public sealed partial class SettingsPage : Page
 
         try
         {
+            EnsureScrollOffsets();
+            if (_cachedSectionOffsets.Length == 0) return;
+
             double scrollY = SettingsScrollViewer.VerticalOffset;
             double maxScroll = SettingsScrollViewer.ScrollableHeight;
-
-            // Find section that encompasses the focus line (Y = 120 DIPs below scroll viewer top)
-            var sections = new (FrameworkElement? Section, string Tag)[]
-            {
-                (FoldersSection, "FoldersSection"),
-                (PlaybackSection, "PlaybackSection"),
-                (AppearanceSection, "AppearanceSection"),
-                (SharingSection, "SharingSection"),
-                (LocalizationSection, "LocalizationSection"),
-                (StorageSection, "StorageSection"),
-                (UpdateSection, "UpdateSection"),
-                (AboutSection, "AboutSection")
-            };
-
             const double focusY = 120.0;
-            string bestTag = "FoldersSection";
+            double focusContentY = scrollY + focusY;
 
-            foreach (var (section, tag) in sections)
+            string bestTag = _cachedSectionOffsets[0].Tag;
+            var offsets = _cachedSectionOffsets;
+            for (int i = 0; i < offsets.Length; i++)
             {
-                if (section == null) continue;
-                var transform = section.TransformToVisual(SettingsScrollViewer);
-                var pt = transform.TransformPoint(new Windows.Foundation.Point(0, 0));
-
-                if (pt.Y <= focusY)
+                if (offsets[i].TopY <= focusContentY)
                 {
-                    bestTag = tag;
+                    bestTag = offsets[i].Tag;
                 }
             }
 
             // When scrolled near the very bottom, check if AboutSection occupies at least half of the viewport
-            if (maxScroll > 0 && (maxScroll - scrollY) <= 16 && AboutSection != null)
+            if (maxScroll > 0 && (maxScroll - scrollY) <= 16 && _cachedAboutTopY < double.MaxValue)
             {
-                var aboutTransform = AboutSection.TransformToVisual(SettingsScrollViewer);
-                var aboutPt = aboutTransform.TransformPoint(new Windows.Foundation.Point(0, 0));
-                if (aboutPt.Y <= SettingsScrollViewer.ViewportHeight / 2.0)
+                if ((_cachedAboutTopY - scrollY) <= SettingsScrollViewer.ViewportHeight / 2.0)
                 {
                     bestTag = "AboutSection";
                 }
             }
 
-            SetActiveCategory(bestTag, animate: true);
-            UpdateActiveSubHeaderFromScroll(bestTag, focusY);
+            SetActiveCategory(bestTag, animate: true, deferSubNav: true);
+            UpdateActiveSubHeaderFromScroll(bestTag, focusContentY);
         }
         catch
         {
@@ -1423,10 +1585,14 @@ public sealed partial class SettingsPage : Page
         catch { }
     }
 
-    private void ApplyLocalization(Reeled.Services.ILocalizationService loc)
+    private void ApplyLocalization(Reeled.Services.ILocalizationService loc, bool force = false)
     {
-        LocalizeSubCategories(loc);
         if (loc == null) return;
+        string lang = loc.EffectiveLanguage;
+        if (!force && string.Equals(_localizedLanguage, lang, StringComparison.OrdinalIgnoreCase)) return;
+        _localizedLanguage = lang;
+
+        LocalizeSubCategories(loc);
 
         // Header
         if (SettingsTitleText != null) SettingsTitleText.Text = loc["Settings_Title"];
@@ -1502,7 +1668,11 @@ public sealed partial class SettingsPage : Page
         if (AccentSubtitleText != null) AccentSubtitleText.Text = loc["Appearance_AccentSubtitle"];
         if (ZoomTitleText != null) ZoomTitleText.Text = loc["Appearance_ZoomTitle"];
         if (ZoomSubtitleText != null) ZoomSubtitleText.Text = loc["Appearance_ZoomSubtitle"];
-        if (ZoomResetButton != null) ZoomResetButton.Content = loc["Zoom_Reset"];
+        if (ZoomResetButton != null)
+        {
+            ToolTipService.SetToolTip(ZoomResetButton, loc["Zoom_Reset"]);
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(ZoomResetButton, loc["Zoom_Reset"]);
+        }
         if (CloseToLibraryTitleText != null) CloseToLibraryTitleText.Text = loc["Playback_CloseToLibraryTitle"];
         if (CloseToLibrarySubtitleText != null) CloseToLibrarySubtitleText.Text = loc["Playback_CloseToLibrarySubtitle"];
         BuildAccentSwatches();
@@ -1517,6 +1687,7 @@ public sealed partial class SettingsPage : Page
         BuildNavPositionTiles();
         FillNavSectionCombos();
         LocalizePlayerSettings(loc);
+        LocalizeExtraSettings(loc);
 
         // 4. Language & Region Section
         if (LocalizationSectionTitle != null) LocalizationSectionTitle.Text = loc["Language_SectionTitle"];
@@ -1673,32 +1844,37 @@ public sealed partial class SettingsPage : Page
         if (ResetDefaultsHeaderText != null) ResetDefaultsHeaderText.Text = loc["About_ResetDefaults_Button"];
         if (ResetDefaultsCardTitle != null) ResetDefaultsCardTitle.Text = loc["About_ResetDefaults_Title"];
         if (ResetDefaultsCardSubtitle != null) ResetDefaultsCardSubtitle.Text = loc["About_ResetDefaults_Subtitle"];
-        if (ResetDefaultsCardButton != null) ResetDefaultsCardButton.Content = loc["About_ResetDefaults_Button"];
+        if (ResetDefaultsCardButton != null)
+        {
+            ToolTipService.SetToolTip(ResetDefaultsCardButton, loc["About_ResetDefaults_Button"]);
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(ResetDefaultsCardButton, loc["About_ResetDefaults_Button"]);
+        }
 
-        // After every list above (and the ones filled by the section partials) has its new strings
-        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, FitSettingsComboBoxes);
+        FitSettingsComboBoxes();
     }
 
-    // One width for every dropdown on the page, wider only where an item needs it
-    private const double SettingsComboMinWidth = 200;
+    // One fixed width for every right-column dropdown on Settings so changing items or selections
+    // never shifts surrounding cards or the content column by even 1px, and avoids walking the visual tree.
+    private const double SettingsComboWidth = 210;
 
     private void FitSettingsComboBoxes()
     {
-        if (SettingsScrollViewer != null) FitComboBoxes(SettingsScrollViewer);
-    }
-
-    private static void FitComboBoxes(DependencyObject parent)
-    {
-        int count = VisualTreeHelper.GetChildrenCount(parent);
-        for (int i = 0; i < count; i++)
+        ComboBox?[] rightColumnCombos =
         {
-            var child = VisualTreeHelper.GetChild(parent, i);
-            if (child is ComboBox box)
-            {
-                Helpers.ComboBoxFit.Apply(box, SettingsComboMinWidth);
-                continue;
-            }
-            FitComboBoxes(child);
+            DefaultSpeedComboBox, DefaultRepeatComboBox, SkipIntervalComboBox, WheelActionComboBox,
+            AutoHideTimeoutComboBox, AudioOutputComboBox, OsdPositionCombo, OsdDurationCombo,
+            SettingsSubBackCombo, ThemeComboBox, BlurStrengthComboBox, LanguageComboBox,
+            NavFavoritesComboBox, NavMomentsComboBox, NavSharedComboBox,
+            LibViewModeCombo, LibDensityCombo, LibGroupingCombo,
+            EditorPreviewDivisorCombo, EditorExportFormatCombo, EditorAudioBitrateCombo,
+            ShareQualityCombo, ShareSizeCombo, ShareDestinationCombo, ShareExpiryCombo
+        };
+        foreach (var box in rightColumnCombos)
+        {
+            if (box == null) continue;
+            box.Width = SettingsComboWidth;
+            box.MinWidth = SettingsComboWidth;
+            box.MaxWidth = SettingsComboWidth;
         }
     }
 

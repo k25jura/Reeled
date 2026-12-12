@@ -27,8 +27,8 @@ public class LocalizationService
 
     public LocalizationService()
     {
-        LoadAllDictionaries();
         DetectSystemLanguage();
+        EnsureLoaded(_currentLanguage);
     }
 
     private void DetectSystemLanguage()
@@ -37,14 +37,9 @@ public class LocalizationService
         {
             var culture = System.Globalization.CultureInfo.CurrentUICulture;
             string lang = culture.TwoLetterISOLanguageName.ToLowerInvariant();
-            if (_dictionaries.ContainsKey(lang))
-            {
-                _currentLanguage = lang;
-            }
-            else
-            {
-                _currentLanguage = "en";
-            }
+            _currentLanguage = SupportedLanguages.Any(l => string.Equals(l.Code, lang, StringComparison.OrdinalIgnoreCase))
+                ? lang
+                : "en";
         }
         catch
         {
@@ -52,16 +47,12 @@ public class LocalizationService
         }
     }
 
-    private void LoadAllDictionaries()
+    private Dictionary<string, string>? EnsureLoaded(string code)
     {
-        foreach (var lang in SupportedLanguages)
-        {
-            var dict = LoadDictionaryForLanguage(lang.Code);
-            if (dict != null)
-            {
-                _dictionaries[lang.Code] = dict;
-            }
-        }
+        if (_dictionaries.TryGetValue(code, out var cached)) return cached;
+        var loaded = LoadDictionaryForLanguage(code);
+        if (loaded != null) _dictionaries[code] = loaded;
+        return loaded;
     }
 
     private Dictionary<string, string>? LoadDictionaryForLanguage(string code)
@@ -97,7 +88,7 @@ public class LocalizationService
         if (string.Equals(_currentLanguage, langCode, StringComparison.OrdinalIgnoreCase))
             return;
 
-        if (_dictionaries.ContainsKey(langCode))
+        if (EnsureLoaded(langCode) != null)
         {
             _currentLanguage = langCode;
             LanguageChanged?.Invoke();
@@ -108,13 +99,14 @@ public class LocalizationService
 
     public string GetString(string key)
     {
-        if (_dictionaries.TryGetValue(_currentLanguage, out var dict) && dict.TryGetValue(key, out var val))
+        if (EnsureLoaded(_currentLanguage) is { } dict && dict.TryGetValue(key, out var val))
         {
             return val;
         }
 
-        // Fallback to English
-        if (_dictionaries.TryGetValue("en", out var enDict) && enDict.TryGetValue(key, out var enVal))
+        // Fallback to English (lazy-loaded only if a key is missing in the active language)
+        if (!string.Equals(_currentLanguage, "en", StringComparison.OrdinalIgnoreCase) &&
+            EnsureLoaded("en") is { } enDict && enDict.TryGetValue(key, out var enVal))
         {
             return enVal;
         }

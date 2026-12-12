@@ -48,15 +48,34 @@ public enum ToolbarLayoutMode
     Compact = 1
 }
 
-/// <summary>Which player buttons are shown, where, and in what order.</summary>
+/// <summary>Which player buttons (plus flexible spacers and dividers) are shown, where, and in what order.</summary>
 public class PlayerToolbarLayout
 {
+    public const string SpacerPrefix = "spacer";
+    public const string DividerPrefix = "divider";
+
     public ToolbarLayoutMode Mode { get; set; } = ToolbarLayoutMode.Classic;
     public List<string> Left { get; set; } = new() { "moments", "repeat" };
     public List<string> Center { get; set; } = new() { "prev", "play", "next" };
     public List<string> Right { get; set; } = new() { "tracks", "queue", "volume", "fullscreen" };
 
     public static PlayerToolbarLayout Default => new();
+
+    public static bool IsSpacer(string id) =>
+        string.Equals(id, SpacerPrefix, StringComparison.Ordinal) ||
+        id.StartsWith(SpacerPrefix + ":", StringComparison.Ordinal);
+
+    public static bool IsDivider(string id) =>
+        string.Equals(id, DividerPrefix, StringComparison.Ordinal) ||
+        id.StartsWith(DividerPrefix + ":", StringComparison.Ordinal);
+
+    public static bool IsLayoutToken(string id) => IsSpacer(id) || IsDivider(id);
+
+    public static string BaseId(string id) =>
+        IsSpacer(id) ? SpacerPrefix : IsDivider(id) ? DividerPrefix : id;
+
+    public static string NewSpacerId() => $"{SpacerPrefix}:{Guid.NewGuid().ToString("N")[..6]}";
+    public static string NewDividerId() => $"{DividerPrefix}:{Guid.NewGuid().ToString("N")[..6]}";
 
     public PlayerToolbarLayout Clone() => new()
     {

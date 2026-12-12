@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.UI.Xaml;
+using Reeled.Helpers;
 using Reeled.Services;
 using Reeled.ViewModels;
 
@@ -73,8 +74,9 @@ public partial class App : Application
 
     protected override async void OnLaunched(LaunchActivatedEventArgs args)
     {
-        var videoFiles = ParseVideoFileArguments(args);
-        if (!SingleInstanceService.TryRegisterSingleInstance(videoFiles))
+        var launchFiles = ParseFileArguments(args);
+        DispatcherQueue = Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread();
+        if (!SingleInstanceService.TryRegisterSingleInstance(launchFiles))
         {
             // Another instance is already running and was notified via IPC
             Environment.Exit(0);
@@ -86,18 +88,13 @@ public partial class App : Application
         // Before any UI exists, so every control is created with the chosen accent
         Helpers.Accent.ApplyFromSettings();
         Window = new MainWindow();
-        DispatcherQueue = Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread();
         var storage = GetService<ILocalStorageService>();
         var loc = GetService<ILocalizationService>();
         loc.SetLanguage(storage.CurrentSettings.Language ?? "System");
         ApplyTheme(storage.CurrentSettings.AppTheme);
         Window.Activate();
 
-        if (videoFiles.Count > 0)
-        {
-            var nav = GetService<INavigationService>();
-            await nav.OpenVideoFilesAsync(videoFiles);
-        }
+        if (launchFiles.Count > 0) await OpenFilesAsync(launchFiles);
 
         try
         {
@@ -109,7 +106,18 @@ public partial class App : Application
         }
     }
 
-    private static List<string> ParseVideoFileArguments(LaunchActivatedEventArgs args)
+    internal static bool CanOpenFile(string path) => File.Exists(path) &&
+        (EditorLauncher.IsProjectFilePath(path) || NavigationService.IsVideoFilePath(path));
+
+    internal static async System.Threading.Tasks.Task OpenFilesAsync(IReadOnlyList<string> files)
+    {
+        var videos = files.Where(NavigationService.IsVideoFilePath).ToArray();
+        if (videos.Length > 0) await GetService<INavigationService>().OpenVideoFilesAsync(videos);
+        foreach (var project in files.Where(EditorLauncher.IsProjectFilePath).Distinct(StringComparer.OrdinalIgnoreCase))
+            EditorLauncher.Open(projectPath: project);
+    }
+
+    private static List<string> ParseFileArguments(LaunchActivatedEventArgs args)
     {
         var result = new List<string>();
         try
@@ -120,7 +128,7 @@ public partial class App : Application
                 foreach (var arg in cmdArgs.Skip(1))
                 {
                     var clean = arg.Trim('"', '\'', ' ');
-                    if (File.Exists(clean) && NavigationService.IsVideoFilePath(clean))
+                    if (CanOpenFile(clean))
                     {
                         result.Add(clean);
                     }
@@ -134,7 +142,7 @@ public partial class App : Application
             try
             {
                 var clean = args.Arguments.Trim('"', '\'', ' ');
-                if (File.Exists(clean) && NavigationService.IsVideoFilePath(clean))
+                if (CanOpenFile(clean))
                 {
                     result.Add(clean);
                 }

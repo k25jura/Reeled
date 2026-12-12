@@ -1,0 +1,233 @@
+<Window
+    x:Class="Reeled.Views.ClipEditorWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:controls="using:Reeled.Controls"
+    xmlns:canvas="using:Microsoft.Graphics.Canvas.UI.Xaml"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <Grid x:Name="Root" Background="{ThemeResource ApplicationPageBackgroundThemeBrush}" AllowDrop="True"
+          DragOver="OnDragOver" Drop="OnDrop">
+        <Grid.Resources>
+            <Style x:Key="EditorNumericTextStyle" TargetType="TextBox">
+                <Setter Property="MinWidth" Value="0"/>
+                <Setter Property="Padding" Value="7,4"/>
+                <Setter Property="MinHeight" Value="30"/>
+                <Setter Property="Background" Value="{ThemeResource TextControlBackground}"/>
+                <Setter Property="BorderBrush" Value="{ThemeResource TextControlBorderBrush}"/>
+                <Setter Property="BorderThickness" Value="1"/>
+                <Setter Property="CornerRadius" Value="4"/>
+                <Setter Property="UseSystemFocusVisuals" Value="True"/>
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="TextBox">
+                            <Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                                    BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="{TemplateBinding CornerRadius}">
+                                <ScrollViewer x:Name="ContentElement" Padding="{TemplateBinding Padding}" IsTabStop="False"
+                                              HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Disabled"
+                                              HorizontalScrollMode="Enabled" VerticalScrollMode="Disabled"/>
+                            </Border>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
+            <Style x:Key="EditorActionButtonStyle" TargetType="Button" BasedOn="{StaticResource SubtleButtonStyle}">
+                <Setter Property="Width" Value="34"/>
+                <Setter Property="Height" Value="32"/>
+                <Setter Property="MinWidth" Value="0"/>
+                <Setter Property="MinHeight" Value="0"/>
+                <Setter Property="Padding" Value="0"/>
+                <Setter Property="HorizontalContentAlignment" Value="Center"/>
+            </Style>
+            <Style x:Key="EditorTimelineButtonStyle" TargetType="AppBarButton">
+                <Setter Property="Width" Value="36"/>
+                <Setter Property="MinWidth" Value="0"/>
+                <Setter Property="Padding" Value="0"/>
+            </Style>
+        </Grid.Resources>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition x:Name="TimelineRow" Height="250"/>
+        </Grid.RowDefinitions>
+        <Grid x:Name="TitleStrip" Height="36">
+            <Grid x:Name="EditorTitleBar" Background="Transparent">
+                <StackPanel Orientation="Horizontal" Spacing="9" Margin="14,0,0,0" VerticalAlignment="Center">
+                    <FontIcon x:Name="EditorTitleGlyph" Glyph="&#xE70F;" FontSize="15"/>
+                    <Image x:Name="EditorTitleIcon" Width="16" Height="16" Visibility="Collapsed"/>
+                    <TextBlock x:Name="Heading" FontSize="13" VerticalAlignment="Center"/>
+                </StackPanel>
+            </Grid>
+        </Grid>
+        <Grid Grid.Row="1" x:Name="MonitorRow" Padding="12,8,12,0" RowSpacing="8">
+            <Grid.RowDefinitions><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition x:Name="PreviewInset" Width="48"/>
+                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition x:Name="PreviewActionsColumn" Width="48"/>
+            </Grid.ColumnDefinitions>
+            <StackPanel x:Name="ProjectActions" Canvas.ZIndex="2" HorizontalAlignment="Center" Spacing="1">
+                <Button x:Name="PanelToggle" Click="ToggleProjectPanel" Style="{StaticResource EditorActionButtonStyle}">
+                    <FontIcon Glyph="&#xE8A9;" FontSize="15"/>
+                </Button>
+                <Button x:Name="Add" Click="AddClick" Style="{StaticResource EditorActionButtonStyle}">
+                    <FontIcon Glyph="&#xE710;" FontSize="15"/>
+                </Button>
+            </StackPanel>
+            <Border x:Name="ProjectSpacer" Grid.Column="1" Grid.RowSpan="2" Width="0" IsHitTestVisible="False"/>
+            <Grid x:Name="ProjectSidebarHost" Grid.Column="1" Grid.ColumnSpan="2" Canvas.ZIndex="1"
+                  HorizontalAlignment="Left" SizeChanged="ProjectSidebarResized">
+                <Grid.Clip><RectangleGeometry x:Name="ProjectSidebarClip"/></Grid.Clip>
+                <Grid x:Name="ProjectSidebar" Visibility="Collapsed" Margin="0,0,6,0" Padding="12,8,10,2" CornerRadius="0,8,8,0"
+                      Background="{ThemeResource SolidBackgroundFillColorSecondaryBrush}">
+                    <Grid.RenderTransform><TranslateTransform x:Name="ProjectSlide"/></Grid.RenderTransform>
+                    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+                    <Grid x:Name="ProjectTabs" ColumnSpacing="4" Margin="0,0,6,0">
+                        <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition/><ColumnDefinition/></Grid.ColumnDefinitions>
+                    </Grid>
+                    <ScrollViewer x:Name="ProjectScroll" Grid.Row="1" VerticalScrollBarVisibility="Auto">
+                        <StackPanel x:Name="ProjectContent" Spacing="10" Padding="0,8,6,10"/>
+                    </ScrollViewer>
+                </Grid>
+            </Grid>
+            <Border x:Name="ViewportHost" Grid.Column="2" CornerRadius="8" Background="{ThemeResource SolidBackgroundFillColorTertiaryBrush}">
+                <Border.RenderTransform><CompositeTransform x:Name="ViewportLayoutMotion"/></Border.RenderTransform>
+                <Grid>
+                    <canvas:CanvasControl x:Name="PreviewCanvas" ClearColor="Transparent"
+                                          CreateResources="OnPreviewCanvasCreateResources"
+                                          Draw="OnPreviewCanvasDraw"/>
+                    <Canvas x:Name="ViewportTransformSurface" Background="Transparent" SizeChanged="TransformViewportResized"
+                            PointerPressed="StartViewportTransform" PointerMoved="MoveViewportTransform"
+                            PointerReleased="EndViewportTransform" PointerCaptureLost="CancelViewportTransform"/>
+                    <Button x:Name="EmptyPrompt" HorizontalAlignment="Center" VerticalAlignment="Center" Click="AddClick"/>
+                </Grid>
+            </Border>
+            <Border x:Name="SettingsSpacer" Grid.Column="3" Grid.RowSpan="2" Width="0" IsHitTestVisible="False"/>
+            <Grid x:Name="SettingsHost" Grid.Column="2" Grid.ColumnSpan="2" Canvas.ZIndex="1"
+                  HorizontalAlignment="Right" SizeChanged="SettingsHostResized">
+                <Grid.Clip><RectangleGeometry x:Name="SettingsClip"/></Grid.Clip>
+                <Grid x:Name="SettingsSidebar" Visibility="Collapsed" Margin="6,0,0,0" Padding="12,8,10,2"
+                      CornerRadius="8,0,0,8" Background="{ThemeResource SolidBackgroundFillColorSecondaryBrush}">
+                    <Grid.RenderTransform><TranslateTransform x:Name="SettingsSlide"/></Grid.RenderTransform>
+                    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+                    <Grid x:Name="SettingsTabs" ColumnSpacing="4" Margin="0,0,6,0">
+                        <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition/></Grid.ColumnDefinitions>
+                    </Grid>
+                    <ScrollViewer x:Name="SettingsScroll" Grid.Row="1" VerticalScrollBarVisibility="Auto">
+                        <StackPanel Spacing="10" Padding="0,8,6,10">
+                            <StackPanel x:Name="SettingsContent" Spacing="10"/>
+                            <TextBlock x:Name="SettingsMessage" TextWrapping="Wrap" IsTextSelectionEnabled="True"
+                                       AutomationProperties.LiveSetting="Polite" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                        </StackPanel>
+                    </ScrollViewer>
+                    <Grid x:Name="SettingsSaveActions" Grid.Row="2" ColumnSpacing="8" Padding="0,8,6,10" Visibility="Collapsed">
+                        <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition/></Grid.ColumnDefinitions>
+                        <Button x:Name="SettingsSave" Click="SaveProjectClick" HorizontalAlignment="Stretch"/>
+                        <Button x:Name="SettingsSaveAs" Grid.Column="1" Click="SaveProjectAsClick" HorizontalAlignment="Stretch"/>
+                    </Grid>
+                    <StackPanel x:Name="SettingsExportActions" Grid.Row="2" Spacing="8" Padding="0,8,6,10" Visibility="Collapsed"/>
+                </Grid>
+            </Grid>
+            <ScrollViewer x:Name="PreviewActions" Grid.Column="4" Grid.RowSpan="2" HorizontalScrollMode="Disabled" VerticalScrollBarVisibility="Auto">
+                <StackPanel HorizontalAlignment="Center" Spacing="1">
+                    <Button x:Name="SettingsToggle" Click="ProjectSettingsClick" Style="{StaticResource EditorActionButtonStyle}">
+                        <FontIcon Glyph="&#xE713;" FontSize="15"/>
+                    </Button>
+                    <Button x:Name="Export" Click="ExportClick" Style="{StaticResource EditorActionButtonStyle}">
+                        <FontIcon Glyph="&#xE72D;" FontSize="15"/>
+                    </Button>
+                </StackPanel>
+            </ScrollViewer>
+            <Grid Grid.Row="1" Grid.Column="2" ColumnSpacing="6">
+                <Grid.RenderTransform><CompositeTransform x:Name="TransportLayoutMotion"/></Grid.RenderTransform>
+                <Grid.ColumnDefinitions><ColumnDefinition Width="40"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="34"/><ColumnDefinition Width="40"/></Grid.ColumnDefinitions>
+                <Button x:Name="Play" Click="PlayClick" Height="32" HorizontalAlignment="Stretch" Padding="0"><FontIcon x:Name="PlayIcon" Glyph="&#xE768;" FontSize="16"/></Button>
+                <TextBlock Grid.Column="1" x:Name="Clock" VerticalAlignment="Center" FontFamily="Segoe UI" FontSize="13"
+                           TextAlignment="Center" TextTrimming="CharacterEllipsis" Typography.NumeralAlignment="Tabular"/>
+                <controls:SeekBar Grid.Column="2" x:Name="Seek" VerticalAlignment="Center" Margin="-8,0,-8,0"/>
+                <Button Grid.Column="3" x:Name="PreviewResolution" Click="ShowPreviewResolutions"
+                        Style="{StaticResource EditorActionButtonStyle}"><FontIcon Glyph="&#xE7F4;" FontSize="14"/></Button>
+                <Button Grid.Column="4" x:Name="FullscreenButton" Click="FullscreenClick" Height="32" HorizontalAlignment="Stretch" Padding="0"><FontIcon x:Name="FullscreenIcon" Glyph="&#xE740;" FontSize="14"/></Button>
+            </Grid>
+        </Grid>
+        <Border x:Name="TimelineDivider" Grid.Row="2" Height="8" Background="Transparent"
+                PointerEntered="TimelineDividerEntered" PointerExited="TimelineDividerExited"
+                PointerPressed="TimelineDividerPressed" PointerMoved="TimelineDividerMoved"
+                PointerReleased="TimelineDividerReleased" PointerCaptureLost="TimelineDividerReleased">
+            <Rectangle x:Name="TimelineDividerHighlight" Height="2" VerticalAlignment="Center"
+                       Fill="{ThemeResource AccentFillColorDefaultBrush}" Opacity="0"/>
+        </Border>
+        <Grid Grid.Row="3" x:Name="TimelinePanel" Margin="12,0,12,8" CornerRadius="8"
+              Background="{ThemeResource SolidBackgroundFillColorSecondaryBrush}" Padding="8,2,8,4">
+            <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="24"/></Grid.RowDefinitions>
+            <CommandBar x:Name="TimelineCommands" Background="Transparent" DefaultLabelPosition="Collapsed" IsDynamicOverflowEnabled="True">
+                <CommandBar.Content><TextBlock x:Name="TimelineHeading" FontWeight="SemiBold" FontSize="18" Margin="0,8,12,8"/></CommandBar.Content>
+                <AppBarButton x:Name="Undo" Icon="Undo" Click="UndoClick" Style="{StaticResource EditorTimelineButtonStyle}"/>
+                <AppBarButton x:Name="Redo" Icon="Redo" Click="RedoClick" Style="{StaticResource EditorTimelineButtonStyle}"/>
+                <AppBarSeparator/>
+                <AppBarButton x:Name="Split" Icon="Cut" Click="SplitClick" Style="{StaticResource EditorTimelineButtonStyle}"/>
+                <AppBarButton x:Name="Remove" Icon="Delete" Click="RemoveClick" Style="{StaticResource EditorTimelineButtonStyle}"/>
+                <AppBarToggleButton x:Name="LinkSelection" Width="36" MinWidth="0" IsChecked="True" Click="LinkSelectionClick">
+                    <AppBarToggleButton.Icon><FontIcon Glyph="&#xE71B;" FontSize="15"/></AppBarToggleButton.Icon>
+                </AppBarToggleButton>
+                <AppBarSeparator/>
+                <AppBarButton x:Name="Earlier" Icon="Back" Click="EarlierClick" Style="{StaticResource EditorTimelineButtonStyle}"/>
+                <AppBarButton x:Name="Later" Icon="Forward" Click="LaterClick" Style="{StaticResource EditorTimelineButtonStyle}"/>
+                <AppBarButton x:Name="LayerUp" Click="LayerUpClick" Style="{StaticResource EditorTimelineButtonStyle}">
+                    <AppBarButton.Icon><FontIcon Glyph="&#xE70E;" FontSize="14"/></AppBarButton.Icon>
+                </AppBarButton>
+                <AppBarButton x:Name="LayerDown" Click="LayerDownClick" Style="{StaticResource EditorTimelineButtonStyle}">
+                    <AppBarButton.Icon><FontIcon Glyph="&#xE70D;" FontSize="14"/></AppBarButton.Icon>
+                </AppBarButton>
+                <AppBarButton x:Name="AddKeyframeButton" Click="AddKeyframeClick" Style="{StaticResource EditorTimelineButtonStyle}">
+                    <AppBarButton.Icon><PathIcon Data="M 8,2 L 14,8 L 8,14 L 2,8 Z"/></AppBarButton.Icon>
+                </AppBarButton>
+                <AppBarSeparator/>
+                <AppBarToggleButton x:Name="Snap" Width="36" MinWidth="0" IsChecked="True" Click="ToggleTimelineSnap">
+                    <AppBarToggleButton.Icon><FontIcon Glyph="&#xE718;" FontSize="16"/></AppBarToggleButton.Icon>
+                </AppBarToggleButton>
+                <AppBarButton x:Name="ZoomOut" Icon="ZoomOut" Click="ZoomOutClick" Style="{StaticResource EditorTimelineButtonStyle}"/>
+                <AppBarButton x:Name="ZoomIn" Icon="ZoomIn" Click="ZoomInClick" Style="{StaticResource EditorTimelineButtonStyle}"/>
+                <AppBarButton x:Name="Fit" Click="FitClick" Style="{StaticResource EditorTimelineButtonStyle}">
+                    <AppBarButton.Icon><FontIcon Glyph="&#xE9A6;"/></AppBarButton.Icon>
+                </AppBarButton>
+            </CommandBar>
+            <Grid x:Name="TimelineWorkspace" Grid.Row="1" Margin="0,4,0,0" Background="{ThemeResource SolidBackgroundFillColorBaseBrush}"
+                  BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="5">
+              <Grid.ColumnDefinitions><ColumnDefinition Width="180"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+              <ScrollViewer x:Name="TrackHeaderScroll" VerticalScrollBarVisibility="Hidden" VerticalScrollMode="Enabled" HorizontalScrollMode="Disabled"
+                            Background="{ThemeResource SolidBackgroundFillColorTertiaryBrush}">
+                  <StackPanel x:Name="TrackHeaders" Background="Transparent"/>
+              </ScrollViewer>
+              <ScrollViewer x:Name="TimelineScroll" Grid.Column="1" HorizontalScrollMode="Enabled" HorizontalScrollBarVisibility="Auto"
+                          VerticalScrollMode="Enabled" VerticalScrollBarVisibility="Auto" SizeChanged="TimelineSizeChanged">
+                <Grid x:Name="LaneGrid" HorizontalAlignment="Left" VerticalAlignment="Top">
+                    <Canvas x:Name="Lanes" Background="Transparent" Tapped="LaneTapped"/>
+                    <Canvas IsHitTestVisible="False">
+                        <Border x:Name="DragPreview" Visibility="Collapsed" BorderThickness="2"
+                                BorderBrush="{ThemeResource AccentFillColorDefaultBrush}"
+                                Background="{ThemeResource AccentFillColorDefaultBrush}" Opacity="0.42"/>
+                        <Canvas x:Name="PlayheadVisual">
+                            <Canvas.RenderTransform><TranslateTransform x:Name="PlayheadSlide"/></Canvas.RenderTransform>
+                            <Border x:Name="Playhead" Width="1.5" Background="{ThemeResource AccentFillColorDefaultBrush}"/>
+                            <Polygon Canvas.Left="-5" Points="0,0 11,0 11,9 5.5,14 0,9" Fill="{ThemeResource AccentFillColorDefaultBrush}"/>
+                        </Canvas>
+                    </Canvas>
+                    <Canvas x:Name="RulerInput" VerticalAlignment="Top" Height="32" Background="Transparent"
+                            PointerPressed="ScrubPressed" PointerMoved="ScrubMoved" PointerReleased="ScrubReleased"
+                            PointerCaptureLost="ScrubLost"/>
+                </Grid>
+              </ScrollViewer>
+            </Grid>
+            <StackPanel x:Name="TimelineEmpty" Grid.Row="1" HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="8"
+                        Visibility="Collapsed" IsHitTestVisible="False">
+                <FontIcon Glyph="&#xE946;" FontSize="20" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                <TextBlock x:Name="TimelineEmptyText" TextAlignment="Center" TextWrapping="Wrap" MaxWidth="300"
+                           Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+            </StackPanel>
+            <TextBlock x:Name="Status" Grid.Row="2" Margin="0,4,0,0" VerticalAlignment="Center" MaxLines="1"
+                       TextTrimming="CharacterEllipsis" AutomationProperties.LiveSetting="Polite" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+        </Grid>
+    </Grid>
+</Window>

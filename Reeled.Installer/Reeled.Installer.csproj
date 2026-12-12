@@ -26,14 +26,17 @@
     <AssemblyTitle>Reeled Setup</AssemblyTitle>
     <Copyright>Copyright © 2026 k25jura</Copyright>
     <Description>Reeled Setup and Installation Bootstrapper</Description>
-    <Version>2.1.0</Version>
+    <Version>2.2.0</Version>
     <EnableMsixTooling>true</EnableMsixTooling>
     <DefineConstants>$(DefineConstants);DISABLE_XAML_GENERATED_MAIN</DefineConstants>
   </PropertyGroup>
 
   <ItemGroup>
     <Content Include="Assets\AppIcon.ico" />
-    <Content Include="Assets\reeled.png" />
+    <Content Include="Assets\light-banner.svg" />
+    <Content Include="Assets\dark-banner.svg" />
+    <Content Include="Assets\author-light.png" />
+    <Content Include="Assets\author-dark.png" />
     <Content Include="Assets\Fonts\DidactGothic-Regular.ttf" />
     <Content Include="Localization\*.json">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>

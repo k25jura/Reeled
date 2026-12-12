@@ -1,17 +1,22 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using Microsoft.UI;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Shapes;
+using Reeled.Controls;
 using Reeled.Models;
+using Windows.ApplicationModel.DataTransfer;
+using Windows.UI;
 
 namespace Reeled.Views;
 
 /// <summary>
 /// The player's bottom bar: items are defined once (the pool in XAML) and placed into the left, centre
-/// and right zones from the saved <see cref="PlayerToolbarLayout"/>. Classic puts the seek bar above
-/// the buttons; Compact puts it between them on one row.
+/// and right zones from the saved <see cref="PlayerToolbarLayout"/>. Supports flexible spacers, dividers,
+/// and direct live drag-and-drop editing right on the player bar itself.
 /// </summary>
 public sealed partial class PlayerPage
 {
@@ -23,6 +28,7 @@ public sealed partial class PlayerPage
     };
 
     private readonly Dictionary<string, FrameworkElement> _toolbarItems = new();
+    private PlayerToolbarLayout _activeToolbarLayout = PlayerToolbarLayout.Default;
 
     private void InitializeToolbar()
     {
@@ -30,6 +36,8 @@ public sealed partial class PlayerPage
         {
             if (child.Tag is string id) _toolbarItems[id] = child;
         }
+
+        WireLiveBarZoneDrops();
 
         TimelineSeekBar.FormatPreview = FormatSeekPreview;
         TimelineSeekBar.DragStarted += (s, e) =>
@@ -50,11 +58,64 @@ public sealed partial class PlayerPage
             _isUserDraggingSlider = false;
             ViewModel.OnSliderDragCompleted(value);
         };
-        TimelineSeekBar.SizeChanged += (s, e) => RenderTimelineMarkers();
+        TimelineSeekBar.MarkersCanvas.SizeChanged += (s, e) => LayoutTimelineMarkers();
 
         VolumeWedgeControl.ValueChangedByUser += (s, value) => ViewModel.SetVolume((int)Math.Round(value));
         UpdateVolumeVisuals();
         UpdateShuffleVisual();
+    }
+
+    private void WireLiveBarZoneDrops()
+    {
+        var hosts = new[] { ToolbarLeftHost, ToolbarCenterHost, ToolbarRightHost };
+        var zones = new[] { ToolbarLeftZone, ToolbarCenterZone, ToolbarRightZone };
+        var dashes = new[] { ToolbarLeftDash, ToolbarCenterDash, ToolbarRightDash };
+
+        for (int z = 0; z < 3; z++)
+        {
+            int zoneIndex = z;
+            var host = hosts[z];
+            var zoneGrid = zones[z];
+            var dash = dashes[z];
+
+            host.DragOver += (s, e) =>
+            {
+                if (!_isToolbarEditorOpen || ToolbarDragBus.ItemId == null) return;
+                e.AcceptedOperation = DataPackageOperation.Move;
+                if (e.DragUIOverride != null) { e.DragUIOverride.IsCaptionVisible = false; e.DragUIOverride.IsGlyphVisible = false; }
+                dash.Stroke = Helpers.ThemeBrushes.Get("AccentFillColorDefaultBrush", ElementTheme.Dark);
+                dash.Fill = new SolidColorBrush(Color.FromArgb(30, 255, 255, 255));
+            };
+            host.DragLeave += (s, e) =>
+            {
+                dash.Stroke = new SolidColorBrush(Color.FromArgb(85, 255, 255, 255));
+                dash.Fill = new SolidColorBrush(Color.FromArgb(20, 255, 255, 255));
+            };
+            host.Drop += (s, e) =>
+            {
+                dash.Stroke = new SolidColorBrush(Color.FromArgb(85, 255, 255, 255));
+                dash.Fill = new SolidColorBrush(Color.FromArgb(20, 255, 255, 255));
+                if (!_isToolbarEditorOpen || _toolbarEditor == null || ToolbarDragBus.ItemId is not { } draggedId) return;
+
+                int insertIdx = ComputeLiveInsertIndex(zoneGrid, e.GetPosition(zoneGrid).X);
+                _toolbarEditor.MoveOrInsertItem(draggedId, ToolbarDragBus.SourceZone, ToolbarDragBus.IsTemplateToken, zoneIndex, insertIdx);
+                ToolbarDragBus.Clear();
+            };
+        }
+    }
+
+    private static int ComputeLiveInsertIndex(Grid zoneGrid, double pointerX)
+    {
+        int count = zoneGrid.Children.Count;
+        for (int i = 0; i < count; i++)
+        {
+            if (zoneGrid.Children[i] is FrameworkElement fe)
+            {
+                var p = fe.TransformToVisual(zoneGrid).TransformPoint(new Windows.Foundation.Point(0, 0));
+                if (pointerX < p.X + fe.ActualWidth / 2.0) return i;
+            }
+        }
+        return count;
     }
 
     /// <summary>The bubble over the seek bar: the time, plus the moment under the pointer if any.</summary>
@@ -83,42 +144,205 @@ public sealed partial class PlayerPage
         ApplyToolbarLayout(layout);
     }
 
-    /// <summary>Also used live by the toolbar editor while the user drags items around.</summary>
+    /// <summary>Applies the saved layout (and edit-mode drag handles/dashed zones when editing live).</summary>
     public void ApplyToolbarLayout(PlayerToolbarLayout layout)
     {
-        // Everything back to the pool first, then out to the zones in order
-        foreach (var zone in new[] { ToolbarLeftZone, ToolbarCenterZone, ToolbarRightZone })
+        _activeToolbarLayout = layout.Clone();
+
+        // Return all real buttons cleanly to ToolbarPool (unwrapping any edit-mode drag hosts)
+        var zones = new[] { ToolbarLeftZone, ToolbarCenterZone, ToolbarRightZone };
+        foreach (var zone in zones)
         {
             foreach (var child in zone.Children.OfType<FrameworkElement>().ToList())
             {
                 zone.Children.Remove(child);
-                ToolbarPool.Children.Add(child);
+                if (child is Border wrapper && wrapper.Child is FrameworkElement inner && inner.Tag is string innerId && _toolbarItems.ContainsKey(innerId))
+                {
+                    wrapper.Child = null;
+                    inner.IsHitTestVisible = true;
+                    ToolbarPool.Children.Add(inner);
+                }
+                else if (child.Tag is string id && _toolbarItems.ContainsKey(id))
+                {
+                    child.IsHitTestVisible = true;
+                    ToolbarPool.Children.Add(child);
+                }
+            }
+            zone.ColumnDefinitions.Clear();
+        }
+
+        bool editing = _isToolbarEditorOpen;
+        var placedButtons = new HashSet<string>();
+
+        void Fill(Grid zone, int zoneIndex, List<string> ids, HorizontalAlignment align)
+        {
+            bool hasSpacer = ids.Any(PlayerToolbarLayout.IsSpacer);
+            zone.HorizontalAlignment = (hasSpacer || editing) ? HorizontalAlignment.Stretch : align;
+            zone.Margin = editing ? new Thickness(4, 3, 4, 3) : new Thickness(0);
+
+            int col = 0;
+            foreach (var rawId in ids)
+            {
+                if (PlayerToolbarLayout.IsSpacer(rawId))
+                {
+                    zone.ColumnDefinitions.Add(new ColumnDefinition
+                    {
+                        Width = new GridLength(1, GridUnitType.Star),
+                        MinWidth = editing ? 44 : 16
+                    });
+                    var spacer = CreateLiveSpacer(rawId, zoneIndex, editing);
+                    Grid.SetColumn(spacer, col++);
+                    zone.Children.Add(spacer);
+                }
+                else if (PlayerToolbarLayout.IsDivider(rawId))
+                {
+                    zone.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                    var divider = CreateLiveDivider(rawId, zoneIndex, editing);
+                    Grid.SetColumn(divider, col++);
+                    zone.Children.Add(divider);
+                }
+                else if (placedButtons.Add(rawId) && _toolbarItems.TryGetValue(rawId, out var item))
+                {
+                    ToolbarPool.Children.Remove(item);
+                    zone.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                    FrameworkElement placed = editing ? WrapForLiveEdit(item, rawId, zoneIndex) : item;
+                    if (!editing) item.IsHitTestVisible = true;
+                    Grid.SetColumn(placed, col++);
+                    zone.Children.Add(placed);
+                }
+            }
+
+            if (editing && !hasSpacer)
+            {
+                // Keep non-spacer zones neatly aligned inside their dashed drop host
+                zone.HorizontalAlignment = align;
             }
         }
 
-        var placed = new HashSet<string>();
-        void Fill(StackPanel zone, IEnumerable<string> ids)
-        {
-            foreach (var id in ids)
-            {
-                if (!placed.Add(id) || !_toolbarItems.TryGetValue(id, out var item)) continue;
-                ToolbarPool.Children.Remove(item);
-                zone.Children.Add(item);
-            }
-        }
-        Fill(ToolbarLeftZone, layout.Left);
-        Fill(ToolbarCenterZone, layout.Center);
-        Fill(ToolbarRightZone, layout.Right);
+        Fill(ToolbarLeftZone, 0, layout.Left, HorizontalAlignment.Left);
+        Fill(ToolbarCenterZone, 1, layout.Center, HorizontalAlignment.Center);
+        Fill(ToolbarRightZone, 2, layout.Right, HorizontalAlignment.Right);
 
         // Play must stay reachable even if a layout lost it
-        if (!placed.Contains("play") && _toolbarItems.TryGetValue("play", out var play))
+        if (!placedButtons.Contains("play") && _toolbarItems.TryGetValue("play", out var play))
         {
             ToolbarPool.Children.Remove(play);
-            ToolbarCenterZone.Children.Insert(0, play);
+            ToolbarCenterZone.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            FrameworkElement placed = editing ? WrapForLiveEdit(play, "play", 1) : play;
+            if (!editing) play.IsHitTestVisible = true;
+            Grid.SetColumn(placed, ToolbarCenterZone.Children.Count);
+            ToolbarCenterZone.Children.Add(placed);
         }
 
+        UpdateLiveEditChrome(editing);
         ApplyToolbarMode(layout.Mode);
         RenderTimelineMarkers();
+    }
+
+    private FrameworkElement WrapForLiveEdit(FrameworkElement realControl, string id, int zoneIndex)
+    {
+        realControl.IsHitTestVisible = false;
+        var host = new Border
+        {
+            Child = realControl,
+            CornerRadius = new CornerRadius(6),
+            BorderThickness = new Thickness(1),
+            BorderBrush = new SolidColorBrush(Color.FromArgb(55, 255, 255, 255)),
+            Background = new SolidColorBrush(Color.FromArgb(18, 255, 255, 255)),
+            Padding = new Thickness(1),
+            CanDrag = true
+        };
+        ToolTipService.SetToolTip(host, ToolbarEditor.LabelOf(id));
+        AttachLiveDragEvents(host, id, zoneIndex);
+        return host;
+    }
+
+    private FrameworkElement CreateLiveSpacer(string id, int zoneIndex, bool editing)
+    {
+        if (!editing)
+        {
+            return new Border { MinWidth = 16, Height = 1, Background = new SolidColorBrush(Colors.Transparent), IsHitTestVisible = false };
+        }
+        var dash = new Rectangle
+        {
+            RadiusX = 5,
+            RadiusY = 5,
+            StrokeThickness = 1,
+            StrokeDashArray = new DoubleCollection { 3, 2 },
+            Stroke = new SolidColorBrush(Color.FromArgb(120, 255, 255, 255)),
+            Fill = new SolidColorBrush(Color.FromArgb(20, 255, 255, 255)),
+            Height = 30
+        };
+        var grid = new Grid { MinWidth = 44, Height = 32, HorizontalAlignment = HorizontalAlignment.Stretch, CanDrag = true, Background = new SolidColorBrush(Colors.Transparent) };
+        grid.Children.Add(dash);
+        grid.Children.Add(new FontIcon { Glyph = "\uE76F", FontSize = 11, Foreground = new SolidColorBrush(Color.FromArgb(150, 255, 255, 255)), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center });
+        ToolTipService.SetToolTip(grid, ToolbarEditor.LabelOf(id));
+        AttachLiveDragEvents(grid, id, zoneIndex);
+        return grid;
+    }
+
+    private FrameworkElement CreateLiveDivider(string id, int zoneIndex, bool editing)
+    {
+        var line = new Border
+        {
+            Width = 1,
+            Height = 18,
+            Background = new SolidColorBrush(Color.FromArgb(72, 255, 255, 255)),
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        if (!editing)
+        {
+            line.Margin = new Thickness(4, 0, 4, 0);
+            line.IsHitTestVisible = false;
+            return line;
+        }
+        var dash = new Rectangle
+        {
+            RadiusX = 4,
+            RadiusY = 4,
+            StrokeThickness = 1,
+            StrokeDashArray = new DoubleCollection { 2, 2 },
+            Stroke = new SolidColorBrush(Color.FromArgb(95, 255, 255, 255)),
+            Fill = new SolidColorBrush(Color.FromArgb(18, 255, 255, 255))
+        };
+        var grid = new Grid { Width = 22, Height = 32, CanDrag = true, Background = new SolidColorBrush(Colors.Transparent) };
+        grid.Children.Add(dash);
+        grid.Children.Add(line);
+        ToolTipService.SetToolTip(grid, ToolbarEditor.LabelOf(id));
+        AttachLiveDragEvents(grid, id, zoneIndex);
+        return grid;
+    }
+
+    private void AttachLiveDragEvents(FrameworkElement element, string id, int zoneIndex)
+    {
+        element.DragStarting += (s, e) =>
+        {
+            ToolbarDragBus.Begin(id, sourceZone: zoneIndex, isTemplateToken: false);
+            e.Data.SetText(id);
+            e.Data.RequestedOperation = DataPackageOperation.Move;
+        };
+        element.DropCompleted += (s, e) => ToolbarDragBus.Clear();
+        element.Tapped += (s, e) =>
+        {
+            e.Handled = true;
+            _toolbarEditor?.ShowBarItemMenu(id, zoneIndex, element);
+        };
+    }
+
+    private void UpdateLiveEditChrome(bool editing)
+    {
+        var vis = editing ? Visibility.Visible : Visibility.Collapsed;
+        ToolbarLeftDash.Visibility = vis;
+        ToolbarCenterDash.Visibility = vis;
+        ToolbarRightDash.Visibility = vis;
+        ToolbarLeftHost.MinHeight = editing ? 40 : 0;
+        ToolbarCenterHost.MinHeight = editing ? 40 : 0;
+        ToolbarRightHost.MinHeight = editing ? 40 : 0;
+        ToolbarLeftHost.MinWidth = editing ? 48 : 0;
+        ToolbarCenterHost.MinWidth = editing ? 48 : 0;
+        ToolbarRightHost.MinWidth = editing ? 48 : 0;
+        TimelineSeekBar.IsHitTestVisible = !editing;
     }
 
     private void ApplyToolbarMode(ToolbarLayoutMode mode)
@@ -132,38 +356,39 @@ public sealed partial class PlayerPage
         if (mode == ToolbarLayoutMode.Compact)
         {
             // [left][centre]  time ───●─── time  [right]
-            ControlsRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            ControlsRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            ControlsRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            ControlsRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            Grid.SetColumn(ToolbarLeftZone, 0);
-            Grid.SetColumn(ToolbarCenterZone, 1);
+            ControlsRow.ColumnDefinitions.Add(new ColumnDefinition { Width = _activeToolbarLayout.Left.Any(PlayerToolbarLayout.IsSpacer) ? new GridLength(1, GridUnitType.Star) : GridLength.Auto });
+            ControlsRow.ColumnDefinitions.Add(new ColumnDefinition { Width = _activeToolbarLayout.Center.Any(PlayerToolbarLayout.IsSpacer) ? new GridLength(1, GridUnitType.Star) : GridLength.Auto });
+            ControlsRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star), MinWidth = 140 });
+            ControlsRow.ColumnDefinitions.Add(new ColumnDefinition { Width = _activeToolbarLayout.Right.Any(PlayerToolbarLayout.IsSpacer) ? new GridLength(1, GridUnitType.Star) : GridLength.Auto });
+            Grid.SetColumn(ToolbarLeftHost, 0);
+            Grid.SetColumn(ToolbarCenterHost, 1);
             Grid.SetColumn(SeekRow, 2);
-            Grid.SetColumn(ToolbarRightZone, 3);
-            SeekRow.Margin = new Thickness(8, 0, 8, 0);
+            Grid.SetColumn(ToolbarRightHost, 3);
+            SeekRow.Margin = new Thickness(6, 0, 6, 0);
             ControlsRow.Children.Add(SeekRow);
-            ControlsRow.Margin = new Thickness(0, 4, 0, 0);
-            BottomControlBar.Padding = new Thickness(12, 6, 12, 6);
+            ControlsRow.Margin = new Thickness(0, 2, 0, 0);
+            BottomControlBarContent.Padding = new Thickness(12, 6, 12, 6);
         }
         else
         {
             ControlsRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             ControlsRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             ControlsRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            Grid.SetColumn(ToolbarLeftZone, 0);
-            Grid.SetColumn(ToolbarCenterZone, 1);
-            Grid.SetColumn(ToolbarRightZone, 2);
+            Grid.SetColumn(ToolbarLeftHost, 0);
+            Grid.SetColumn(ToolbarCenterHost, 1);
+            Grid.SetColumn(ToolbarRightHost, 2);
             Grid.SetRow(SeekRow, 0);
             Grid.SetColumn(SeekRow, 0);
             SeekRow.Margin = new Thickness(0);
             BarLayoutRoot.Children.Insert(0, SeekRow);
             ControlsRow.Margin = new Thickness(0);
-            BottomControlBar.Padding = new Thickness(16, 4, 16, 8);
+            BottomControlBarContent.Padding = new Thickness(14, 4, 14, 8);
         }
     }
 
     // ---------------------------------------------------------------------------------------------
-    // In-player toolbar editor (right-click > Customize controls)
+    // In-player live toolbar editor (right-click > Customize controls)
+    // The real BottomControlBar enters live edit mode, with a compact tray floating directly above it.
     // ---------------------------------------------------------------------------------------------
 
     private Border? _toolbarEditorOverlay;
@@ -175,7 +400,7 @@ public sealed partial class PlayerPage
         var loc = Loc;
         if (_toolbarEditorOverlay == null)
         {
-            _toolbarEditor = new Controls.ToolbarEditor { AllIds = ToolbarItemIds };
+            _toolbarEditor = new Controls.ToolbarEditor(showBarPreview: false) { AllIds = ToolbarItemIds };
             _toolbarEditor.LayoutChanged += (s, layout) =>
             {
                 ApplyToolbarLayout(layout);
@@ -184,7 +409,16 @@ public sealed partial class PlayerPage
             };
 
             var title = new TextBlock { Text = loc["Toolbar_EditorTitle"], FontSize = 15, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center };
-            var reset = new Button { Content = loc["Toolbar_Reset"], Style = (Style)Application.Current.Resources["SubtleButtonStyle"], Padding = new Thickness(12, 5, 12, 6) };
+            var reset = new Button
+            {
+                Content = new FontIcon { Glyph = "\uE777", FontSize = 14 },
+                Style = (Style)Application.Current.Resources["SubtleButtonStyle"],
+                Width = 32,
+                Height = 32,
+                Padding = new Thickness(0)
+            };
+            ToolTipService.SetToolTip(reset, loc["Toolbar_Reset"]);
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(reset, loc["Toolbar_Reset"]);
             reset.Click += (s, e) =>
             {
                 var layout = PlayerToolbarLayout.Default;
@@ -196,7 +430,7 @@ public sealed partial class PlayerPage
             var done = new Button { Content = loc["Toolbar_Done"], Style = (Style)Application.Current.Resources["AccentButtonStyle"], Padding = new Thickness(18, 5, 18, 6) };
             done.Click += (s, e) => CloseToolbarEditor();
 
-            var header = new Grid { ColumnSpacing = 8, Margin = new Thickness(0, 0, 0, 12) };
+            var header = new Grid { ColumnSpacing = 8, Margin = new Thickness(0, 0, 0, 10) };
             header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -215,10 +449,10 @@ public sealed partial class PlayerPage
                 Child = content,
                 MaxWidth = 760,
                 Margin = new Thickness(24, 0, 24, BarClearance + 12),
-                Padding = new Thickness(18, 16, 18, 16),
+                Padding = new Thickness(18, 14, 18, 14),
                 CornerRadius = new CornerRadius(10),
                 BorderThickness = new Thickness(1),
-                BorderBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(51, 255, 255, 255)),
+                BorderBrush = new SolidColorBrush(Color.FromArgb(51, 255, 255, 255)),
                 Background = (Brush)Resources["PlayerFlyoutBackdropBrush"],
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Bottom,
@@ -231,8 +465,11 @@ public sealed partial class PlayerPage
             RootContainer.Children.Add(_toolbarEditorOverlay);
         }
 
-        _toolbarEditor!.SetLayout(Storage.CurrentSettings.PlayerToolbar ?? PlayerToolbarLayout.Default);
         _isToolbarEditorOpen = true;
+        var currentLayout = Storage.CurrentSettings.PlayerToolbar ?? PlayerToolbarLayout.Default;
+        _toolbarEditor!.SetLayout(currentLayout);
+        ApplyToolbarLayout(currentLayout);
+
         _inactivityTimer.Stop();
         ViewModel.IsControlsVisible = true;
         _toolbarEditorOverlay.Visibility = Visibility.Visible;
@@ -247,6 +484,9 @@ public sealed partial class PlayerPage
     {
         if (!_isToolbarEditorOpen || _toolbarEditorOverlay == null) return;
         _isToolbarEditorOpen = false;
+        ToolbarDragBus.Clear();
+        ApplyToolbarLayout(_activeToolbarLayout);
+
         _videoGlass?.Track(400);
         var overlay = _toolbarEditorOverlay;
         var sb = new Microsoft.UI.Xaml.Media.Animation.Storyboard();
@@ -268,8 +508,8 @@ public sealed partial class PlayerPage
         VolumeWedgeControl.Value = ViewModel.IsMuted ? 0 : ViewModel.Volume;
         VolumeValueText.Text = ViewModel.IsMuted ? "—" : $"{ViewModel.Volume}%";
         VolumeValueText.Foreground = new SolidColorBrush(ViewModel.IsVolumeBoosted
-            ? Windows.UI.Color.FromArgb(255, 255, 176, 64)
-            : Windows.UI.Color.FromArgb(230, 255, 255, 255));
+            ? Color.FromArgb(255, 255, 176, 64)
+            : Color.FromArgb(230, 255, 255, 255));
     }
 
     private void UpdateShuffleVisual()
@@ -277,7 +517,7 @@ public sealed partial class PlayerPage
         double opacity = ViewModel.IsShuffleEnabled ? 1.0 : 0.45;
         var brush = ViewModel.IsShuffleEnabled
             ? Helpers.ThemeBrushes.Get("AccentTextFillColorPrimaryBrush", ElementTheme.Dark)
-            : new SolidColorBrush(Microsoft.UI.Colors.White);
+            : new SolidColorBrush(Colors.White);
         if (ShuffleButtonIcon != null) { ShuffleButtonIcon.Opacity = opacity; ShuffleButtonIcon.Foreground = brush; }
         if (QueueShuffleIcon != null) { QueueShuffleIcon.Opacity = opacity; QueueShuffleIcon.Foreground = brush; }
     }

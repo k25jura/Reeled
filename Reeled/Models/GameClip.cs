@@ -153,8 +153,15 @@ public partial class GameClip : ObservableObject
         }
     }
 
+    private string? _cachedFormattedDuration;
+    private string? _cachedFormattedFileSize;
+
+    partial void OnDurationChanged(TimeSpan value) => _cachedFormattedDuration = null;
+    partial void OnFileSizeBytesChanged(long value) => _cachedFormattedFileSize = null;
+
     public void RefreshFormattedStrings()
     {
+        _cachedFormattedFileSize = null;
         OnPropertyChanged(nameof(FormattedDate));
         OnPropertyChanged(nameof(FormattedBookmarkCount));
         OnPropertyChanged(nameof(ShowBookmarkBadge));
@@ -170,7 +177,7 @@ public partial class GameClip : ObservableObject
 
     public bool IsShared => ShareCount > 0;
 
-    public string FormattedDuration =>
+    public string FormattedDuration => _cachedFormattedDuration ??=
         Duration.Hours > 0
             ? Duration.ToString(@"hh\:mm\:ss")
             : Duration.ToString(@"mm\:ss");
@@ -179,6 +186,7 @@ public partial class GameClip : ObservableObject
     {
         get
         {
+            if (_cachedFormattedFileSize != null) return _cachedFormattedFileSize;
             var loc = App.GetService<Services.ILocalizationService>();
             string bUnit = loc?["Unit_Byte"] ?? "B";
             string kbUnit = loc?["Unit_KB"] ?? "KB";
@@ -186,13 +194,20 @@ public partial class GameClip : ObservableObject
             string gbUnit = loc?["Unit_GB"] ?? "GB";
             var culture = loc?.CurrentCulture ?? System.Globalization.CultureInfo.InvariantCulture;
 
-            if (FileSizeBytes < 1024) return string.Format(culture, "{0} {1}", FileSizeBytes, bUnit);
-            double kb = FileSizeBytes / 1024.0;
-            if (kb < 1024) return string.Format(culture, "{0:F1} {1}", kb, kbUnit);
-            double mb = kb / 1024.0;
-            if (mb < 1024) return string.Format(culture, "{0:F1} {1}", mb, mbUnit);
-            double gb = mb / 1024.0;
-            return string.Format(culture, "{0:F2} {1}", gb, gbUnit);
+            string formatted;
+            if (FileSizeBytes < 1024) formatted = string.Format(culture, "{0} {1}", FileSizeBytes, bUnit);
+            else
+            {
+                double kb = FileSizeBytes / 1024.0;
+                if (kb < 1024) formatted = string.Format(culture, "{0:F1} {1}", kb, kbUnit);
+                else
+                {
+                    double mb = kb / 1024.0;
+                    if (mb < 1024) formatted = string.Format(culture, "{0:F1} {1}", mb, mbUnit);
+                    else formatted = string.Format(culture, "{0:F2} {1}", mb / 1024.0, gbUnit);
+                }
+            }
+            return _cachedFormattedFileSize = formatted;
         }
     }
 

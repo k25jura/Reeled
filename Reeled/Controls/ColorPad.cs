@@ -53,6 +53,8 @@ public sealed class ColorPad : UserControl
 
     /// <summary>Raised on every change made by the user (drag, keys, typed hex). Not raised by <see cref="SetColor"/>.</summary>
     public event Action<Color>? ColorChanged;
+    /// <summary>Raised once when a drag finishes, a key adjusts the color, or a valid hex value is entered.</summary>
+    public event Action<Color>? ColorCommitted;
 
     public Color Color => _color;
 
@@ -328,6 +330,7 @@ public sealed class ColorPad : UserControl
         }
         e.Handled = true;
         Changed(updateHex: true);
+        ColorCommitted?.Invoke(_color);
     }
 
     // ---------------------------------------------------------------------------------------------
@@ -381,6 +384,7 @@ public sealed class ColorPad : UserControl
         }
         e.Handled = true;
         Changed(updateHex: true);
+        ColorCommitted?.Invoke(_color);
     }
 
     private static double KeyStep(double normal, double large)
@@ -413,6 +417,7 @@ public sealed class ColorPad : UserControl
         _color = c;
         Refresh(updateHex: !keepFocusText);
         ColorChanged?.Invoke(_color);
+        ColorCommitted?.Invoke(_color);
     }
 
     private void SetHexText(string text)
@@ -481,6 +486,7 @@ public sealed class ColorPad : UserControl
             _hexDirty = false;
             SetHexText(Accent.ToHex(_color));
         }
+        ColorCommitted?.Invoke(_color);
     }
 
     private static string L(string key)

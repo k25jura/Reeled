@@ -43,6 +43,7 @@ public static class Accent
 
     private static readonly Windows.UI.ViewManagement.UISettings UiSettings = new();
     private static List<(SolidColorBrush Brush, int Shade)>? _accentBrushes;
+    private static List<(GradientStop Stop, int Shade)>? _accentStops;
     private static Color[]? _applied;
 
     public static event EventHandler? Changed;
@@ -81,22 +82,38 @@ public static class Accent
             if (same) return;
         }
 
-        // Capture the brushes painted with the Windows shades once, before anything is repainted
-        _accentBrushes ??= FindAccentBrushes(SystemShades());
+        // Capture the app-owned accent brushes once (Default, Dark, and Light in Themes/AccentResources.xaml)
+        if (_accentBrushes == null) CaptureAccentBrushes(resources);
 
         for (int i = 0; i < ShadeKeys.Length; i++)
         {
             resources[ShadeKeys[i]] = shades[i];
         }
 
-        foreach (var (brush, shade) in _accentBrushes)
+        if (_accentBrushes != null)
         {
-            try
+            foreach (var (brush, shade) in _accentBrushes)
             {
-                var c = shades[shade];
-                brush.Color = Color.FromArgb(brush.Color.A, c.R, c.G, c.B);
+                try
+                {
+                    var c = shades[shade];
+                    brush.Color = Color.FromArgb(brush.Color.A, c.R, c.G, c.B);
+                }
+                catch { }
             }
-            catch { }
+        }
+
+        if (_accentStops != null)
+        {
+            foreach (var (stop, shade) in _accentStops)
+            {
+                try
+                {
+                    var c = shades[shade];
+                    stop.Color = Color.FromArgb(stop.Color.A, c.R, c.G, c.B);
+                }
+                catch { }
+            }
         }
 
         _applied = shades;
@@ -179,54 +196,80 @@ public static class Accent
         };
     }
 
-    /// <summary>
-    /// The brushes that WinUI itself paints with the accent shades. Every other accent brush (toggle fill,
-    /// slider track, selection indicator, accent button...) is an alias of one of these and shares its instance.
-    /// They are looked up by name: enumerating whole theme dictionaries would resolve every alias entry
-    /// outside any element, against the application's theme, and pin the Light dictionary's text, control
-    /// and card brushes to their Dark values for good.
-    /// </summary>
-    private static readonly string[] AccentBrushKeys =
+    // Shade indices into ShadesFor / SystemShades:
+    // 0 = Base, 1 = Light1, 2 = Light2, 3 = Light3, 4 = Dark1, 5 = Dark2, 6 = Dark3
+    private static readonly (string Key, int DarkShade, int LightShade)[] AccentBrushMap =
     {
-        "AccentFillColorDefaultBrush", "AccentFillColorSecondaryBrush", "AccentFillColorTertiaryBrush",
-        "AccentFillColorSelectedTextBackgroundBrush",
-        "AccentTextFillColorPrimaryBrush", "AccentTextFillColorSecondaryBrush", "AccentTextFillColorTertiaryBrush",
-        "AccentAAFillColorDefaultBrush", "AccentAAFillColorSecondaryBrush", "AccentAAFillColorTertiaryBrush",
-        "SystemFillColorAttentionBrush",
+        ("AccentFillColorDefaultBrush", 2, 4),
+        ("AccentFillColorSecondaryBrush", 2, 4),
+        ("AccentFillColorTertiaryBrush", 2, 4),
+        ("AccentFillColorSelectedTextBackgroundBrush", 0, 0),
+        ("AccentTextFillColorPrimaryBrush", 3, 5),
+        ("AccentTextFillColorSecondaryBrush", 3, 6),
+        ("AccentTextFillColorTertiaryBrush", 2, 4),
+        ("AccentAAFillColorDefaultBrush", 2, 4),
+        ("AccentAAFillColorSecondaryBrush", 2, 4),
+        ("AccentAAFillColorTertiaryBrush", 2, 4),
+        ("SystemFillColorAttentionBrush", 2, 4),
+        ("SystemControlHighlightAccentBrush", 0, 0),
+        ("SystemControlForegroundAccentBrush", 2, 4),
+        ("SystemControlBackgroundAccentBrush", 0, 0),
+        ("SystemControlHyperlinkTextBrush", 3, 5),
+        ("SystemControlHighlightListAccentLowBrush", 0, 0),
+        ("SystemControlHighlightListAccentMediumBrush", 0, 0),
+        ("SystemControlHighlightListAccentHighBrush", 0, 0),
+        ("ContentDialogBorderThemeBrush", 0, 0),
     };
 
-    private static List<(SolidColorBrush, int)> FindAccentBrushes(Color[] shades)
+    private static void CaptureAccentBrushes(ResourceDictionary root)
     {
-        var found = new List<(SolidColorBrush, int)>();
-        var seen = new HashSet<SolidColorBrush>();
+        var brushes = new List<(SolidColorBrush, int)>();
+        var stops = new List<(GradientStop, int)>();
+        var seenBrushes = new HashSet<SolidColorBrush>();
 
-        foreach (var key in AccentBrushKeys)
+        var accentDict = FindAccentDictionary(root);
+        if (accentDict != null)
         {
-            // Not "Default": touching the fallback dictionary's entries crashes the XAML runtime (0xC000027B)
-            // as soon as the light theme is applied
-            foreach (var theme in new[] { "Light", "Dark" })
+            foreach (var (themeKey, isLight) in new[] { ("Default", false), ("Dark", false), ("Light", true) })
             {
-                try
+                if (!accentDict.ThemeDictionaries.TryGetValue(themeKey, out var themedObj) || themedObj is not ResourceDictionary td)
+                    continue;
+
+                foreach (var (key, darkShade, lightShade) in AccentBrushMap)
                 {
-                    if (ThemeBrushes.FindInTheme(key, theme) is SolidColorBrush brush && seen.Add(brush))
+                    if (td.TryGetValue(key, out var val) && val is SolidColorBrush brush && seenBrushes.Add(brush))
                     {
-                        int shade = ShadeIndex(brush.Color, shades);
-                        if (shade >= 0) found.Add((brush, shade));
+                        brushes.Add((brush, isLight ? lightShade : darkShade));
                     }
                 }
-                catch { }
+
+                if (td.TryGetValue("TextControlElevationBorderFocusedBrush", out var gradObj) &&
+                    gradObj is LinearGradientBrush grad && grad.GradientStops.Count > 0)
+                {
+                    stops.Add((grad.GradientStops[0], isLight ? 4 : 2));
+                }
             }
         }
-        return found;
+
+        _accentBrushes = brushes;
+        _accentStops = stops;
     }
 
-    private static int ShadeIndex(Color c, Color[] shades)
+    private static ResourceDictionary? FindAccentDictionary(ResourceDictionary dict)
     {
-        for (int i = 0; i < shades.Length; i++)
+        // Recurse into merged dictionaries FIRST: ResourceDictionary.ContainsKey searches merged
+        // dictionaries too, so checking self first would always match Application.Current.Resources
+        // (which has no ThemeDictionaries of its own).
+        for (int i = dict.MergedDictionaries.Count - 1; i >= 0; i--)
         {
-            if (shades[i].R == c.R && shades[i].G == c.G && shades[i].B == c.B) return i;
+            var found = FindAccentDictionary(dict.MergedDictionaries[i]);
+            if (found != null) return found;
         }
-        return -1;
+        if (dict.ThemeDictionaries.Count > 0 && dict.ContainsKey("ReeledAccentResourcesMarker"))
+        {
+            return dict;
+        }
+        return null;
     }
 
     /// <summary>Relative luminance (0..1), for picking readable text on a swatch.</summary>

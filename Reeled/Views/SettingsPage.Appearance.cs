@@ -49,8 +49,7 @@ public sealed partial class SettingsPage
         {
             if (Accent.TryParse(hex, out var color)) presets.Add(new ColorChoice { Value = hex, Color = color, Name = loc[nameKey] });
         }
-        AccentChooser.Presets = presets;
-        AccentChooser.Recents = Storage.CurrentSettings.RecentAccentColors.ToList();
+        AccentChooser.SetChoices(presets, Storage.CurrentSettings.RecentAccentColors.ToList());
         UpdateAccentSelection();
     }
 
@@ -100,8 +99,13 @@ public sealed partial class SettingsPage
         AccentChooser.SelectedValue = current;
     }
 
+    private static ControlTemplate? s_tileButtonTemplate;
+
     private static Button CreateSwatchButton(UIElement content, string name)
     {
+        s_tileButtonTemplate ??= (ControlTemplate)Microsoft.UI.Xaml.Markup.XamlReader.Load(
+            "<ControlTemplate xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation' TargetType='Button'>" +
+            "<ContentPresenter Background='Transparent' HorizontalAlignment='Center' VerticalAlignment='Center' /></ControlTemplate>");
         var button = new Button
         {
             Content = content,
@@ -110,9 +114,7 @@ public sealed partial class SettingsPage
             MinHeight = 0,
             Background = new SolidColorBrush(Colors.Transparent),
             BorderThickness = new Thickness(0),
-            Template = (ControlTemplate)Microsoft.UI.Xaml.Markup.XamlReader.Load(
-                "<ControlTemplate xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation' TargetType='Button'>" +
-                "<ContentPresenter Background='Transparent' HorizontalAlignment='Center' VerticalAlignment='Center' /></ControlTemplate>")
+            Template = s_tileButtonTemplate
         };
         ToolTipService.SetToolTip(button, name);
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(button, name);
@@ -124,14 +126,26 @@ public sealed partial class SettingsPage
     // Navigation position and sections
     // ---------------------------------------------------------------------------------------------
 
-    private readonly List<(Border Frame, Border Bar, Models.SidebarPosition Position)> _navTiles = new();
+    private readonly List<(Button Button, Border Frame, Border Bar, Models.SidebarPosition Position, string Key)> _navTiles = new();
 
     private void BuildNavPositionTiles()
     {
         if (NavPositionTiles == null) return;
         var loc = ViewModel.Loc;
+
+        if (_navTiles.Count > 0)
+        {
+            foreach (var (button, _, _, _, key) in _navTiles)
+            {
+                string label = loc[key];
+                ToolTipService.SetToolTip(button, label);
+                Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(button, label);
+            }
+            UpdateNavPositionTiles();
+            return;
+        }
+
         NavPositionTiles.Children.Clear();
-        _navTiles.Clear();
 
         foreach (var (pos, key) in new[]
         {
@@ -203,7 +217,7 @@ public sealed partial class SettingsPage
 
             var button = CreateSwatchButton(frame, loc[key]);
             button.Click += (s, e) => SelectNavPosition(pos);
-            _navTiles.Add((frame, bar, pos));
+            _navTiles.Add((button, frame, bar, pos, key));
             NavPositionTiles.Children.Add(button);
         }
         UpdateNavPositionTiles();
@@ -228,13 +242,24 @@ public sealed partial class SettingsPage
         var accent = ThemeBrushes.Get("AccentFillColorDefaultBrush", resolved);
         var idleStroke = ThemeBrushes.Get("ControlStrokeColorDefaultBrush", resolved);
         var idleBar = ThemeBrushes.Get("TextFillColorSecondaryBrush", resolved);
-        foreach (var (frame, bar, pos) in _navTiles)
+        foreach (var (_, frame, bar, pos, _) in _navTiles)
         {
             bool selected = pos == current;
             frame.BorderBrush = selected ? accent : idleStroke;
             bar.Background = selected ? accent : idleBar;
             bar.Opacity = selected ? 1 : 0.6;
         }
+    }
+
+    private void SyncNavSectionSelection()
+    {
+        if (NavFavoritesComboBox == null) return;
+        bool prev = _isInitializing;
+        _isInitializing = true;
+        NavFavoritesComboBox.SelectedIndex = (int)Storage.CurrentSettings.FavoritesNavVisibility;
+        NavMomentsComboBox.SelectedIndex = (int)Storage.CurrentSettings.MomentsNavVisibility;
+        NavSharedComboBox.SelectedIndex = (int)Storage.CurrentSettings.SharedNavVisibility;
+        _isInitializing = prev;
     }
 
     private void FillNavSectionCombos()

@@ -2,44 +2,37 @@ using System;
 using System.Numerics;
 using Microsoft.UI.Composition;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Hosting;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Animation;
 using Reeled.Models;
-using Reeled.ViewModels;
 using Windows.UI;
 
 namespace Reeled.Views;
 
 /// <summary>
-/// On-screen display: large text with a soft shadow over a gradient band. The band takes a dark tint
-/// from the kind of action (blue for seeking, teal for volume, amber for boost, violet for speed, gold
-/// for moments...) and cross-fades between tints, so rapid changes read as one continuous message.
+/// On-screen display: large text with a soft shadow over a neutral dark gradient band.
+/// Animates cleanly on appear/disappear (without bouncing on every incremental step), and smoothly
+/// transitions the detail sub-line when it appears or disappears.
 /// </summary>
 public sealed partial class PlayerPage
 {
     private Storyboard? _osdShowStoryboard;
     private Storyboard? _osdHideStoryboard;
+    private Storyboard? _osdDetailStoryboard;
     private DispatcherTimer? _osdHideTimer;
     private DispatcherTimer? _osdSafetyTimer;
+    private Grid? _osdDetailWrapper;
+    private TranslateTransform? _osdDetailTranslate;
+    private bool _osdDetailShown;
     // Bumped by every new toast and by HideOsdNow; a late timer tick or Completed handler from an older
     // toast sees a different value and does nothing
     private int _osdGeneration;
     private bool _osdShadowReady;
     private OsdPosition _osdAppliedPosition = (OsdPosition)(-1);
 
-    private static Color OsdTint(OsdKind kind) => kind switch
-    {
-        OsdKind.Seek => Color.FromArgb(255, 10, 24, 44),
-        OsdKind.Volume => Color.FromArgb(255, 8, 34, 34),
-        OsdKind.VolumeBoost => Color.FromArgb(255, 46, 26, 6),
-        OsdKind.Speed => Color.FromArgb(255, 30, 16, 46),
-        OsdKind.Moment => Color.FromArgb(255, 44, 34, 6),
-        OsdKind.Tracks => Color.FromArgb(255, 14, 30, 22),
-        OsdKind.Mode => Color.FromArgb(255, 24, 24, 38),
-        OsdKind.Stop => Color.FromArgb(255, 46, 12, 14),
-        _ => Color.FromArgb(255, 12, 14, 18)
-    };
+    private static readonly Color OsdNeutralBase = Color.FromArgb(255, 12, 14, 18);
 
     private void UpdateOsdToast(string message)
     {
@@ -56,56 +49,144 @@ public sealed partial class PlayerPage
 
         OsdToastText.Text = message;
         OsdToastText.FontSize = Math.Clamp(prefs.FontSize, 24, 96);
+
         string? detail = prefs.ShowDetails ? ViewModel.OsdDetail : null;
-        OsdDetailText.Text = detail ?? string.Empty;
+        bool hasDetail = !string.IsNullOrEmpty(detail);
         OsdDetailText.FontSize = Math.Clamp(prefs.FontSize * 0.36, 12, 32);
-        OsdDetailText.Visibility = string.IsNullOrEmpty(detail) ? Visibility.Collapsed : Visibility.Visible;
 
         OsdGradient.Visibility = prefs.ShowBackdrop ? Visibility.Visible : Visibility.Collapsed;
-        var tint = prefs.TintByAction ? OsdTint(ViewModel.OsdKind) : OsdTint(OsdKind.Neutral);
+        ApplyNeutralOsdGradient();
+
         bool firstShow = OsdToastContainer.Visibility != Visibility.Visible || OsdToastContainer.Opacity < 0.05;
 
-        // Drop everything the previous toast left running. A finished storyboard keeps holding its end value
-        // (e.g. the fade-out's 0) underneath newer ones, so each one is stopped and the state set directly.
+        // Drop everything the previous toast left running.
         int generation = CancelOsdAnimations();
-        var sb = new Storyboard();
-        AnimateOsdTint(sb, tint, immediate: firstShow);
+
+        // Update sub-text smoothly without snapping when OSD is already up
+        UpdateOsdDetail(detail, hasDetail, immediate: firstShow, generation);
 
         if (firstShow)
         {
+            var sb = new Storyboard();
             OsdToastContainer.Opacity = 0;
             OsdToastContainer.Visibility = Visibility.Visible;
             sb.Children.Add(Helpers.Motion.Spline(OsdToastContainer, "Opacity", 1, Helpers.Motion.Short, from: 0));
             double rise = prefs.Position == OsdPosition.Bottom ? -10 : 10;
             sb.Children.Add(Helpers.Motion.Spline(OsdContentTranslation, "Y", 0, Helpers.Motion.Medium, from: -rise));
+            sb.Completed += (s, e) =>
+            {
+                if (generation != _osdGeneration) return;
+                sb.Stop();
+                _osdShowStoryboard = null;
+                OsdToastContainer.Opacity = 1;
+                OsdContentTranslation.Y = 0;
+            };
+            _osdShowStoryboard = sb;
+            StartOsdHideTimer(prefs.DurationMs, generation);
+            try
+            {
+                Helpers.Motion.BeginExact(sb);
+            }
+            catch (Exception ex)
+            {
+                Helpers.Log.Error("OsdShow", ex);
+                OsdToastContainer.Opacity = 1;
+                OsdContentTranslation.Y = 0;
+            }
         }
         else
         {
-            // Already up: hold it and give the new text a tiny nudge so each step registers
-            OsdToastContainer.Opacity = 1;
-            sb.Children.Add(Helpers.Motion.Spline(OsdContentTranslation, "Y", 0, Helpers.Motion.Short, from: prefs.Position == OsdPosition.Bottom ? 3 : -3));
-        }
-        sb.Completed += (s, e) =>
-        {
-            if (generation != _osdGeneration) return;
-            // Release the held values so a later fade-out starts from a clean slate
-            sb.Stop();
-            _osdShowStoryboard = null;
+            // Already visible: update in place cleanly with zero bounce
             OsdToastContainer.Opacity = 1;
             OsdContentTranslation.Y = 0;
-        };
-        _osdShowStoryboard = sb;
-        // The hide timer comes first: whatever the animation does, this toast will go away
-        StartOsdHideTimer(prefs.DurationMs, generation);
-        try
-        {
-            Helpers.Motion.BeginExact(sb);
+            StartOsdHideTimer(prefs.DurationMs, generation);
         }
-        catch (Exception ex)
+    }
+
+    private void UpdateOsdDetail(string? detail, bool show, bool immediate, int generation)
+    {
+        FrameworkElement target = (FrameworkElement?)_osdDetailWrapper ?? OsdDetailText;
+        _osdDetailTranslate ??= new TranslateTransform();
+        if (target.RenderTransform is not TranslateTransform) target.RenderTransform = _osdDetailTranslate;
+
+        if (show)
         {
-            Helpers.Log.Error("OsdShow", ex);
-            OsdToastContainer.Opacity = 1;
+            OsdDetailText.Text = detail ?? string.Empty;
         }
+
+        if (immediate || Helpers.Motion.IsReduced)
+        {
+            _osdDetailStoryboard?.Stop();
+            _osdDetailStoryboard = null;
+            _osdDetailShown = show;
+            OsdDetailText.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+            target.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+            target.Opacity = show ? 1 : 0;
+            _osdDetailTranslate.Y = 0;
+            if (!show) OsdDetailText.Text = string.Empty;
+            return;
+        }
+
+        if (show == _osdDetailShown)
+        {
+            if (show)
+            {
+                target.Opacity = 1;
+                _osdDetailTranslate.Y = 0;
+            }
+            return;
+        }
+
+        _osdDetailShown = show;
+        _osdDetailStoryboard?.Stop();
+        var sb = new Storyboard();
+
+        if (show)
+        {
+            OsdDetailText.Visibility = Visibility.Visible;
+            target.Visibility = Visibility.Visible;
+            double fromOpacity = target.Opacity;
+            sb.Children.Add(Helpers.Motion.Spline(target, "Opacity", 1, Helpers.Motion.Short, from: fromOpacity));
+            sb.Children.Add(Helpers.Motion.Spline(_osdDetailTranslate, "Y", 0, Helpers.Motion.Short, from: 6));
+            sb.Completed += (s, e) =>
+            {
+                if (!ReferenceEquals(_osdDetailStoryboard, sb)) return;
+                _osdDetailStoryboard = null;
+                sb.Stop();
+                target.Opacity = 1;
+                _osdDetailTranslate.Y = 0;
+            };
+        }
+        else
+        {
+            sb.Children.Add(Helpers.Motion.Spline(target, "Opacity", 0, 140, from: target.Opacity, accelerate: true));
+            sb.Children.Add(Helpers.Motion.Spline(_osdDetailTranslate, "Y", -4, 140, from: _osdDetailTranslate.Y, accelerate: true));
+            sb.Completed += (s, e) =>
+            {
+                if (!ReferenceEquals(_osdDetailStoryboard, sb)) return;
+                _osdDetailStoryboard = null;
+                sb.Stop();
+                if (!_osdDetailShown)
+                {
+                    target.Opacity = 0;
+                    _osdDetailTranslate.Y = 0;
+                    OsdDetailText.Visibility = Visibility.Collapsed;
+                    target.Visibility = Visibility.Collapsed;
+                    OsdDetailText.Text = string.Empty;
+                }
+            };
+        }
+
+        _osdDetailStoryboard = sb;
+        Helpers.Motion.BeginExact(sb);
+    }
+
+    private void ApplyNeutralOsdGradient()
+    {
+        OsdGradientStart.Color = Color.FromArgb(184, OsdNeutralBase.R, OsdNeutralBase.G, OsdNeutralBase.B);
+        var mid = Color.FromArgb(86, OsdNeutralBase.R, OsdNeutralBase.G, OsdNeutralBase.B);
+        OsdGradientMiddle.Color = mid;
+        OsdGradientMirror.Color = mid;
     }
 
     /// <summary>Stops the timers and storyboards of the toast on screen and returns the new generation.</summary>
@@ -132,33 +213,13 @@ public sealed partial class PlayerPage
     private void HideOsdNow()
     {
         CancelOsdAnimations();
+        _osdDetailStoryboard?.Stop();
+        _osdDetailStoryboard = null;
+        _osdDetailShown = false;
         OsdToastContainer.Opacity = 0;
         OsdToastContainer.Visibility = Visibility.Collapsed;
-    }
-
-    private void AnimateOsdTint(Storyboard sb, Color tint, bool immediate)
-    {
-        var start = Color.FromArgb(184, tint.R, tint.G, tint.B);
-        var middle = Color.FromArgb(86, tint.R, tint.G, tint.B);
-        if (immediate || Helpers.Motion.IsReduced)
-        {
-            OsdGradientStart.Color = start;
-            OsdGradientMiddle.Color = middle;
-            OsdGradientMirror.Color = middle;
-            return;
-        }
-        foreach (var (stop, to) in new[] { (OsdGradientStart, start), (OsdGradientMiddle, middle), (OsdGradientMirror, middle) })
-        {
-            var anim = new ColorAnimation
-            {
-                To = to,
-                Duration = new Duration(TimeSpan.FromMilliseconds(Helpers.Motion.Medium)),
-                EasingFunction = Helpers.Motion.Standard
-            };
-            Storyboard.SetTarget(anim, stop);
-            Storyboard.SetTargetProperty(anim, "Color");
-            sb.Children.Add(anim);
-        }
+        OsdDetailText.Visibility = Visibility.Collapsed;
+        if (_osdDetailWrapper != null) _osdDetailWrapper.Visibility = Visibility.Collapsed;
     }
 
     private void StartOsdHideTimer(int durationMs, int generation)
@@ -172,8 +233,11 @@ public sealed partial class PlayerPage
 
             _osdShowStoryboard?.Stop();
             _osdShowStoryboard = null;
+            var prefs = Storage.CurrentSettings.Osd ?? new OsdPreferences();
+            double exitShift = prefs.Position == OsdPosition.Bottom ? 6 : -6;
             var sbOut = new Storyboard();
             sbOut.Children.Add(Helpers.Motion.Spline(OsdToastContainer, "Opacity", 0, Helpers.Motion.Medium, from: OsdToastContainer.Opacity, accelerate: true));
+            sbOut.Children.Add(Helpers.Motion.Spline(OsdContentTranslation, "Y", exitShift, Helpers.Motion.Medium, from: OsdContentTranslation.Y, accelerate: true));
             sbOut.Completed += (s2, e2) => FinishOsdHide(generation);
             _osdHideStoryboard = sbOut;
 
@@ -208,6 +272,7 @@ public sealed partial class PlayerPage
         try { _osdHideStoryboard?.Stop(); } catch { }
         _osdHideStoryboard = null;
         OsdToastContainer.Opacity = 0;
+        OsdContentTranslation.Y = 0;
         OsdToastContainer.Visibility = Visibility.Collapsed;
     }
 
@@ -223,7 +288,7 @@ public sealed partial class PlayerPage
                 OsdContent.Margin = new Thickness(0);
                 OsdGradient.VerticalAlignment = VerticalAlignment.Center;
                 OsdGradient.Height = 300;
-                // Symmetric band: clear, tinted middle, clear
+                // Symmetric band: clear, dark middle, clear
                 SetOsdStops(endA: 0, mirror: 0.25, start: 0.5, middle: 0.75, endB: 1);
                 break;
             case OsdPosition.Bottom:
@@ -260,7 +325,12 @@ public sealed partial class PlayerPage
         try
         {
             AttachTextShadow(OsdToastText, 14f, 0.75f);
-            AttachTextShadow(OsdDetailText, 8f, 0.7f);
+            _osdDetailWrapper = AttachTextShadow(OsdDetailText, 8f, 0.7f);
+            if (_osdDetailWrapper != null)
+            {
+                _osdDetailTranslate = new TranslateTransform();
+                _osdDetailWrapper.RenderTransform = _osdDetailTranslate;
+            }
         }
         catch (Exception ex)
         {
@@ -268,13 +338,13 @@ public sealed partial class PlayerPage
         }
     }
 
-    private static void AttachTextShadow(Microsoft.UI.Xaml.Controls.TextBlock text, float blur, float opacity)
+    private static Grid? AttachTextShadow(TextBlock text, float blur, float opacity)
     {
         var host = new Microsoft.UI.Xaml.Shapes.Rectangle { IsHitTestVisible = false };
-        if (text.Parent is not Microsoft.UI.Xaml.Controls.Panel panel) return;
+        if (text.Parent is not Panel panel) return null;
 
         // The shadow lives in a sibling sized to the text, behind it
-        var wrapper = new Microsoft.UI.Xaml.Controls.Grid { HorizontalAlignment = text.HorizontalAlignment };
+        var wrapper = new Grid { HorizontalAlignment = text.HorizontalAlignment };
         int index = panel.Children.IndexOf(text);
         panel.Children.RemoveAt(index);
         wrapper.Children.Add(host);
@@ -296,5 +366,6 @@ public sealed partial class PlayerPage
         sizeBinding.SetReferenceParameter("host", ElementCompositionPreview.GetElementVisual(host));
         sprite.StartAnimation("Size", sizeBinding);
         ElementCompositionPreview.SetElementChildVisual(host, sprite);
+        return wrapper;
     }
 }

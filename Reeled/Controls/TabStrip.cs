@@ -66,9 +66,20 @@ public sealed class TabStrip : Grid
         foreach (var (glyph, text) in tabs)
         {
             ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            var icon = new FontIcon { Glyph = glyph, FontSize = 13 };
-            var label = new TextBlock { Text = text, FontSize = 12, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
-            var panel = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Center };
+            var icon = new FontIcon { Glyph = glyph, FontSize = 13, VerticalAlignment = VerticalAlignment.Center };
+            var label = new TextBlock
+            {
+                Text = text,
+                FontSize = 12,
+                VerticalAlignment = VerticalAlignment.Center,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                Margin = new Thickness(6, 0, 0, 0)
+            };
+            var panel = new Grid { HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+            panel.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            panel.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            SetColumn(icon, 0);
+            SetColumn(label, 1);
             panel.Children.Add(icon);
             panel.Children.Add(label);
             var button = new Button
@@ -77,7 +88,8 @@ public sealed class TabStrip : Grid
                 Style = (Style)Application.Current.Resources["SubtleButtonStyle"],
                 HorizontalAlignment = HorizontalAlignment.Stretch,
                 VerticalAlignment = VerticalAlignment.Stretch,
-                Padding = new Thickness(6, 0, 6, 2),
+                HorizontalContentAlignment = HorizontalAlignment.Stretch,
+                Padding = new Thickness(5, 0, 5, 2),
                 Margin = new Thickness(2, 3, 2, 4),
                 CornerRadius = new CornerRadius(5)
             };
@@ -99,7 +111,11 @@ public sealed class TabStrip : Grid
 
     public void SetText(int index, string text)
     {
-        if (index >= 0 && index < _tabs.Count) _tabs[index].Label.Text = text;
+        if (index >= 0 && index < _tabs.Count)
+        {
+            _tabs[index].Label.Text = text;
+            UpdateCompact();
+        }
     }
 
     private void Select(int index, bool raise, bool animate)
@@ -137,16 +153,23 @@ public sealed class TabStrip : Grid
     private void UpdateCompact()
     {
         if (_tabs.Count == 0 || ActualWidth <= 0) return;
-        double needed = 0;
+        double slotWidth = ActualWidth / _tabs.Count;
+        double widestNeeded = 0;
+        var probe = new TextBlock { FontSize = 12, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold };
         foreach (var (button, icon, label) in _tabs)
         {
-            label.Measure(new Windows.Foundation.Size(double.PositiveInfinity, double.PositiveInfinity));
-            needed += label.DesiredSize.Width + 13 + 8 + 12 + 8;
+            probe.FontFamily = label.FontFamily;
+            probe.Text = label.Text;
+            probe.Measure(new Windows.Foundation.Size(double.PositiveInfinity, double.PositiveInfinity));
+            // Icon (13) + gap (6) + button padding (10) + margin (4) + border/safety (4) = 37
+            double needed = probe.DesiredSize.Width + 37;
+            if (needed > widestNeeded) widestNeeded = needed;
         }
-        bool compact = needed > ActualWidth;
+        bool compact = widestNeeded > slotWidth;
         if (compact == _compact) return;
         _compact = compact;
         ApplyCompactLayout();
+        PlaceIndicator(animate: false);
     }
 
     private double WeightOf(int i) => _compact && i == _selectedIndex ? SelectedWeight : 1.0;

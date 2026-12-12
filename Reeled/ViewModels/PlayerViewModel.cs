@@ -223,27 +223,80 @@ public partial class PlayerViewModel : ObservableObject
     public bool HasNextClip =>
         CurrentClip != null && Playlist.Count > 1;
 
+    private List<GameClip>? _unshuffledOrder;
+    private bool _suppressShuffleEffect;
+
     partial void OnIsShuffleEnabledChanged(bool value)
     {
+        if (_suppressShuffleEffect) return;
+        ApplyShuffleOrder(value);
         ShowToast(_localizationService[value ? "Player_Toast_ShuffleOn" : "Player_Toast_ShuffleOff"], kind: OsdKind.Mode);
     }
 
-    /// <summary>The clip shuffle would play next: random, avoiding the current one.</summary>
-    private GameClip? PickShuffleClip()
+    private void ApplyShuffleOrder(bool shuffle, GameClip? anchorClip = null)
     {
-        if (Playlist.Count < 2 || CurrentClip == null) return null;
-        var candidates = Playlist.Where(c => !ReferenceEquals(c, CurrentClip) && !_shuffleHistory.Contains(c)).ToList();
-        if (candidates.Count == 0)
+        if (shuffle)
         {
-            _shuffleHistory.Clear();
-            candidates = Playlist.Where(c => !ReferenceEquals(c, CurrentClip)).ToList();
+            if (Playlist.Count < 2) return;
+            _unshuffledOrder ??= Playlist.ToList();
+
+            var active = anchorClip ?? CurrentClip;
+            var others = Playlist.Where(c => !ReferenceEquals(c, active)).ToList();
+            ShuffleInPlace(others);
+
+            var ordered = new List<GameClip>(Playlist.Count);
+            if (active != null && Playlist.Contains(active)) ordered.Add(active);
+            ordered.AddRange(others);
+            MovePlaylistToOrder(ordered);
         }
-        var pick = candidates[Random.Shared.Next(candidates.Count)];
-        _shuffleHistory.Add(pick);
-        return pick;
+        else if (_unshuffledOrder != null)
+        {
+            var currentSet = new HashSet<GameClip>(Playlist);
+            var restored = new List<GameClip>(Playlist.Count);
+            var seen = new HashSet<GameClip>();
+            foreach (var item in _unshuffledOrder)
+            {
+                if (currentSet.Contains(item) && seen.Add(item)) restored.Add(item);
+            }
+            foreach (var item in Playlist)
+            {
+                if (seen.Add(item)) restored.Add(item);
+            }
+            MovePlaylistToOrder(restored);
+            _unshuffledOrder = null;
+        }
     }
 
-    private readonly HashSet<GameClip> _shuffleHistory = new();
+    private void ReshuffleQueueForNewCycle(GameClip? avoidFirst)
+    {
+        if (Playlist.Count < 2) return;
+        var shuffled = Playlist.ToList();
+        ShuffleInPlace(shuffled);
+        if (avoidFirst != null && ReferenceEquals(shuffled[0], avoidFirst) && shuffled.Count > 1)
+        {
+            int swapIndex = Random.Shared.Next(1, shuffled.Count);
+            (shuffled[0], shuffled[swapIndex]) = (shuffled[swapIndex], shuffled[0]);
+        }
+        MovePlaylistToOrder(shuffled);
+    }
+
+    private static void ShuffleInPlace(List<GameClip> items)
+    {
+        for (int i = items.Count - 1; i > 0; i--)
+        {
+            int j = Random.Shared.Next(i + 1);
+            (items[i], items[j]) = (items[j], items[i]);
+        }
+    }
+
+    private void MovePlaylistToOrder(List<GameClip> ordered)
+    {
+        for (int target = 0; target < ordered.Count; target++)
+        {
+            int current = Playlist.IndexOf(ordered[target]);
+            if (current >= 0 && current != target) Playlist.Move(current, target);
+        }
+    }
 
     public PlayerViewModel(
         ILibVlcPlaybackService playbackService,
@@ -305,6 +358,7 @@ public partial class PlayerViewModel : ObservableObject
 
         if (!isIdentical)
         {
+            _unshuffledOrder = null;
             Playlist.Clear();
             _previousActiveClip = null;
             foreach (var item in newItems)
@@ -317,6 +371,10 @@ public partial class PlayerViewModel : ObservableObject
         // current volume, speed and repeat choice.
         ApplySessionDefaults();
         SetClip(clip);
+        if (!isIdentical && IsShuffleEnabled)
+        {
+            ApplyShuffleOrder(true, CurrentClip);
+        }
     }
 
     private void ApplySessionDefaults()
@@ -565,16 +623,13 @@ public partial class PlayerViewModel : ObservableObject
         {
             SetClip(CurrentClip, allowResume: false);
         }
-        else if (IsShuffleEnabled && PickShuffleClip() is GameClip shuffled)
-        {
-            SetClip(shuffled);
-        }
         else if (idx >= 0 && idx < Playlist.Count - 1)
         {
             SetClip(Playlist[idx + 1]);
         }
         else if (RepeatMode == RepeatMode.All && Playlist.Count > 0)
         {
+            if (IsShuffleEnabled && Playlist.Count > 1) ReshuffleQueueForNewCycle(CurrentClip);
             SetClip(Playlist[0]);
         }
         else
@@ -643,12 +698,6 @@ public partial class PlayerViewModel : ObservableObject
     {
         if (CurrentClip == null || Playlist.Count == 0) return;
 
-        if (IsShuffleEnabled && PickShuffleClip() is GameClip shuffled)
-        {
-            SetClip(shuffled);
-            return;
-        }
-
         int idx = Playlist.IndexOf(CurrentClip);
         if (idx >= 0 && idx < Playlist.Count - 1)
         {
@@ -656,6 +705,7 @@ public partial class PlayerViewModel : ObservableObject
         }
         else if (Playlist.Count > 1)
         {
+            if (IsShuffleEnabled) ReshuffleQueueForNewCycle(CurrentClip);
             SetClip(Playlist[0]);
         }
     }
@@ -666,7 +716,7 @@ public partial class PlayerViewModel : ObservableObject
         int step = SkipStepSeconds;
         string from = FormattedCurrentTime;
         SkipBySeconds(step);
-        ShowToast($"+{step}s", $"{from}  →  {FormattedCurrentTime}", OsdKind.Seek);
+        ShowToast($"+{step}s", $"{from} / {FormattedCurrentTime}", OsdKind.Seek);
     }
 
     /// <summary>Jump size from Settings (5, 10, 15 or 30 seconds).</summary>
@@ -678,7 +728,7 @@ public partial class PlayerViewModel : ObservableObject
         int step = SkipStepSeconds;
         string from = FormattedCurrentTime;
         SkipBySeconds(-step);
-        ShowToast($"-{step}s", $"{from}  →  {FormattedCurrentTime}", OsdKind.Seek);
+        ShowToast($"-{step}s", $"{from} / {FormattedCurrentTime}", OsdKind.Seek);
     }
 
     [RelayCommand]
@@ -686,7 +736,7 @@ public partial class PlayerViewModel : ObservableObject
     {
         string from = FormattedCurrentTime;
         SkipBySeconds(1);
-        ShowToast("+1s", $"{from}  →  {FormattedCurrentTime}", OsdKind.Seek);
+        ShowToast("+1s", $"{from} / {FormattedCurrentTime}", OsdKind.Seek);
     }
 
     [RelayCommand]
@@ -694,7 +744,7 @@ public partial class PlayerViewModel : ObservableObject
     {
         string from = FormattedCurrentTime;
         SkipBySeconds(-1);
-        ShowToast("-1s", $"{from}  →  {FormattedCurrentTime}", OsdKind.Seek);
+        ShowToast("-1s", $"{from} / {FormattedCurrentTime}", OsdKind.Seek);
     }
 
     private void SkipBySeconds(int seconds)
@@ -745,7 +795,7 @@ public partial class PlayerViewModel : ObservableObject
         // Land just short of the end so seeking to 100% doesn't immediately end the clip
         string from = FormattedCurrentTime;
         SeekToSeconds(Math.Min(TotalTime.TotalSeconds * fraction, Math.Max(0, TotalTime.TotalSeconds - 0.5)));
-        ShowToast(FormattedCurrentTime, $"{from}  →  {FormattedCurrentTime}", OsdKind.Seek);
+        ShowToast(FormattedCurrentTime, $"{from} / {FormattedCurrentTime}", OsdKind.Seek);
     }
 
     private void SeekToSeconds(double targetSec)
@@ -797,28 +847,35 @@ public partial class PlayerViewModel : ObservableObject
         _playbackService.SetPosition(ratio);
     }
 
-    public async Task AddBookmarkWithDetailsAsync(string? label, TimeSpan? endTimestamp, string? colorHex)
+    public async Task AddBookmarkWithDetailsAsync(string? label, TimeSpan? endTimestamp, string? colorHex, TimeSpan? startTimestamp = null)
     {
         if (CurrentClip == null) return;
 
-        double pos = ProgressValue / 100.0;
+        TimeSpan start = startTimestamp ?? CurrentTime;
+        if (endTimestamp.HasValue && endTimestamp.Value < start)
+        {
+            (start, endTimestamp) = (endTimestamp.Value, start);
+        }
+
+        double pos = TotalTime > TimeSpan.Zero
+            ? Math.Clamp(start.TotalSeconds / TotalTime.TotalSeconds, 0.0, 1.0)
+            : ProgressValue / 100.0;
         double? endPos = endTimestamp.HasValue && TotalTime > TimeSpan.Zero
             ? Math.Clamp(endTimestamp.Value.TotalSeconds / TotalTime.TotalSeconds, 0.0, 1.0)
             : null;
 
+        string startStr = FormatTime(start);
         string finalLabel;
         if (string.IsNullOrWhiteSpace(label))
         {
-            if (endTimestamp.HasValue && endTimestamp.Value > CurrentTime)
+            if (endTimestamp.HasValue && endTimestamp.Value > start)
             {
-                string endStr = endTimestamp.Value.Hours > 0
-                    ? endTimestamp.Value.ToString(@"hh\:mm\:ss")
-                    : endTimestamp.Value.ToString(@"mm\:ss");
-                finalLabel = string.Format(_localizationService["Player_DefaultRangeLabel"], FormattedCurrentTime, endStr);
+                string endStr = FormatTime(endTimestamp.Value);
+                finalLabel = string.Format(_localizationService["Player_DefaultRangeLabel"], startStr, endStr);
             }
             else
             {
-                finalLabel = string.Format(_localizationService["Player_DefaultMarkLabel"], FormattedCurrentTime);
+                finalLabel = string.Format(_localizationService["Player_DefaultMarkLabel"], startStr);
             }
         }
         else
@@ -828,7 +885,7 @@ public partial class PlayerViewModel : ObservableObject
 
         var bookmark = new ClipBookmark
         {
-            Timestamp = CurrentTime,
+            Timestamp = start,
             PositionPercentage = pos,
             EndTimestamp = endTimestamp,
             EndPositionPercentage = endPos,
@@ -1295,7 +1352,7 @@ public partial class PlayerViewModel : ObservableObject
         }
         string a = LoopStart.HasValue ? FormatTime(LoopStart.Value) : "--:--";
         string b = LoopEnd.HasValue ? FormatTime(LoopEnd.Value) : "--:--";
-        ShowToast(_localizationService["Player_Toast_Loop"], $"{a}  →  {b}", OsdKind.Mode);
+        ShowToast(_localizationService["Player_Toast_Loop"], $"{a} / {b}", OsdKind.Mode);
     }
 
     /// <summary>Reopens the current clip at the same spot (used to apply subtitle style changes).</summary>
@@ -1324,6 +1381,7 @@ public partial class PlayerViewModel : ObservableObject
         bool wasCurrent = ReferenceEquals(clip, CurrentClip);
         int idx = Playlist.IndexOf(clip);
         Playlist.Remove(clip);
+        _unshuffledOrder?.Remove(clip);
         if (wasCurrent && Playlist.Count > 0)
         {
             SetClip(Playlist[Math.Min(idx, Playlist.Count - 1)]);
@@ -1346,12 +1404,14 @@ public partial class PlayerViewModel : ObservableObject
             PlaylistSort.Shortest => Playlist.OrderBy(c => c.Duration).ToList(),
             _ => Playlist.Reverse().ToList()
         };
-        // Move in place so the list animates instead of rebuilding
-        for (int target = 0; target < sorted.Count; target++)
+        _unshuffledOrder = null;
+        if (IsShuffleEnabled)
         {
-            int current = Playlist.IndexOf(sorted[target]);
-            if (current != target) Playlist.Move(current, target);
+            _suppressShuffleEffect = true;
+            IsShuffleEnabled = false;
+            _suppressShuffleEffect = false;
         }
+        MovePlaylistToOrder(sorted);
     }
 
     public void AddFilesToPlaylist(IEnumerable<string> paths)
@@ -1364,7 +1424,9 @@ public partial class PlayerViewModel : ObservableObject
             {
                 var info = new System.IO.FileInfo(path);
                 if (!info.Exists) continue;
-                Playlist.Add(GameClip.FromFileInfo(info));
+                var addedClip = GameClip.FromFileInfo(info);
+                Playlist.Add(addedClip);
+                _unshuffledOrder?.Add(addedClip);
                 added++;
             }
             catch { }

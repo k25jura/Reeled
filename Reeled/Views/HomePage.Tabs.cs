@@ -590,6 +590,7 @@ public sealed partial class HomePage
         _tabStripTranslate.Y = 0;
         // With the strip up there, the caption buttons are over the strip rather than over the bar
         HorizontalNavCaptionSpacer.Width = top && !_tabStripShown ? 140 / Helpers.UiZoom.Current : 0;
+        LimitHorizontalNavWidth();
     }
 
     /// <summary>

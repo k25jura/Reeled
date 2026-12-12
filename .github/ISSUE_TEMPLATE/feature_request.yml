@@ -16,6 +16,8 @@ body:
       options:
         - Library (clips, folders, search)
         - Player
+        - Clip Editor
+        - Sharing
         - Moments
         - Settings
         - Updates

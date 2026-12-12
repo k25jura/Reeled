@@ -24,6 +24,7 @@ public class ClipIndexerService : IClipIndexerService
     // Paths waiting for the recorder to release the file, so each new clip is announced exactly once
     private readonly ConcurrentDictionary<string, byte> _pendingAdds = new(StringComparer.OrdinalIgnoreCase);
     private CancellationTokenSource _watcherCts = new();
+    private CancellationTokenSource? _metadataBatchCts;
     private Timer? _libraryChangedTimer;
 
     public event Action<string>? ClipAdded;
@@ -85,19 +86,28 @@ public class ClipIndexerService : IClipIndexerService
 
                 if (uncachedClips.Count > 0)
                 {
+                    var batchCts = new CancellationTokenSource();
+                    var prevBatch = Interlocked.Exchange(ref _metadataBatchCts, batchCts);
+                    if (prevBatch != null)
+                    {
+                        try { prevBatch.Cancel(); prevBatch.Dispose(); } catch { }
+                    }
+                    var ct = batchCts.Token;
                     _ = Task.Run(async () =>
                     {
                         foreach (var uncached in uncachedClips)
                         {
+                            if (ct.IsCancellationRequested) return;
                             try
                             {
                                 await _metadataService.PopulateMetadataAsync(uncached);
                             }
                             catch { }
                         }
+                        if (ct.IsCancellationRequested) return;
                         await _cacheService.SaveAsync();
                         MetadataBatchCompleted?.Invoke();
-                    });
+                    }, ct);
                 }
             }
             catch (Exception ex)
@@ -458,6 +468,11 @@ public class ClipIndexerService : IClipIndexerService
         lock (_lock)
         {
             DisposeWatchers();
+            var prevBatch = Interlocked.Exchange(ref _metadataBatchCts, null);
+            if (prevBatch != null)
+            {
+                try { prevBatch.Cancel(); prevBatch.Dispose(); } catch { }
+            }
             _libraryChangedTimer?.Dispose();
             _libraryChangedTimer = null;
         }

@@ -40,9 +40,11 @@ public sealed partial class PlayerPage : Page
 
     private bool AreFlyoutsOrPopupsOpen =>
         _openFlyoutsCount > 0 ||
+        ViewModel.IsSidebarOpen ||
         _isSessionPanelOpen ||
         _isToolbarEditorOpen ||
         _isPickingOnTimeline ||
+        Helpers.ShareUi.IsOpen ||
         (MomentsJumpPopup != null && MomentsJumpPopup.Visibility == Visibility.Visible) ||
         (MomentsFlyout != null && MomentsFlyout.IsOpen);
 
@@ -56,7 +58,7 @@ public sealed partial class PlayerPage : Page
         // Frosted glass over the video: acrylic can't sample the video swap chain, see Helpers.VideoGlass
         _videoGlass = Helpers.VideoGlass.Create(PlayerVideoView);
         Helpers.VideoGlass.Wrap(TopHeaderBar, "Bar");
-        Helpers.VideoGlass.Wrap(BottomControlBar, "Bar");
+        Helpers.VideoGlass.Wrap(BottomControlBarChrome, "Bar");
         Helpers.VideoGlass.Wrap(PlaylistQueueSidebar, "Bar");
         Helpers.VideoGlass.Wrap(SessionPanel, "Bar");
         Helpers.VideoGlass.Wrap(MomentsJumpPopup, "Flyout");
@@ -99,9 +101,18 @@ public sealed partial class PlayerPage : Page
             }
             else if (e.PropertyName == nameof(PlayerViewModel.IsSidebarOpen))
             {
-                if (ViewModel.IsSidebarOpen && _isSessionPanelOpen) SetSessionPanelOpen(false);
+                if (ViewModel.IsSidebarOpen)
+                {
+                    if (_isSessionPanelOpen) SetSessionPanelOpen(false);
+                    _inactivityTimer.Stop();
+                    ViewModel.IsControlsVisible = true;
+                }
                 AnimateSidePanel(PlaylistQueueSidebar, SidebarTranslation, ViewModel.IsSidebarOpen);
                 UpdateQueueSummary();
+                if (!ViewModel.IsSidebarOpen && ViewModel.IsPlaying && !AreFlyoutsOrPopupsOpen)
+                {
+                    RestartInactivityTimer();
+                }
             }
             else if (e.PropertyName == nameof(PlayerViewModel.ProgressValue))
             {
@@ -110,6 +121,7 @@ public sealed partial class PlayerPage : Page
             else if (e.PropertyName == nameof(PlayerViewModel.IsShuffleEnabled))
             {
                 UpdateShuffleVisual();
+                if (PlaylistQueueSidebar.Visibility == Visibility.Visible) ScrollQueueToCurrent();
             }
             else if (e.PropertyName == nameof(PlayerViewModel.IsExternalSubtitleActive))
             {
@@ -120,6 +132,11 @@ public sealed partial class PlayerPage : Page
             {
                 // Paused seeks and frame steps (playback itself is tracked per frame)
                 if (!_isRenderingTimeline && ViewModel.IsExternalSubtitleActive) UpdateSubtitleOverlay(ViewModel.CurrentTime);
+                if (_activePickTarget != TimelinePickTarget.None && TimelinePickerCurrentTimeText != null)
+                {
+                    TimelinePickerCurrentTimeText.Text = ViewModel.FormattedCurrentTime;
+                }
+                if (_isPosterShowing && ViewModel.CurrentTime > TimeSpan.Zero) DismissVideoPoster();
             }
             else if (e.PropertyName == nameof(PlayerViewModel.StatusToast))
             {
@@ -139,6 +156,7 @@ public sealed partial class PlayerPage : Page
                         PlaylistQueueListView.ScrollIntoView(ViewModel.CurrentClip);
                     }
                 }
+                if (!_videoEngineReady) ShowVideoPoster(ViewModel.CurrentClip);
                 CheckAndShowMomentsPrompt();
                 DispatcherQueue.TryEnqueue(RenderTimelineMarkers);
             }
@@ -155,6 +173,7 @@ public sealed partial class PlayerPage : Page
                 else
                 {
                     RestartInactivityTimer();
+                    if (_isPosterShowing && _videoEngineReady) SchedulePosterDismiss(140);
                 }
                 UpdateTimelineRendering();
                 DispatcherQueue.TryEnqueue(RenderTimelineMarkers);
@@ -250,6 +269,8 @@ public sealed partial class PlayerPage : Page
             // Header Back Button
             if (BackToLibraryText != null) BackToLibraryText.Text = loc["Player_BackToLibrary"];
             if (BackToLibraryButton != null) ToolTipService.SetToolTip(BackToLibraryButton, loc["Player_Tooltip_BackToLibrary"]);
+            ToolTipService.SetToolTip(PlayerEditButton, loc["Clip_Edit"]);
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(PlayerEditButton, loc["Clip_Edit"]);
             if (PlayerShareButton != null)
             {
                 ToolTipService.SetToolTip(PlayerShareButton, loc["Player_Share"]);
@@ -276,7 +297,11 @@ public sealed partial class PlayerPage : Page
             // Speed (session panel)
             if (PresetSpeed10 != null) PresetSpeed10.Content = loc["Player_PresetNormal"];
             if (CustomSpeedLabel != null) CustomSpeedLabel.Text = loc["Player_CustomSpeed"];
-            if (ResetSpeedButton != null) ResetSpeedButton.Content = loc["Player_Reset"];
+            if (ResetSpeedButton != null)
+            {
+                ToolTipService.SetToolTip(ResetSpeedButton, loc["Player_Reset"]);
+                Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(ResetSpeedButton, loc["Player_Reset"]);
+            }
 
 
             // Mark Moment Flyout
@@ -356,6 +381,7 @@ public sealed partial class PlayerPage : Page
     public void Activate()
     {
         PlayerVideoView.Visibility = Visibility.Visible;
+        if (!_videoEngineReady) ShowVideoPoster(ViewModel.CurrentClip);
         this.Focus(FocusState.Programmatic);
         ViewModel.IsControlsVisible = true;
         _areControlsShowing = false;
@@ -440,6 +466,8 @@ public sealed partial class PlayerPage : Page
 
     public void Deactivate()
     {
+        if (_isToolbarEditorOpen) CloseToolbarEditor();
+        DismissVideoPoster(immediate: true);
         _videoGlass?.SetActive(false);
         PlayerVideoView.Visibility = Visibility.Collapsed;
         _isActive = false;
@@ -448,6 +476,8 @@ public sealed partial class PlayerPage : Page
         HideOsdNow();
         _controlsStoryboard?.Stop();
         StopSidePanelAnimations();
+        _isSessionPanelOpen = false;
+        AnimateSidePanel(SessionPanel, SessionPanelTranslation, false, animate: false);
         _momentsDismissTimer?.Stop();
         _momentsPopupStoryboard?.Stop();
         _lastPromptClipPath = null;
@@ -512,6 +542,8 @@ public sealed partial class PlayerPage : Page
         UpdateCursorHiddenState(hide);
     }
 
+    private bool _isLocalCursorHidden;
+
     private void UpdateCursorHiddenState(bool hide)
     {
         var settingsService = App.GetService<Services.ILocalStorageService>();
@@ -525,7 +557,11 @@ public sealed partial class PlayerPage : Page
             }
         }
 
-        if (hide && allowAutoHide)
+        bool shouldHide = hide && allowAutoHide;
+        if (shouldHide == _isLocalCursorHidden) return;
+        _isLocalCursorHidden = shouldHide;
+
+        if (shouldHide)
         {
             var blank = Helpers.CursorHelper.GetBlankInputCursor();
             this.ProtectedCursor = blank;
@@ -540,11 +576,103 @@ public sealed partial class PlayerPage : Page
         }
     }
 
-    private void OnVideoViewInitialized(object? sender, LibVLCSharp.Platforms.Windows.InitializedEventArgs e)
+    private bool _videoEngineReady;
+    private bool _isPosterShowing;
+    private DispatcherTimer? _posterFailsafeTimer;
+    private Storyboard? _posterFadeStoryboard;
+
+    private void ShowVideoPoster(GameClip? clip)
     {
-        _ = ViewModel.AttachVideoViewAsync(PlayerVideoView, e.SwapChainOptions);
+        if (VideoPosterOverlay == null) return;
+        _posterFadeStoryboard?.Stop();
+        _posterFadeStoryboard = null;
+        VideoPosterImage.Source = clip?.Thumbnail;
+        VideoColdStartRing.Visibility = !_videoEngineReady ? Visibility.Visible : Visibility.Collapsed;
+        VideoColdStartRing.IsActive = !_videoEngineReady;
+        VideoPosterOverlay.Opacity = 1;
+        VideoPosterOverlay.Visibility = Visibility.Visible;
+        _isPosterShowing = true;
+        SchedulePosterDismiss(2400);
+    }
+
+    private void SchedulePosterDismiss(int delayMs)
+    {
+        _posterFailsafeTimer?.Stop();
+        _posterFailsafeTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(delayMs) };
+        _posterFailsafeTimer.Tick += (s, e) =>
+        {
+            if (s is DispatcherTimer t) t.Stop();
+            DismissVideoPoster();
+        };
+        _posterFailsafeTimer.Start();
+    }
+
+    private void DismissVideoPoster(bool immediate = false)
+    {
+        _posterFailsafeTimer?.Stop();
+        if (!_isPosterShowing || VideoPosterOverlay == null) return;
+        _isPosterShowing = false;
+        VideoColdStartRing.IsActive = false;
+        VideoColdStartRing.Visibility = Visibility.Collapsed;
+
+        _posterFadeStoryboard?.Stop();
+        _posterFadeStoryboard = null;
+        if (immediate || Helpers.Motion.IsReduced)
+        {
+            VideoPosterOverlay.Opacity = 0;
+            VideoPosterOverlay.Visibility = Visibility.Collapsed;
+            return;
+        }
+        var sb = new Storyboard();
+        sb.Children.Add(Helpers.Motion.Spline(VideoPosterOverlay, "Opacity", 0, 180, from: VideoPosterOverlay.Opacity, accelerate: true));
+        sb.Completed += (s, e) =>
+        {
+            if (!ReferenceEquals(_posterFadeStoryboard, sb)) return;
+            _posterFadeStoryboard = null;
+            sb.Stop();
+            if (!_isPosterShowing)
+            {
+                VideoPosterOverlay.Opacity = 0;
+                VideoPosterOverlay.Visibility = Visibility.Collapsed;
+            }
+        };
+        _posterFadeStoryboard = sb;
+        Helpers.Motion.BeginExact(sb);
+    }
+
+    private async void OnVideoViewInitialized(object? sender, LibVLCSharp.Platforms.Windows.InitializedEventArgs e)
+    {
+        await ViewModel.AttachVideoViewAsync(PlayerVideoView, e.SwapChainOptions);
+        _videoEngineReady = true;
         _videoGlass?.SetSwapChain(e.SwapChainOptions);
         HookVideoScaleChanges();
+        if (_isPosterShowing) SchedulePosterDismiss(180);
+    }
+
+    private void OnVideoViewportSizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        UpdateViewportCornerClip();
+    }
+
+    private void UpdateViewportCornerClip()
+    {
+        if (VideoViewportHost == null || VideoViewportHost.ActualWidth <= 0 || VideoViewportHost.ActualHeight <= 0) return;
+        try
+        {
+            var visual = Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.GetElementVisual(VideoViewportHost);
+            float radius = ViewModel.IsFullscreen ? 0f : 8f;
+            if (radius <= 0f)
+            {
+                visual.Clip = null;
+                return;
+            }
+            var compositor = visual.Compositor;
+            var geo = compositor.CreateRoundedRectangleGeometry();
+            geo.Size = new System.Numerics.Vector2((float)VideoViewportHost.ActualWidth, (float)VideoViewportHost.ActualHeight);
+            geo.CornerRadius = new System.Numerics.Vector2(radius, radius);
+            visual.Clip = compositor.CreateGeometricClip(geo);
+        }
+        catch { }
     }
 
     private bool _videoScaleHooked;
@@ -716,6 +844,7 @@ public sealed partial class PlayerPage : Page
             SnapshotButton,
             ShareBarButton,
             PlayerShareButton,
+            PlayerEditButton,
             SpeedButton,
             MomentsButton,
             TracksButton,
@@ -1032,8 +1161,11 @@ public sealed partial class PlayerPage : Page
             {
                 ActiveMomentBadgeTranslation.Y = ActiveBadgeLift(visible);
             }
+            BottomBarClearanceChanged?.Invoke(EffectiveBottomClearance, false);
             return;
         }
+
+        BottomBarClearanceChanged?.Invoke(EffectiveBottomClearance, true);
 
         var sb = new Storyboard();
         bool reduceMotion = IsReduceMotionEnabled();
@@ -1127,9 +1259,35 @@ public sealed partial class PlayerPage : Page
         Helpers.Motion.Begin(sb);
     }
 
+    private bool _isFullscreenLayout;
+
     public void SetFullscreenLayout(bool isFullscreen)
     {
+        _isFullscreenLayout = isFullscreen;
+        var radius = isFullscreen ? new CornerRadius(0) : new CornerRadius(8);
+        VideoViewportHost.Margin = isFullscreen ? new Thickness(0) : new Thickness(8);
+        VideoViewportHost.CornerRadius = radius;
+        TopHeaderBar.CornerRadius = new CornerRadius(0);
+        TopHeaderBar.BorderThickness = new Thickness(0, 0, 0, 1);
+        BottomControlBar.Margin = isFullscreen ? new Thickness(0) : new Thickness(8);
+        BottomControlBarChrome.CornerRadius = radius;
+        BottomControlBarChrome.BorderThickness = isFullscreen ? new Thickness(0, 1, 0, 0) : new Thickness(1);
+        PlaylistQueueSidebar.Margin = isFullscreen ? new Thickness(0, 48, 0, 0) : new Thickness(0, 56, 8, 8);
+        PlaylistQueueSidebar.CornerRadius = radius;
+        PlaylistQueueSidebar.BorderThickness = isFullscreen ? new Thickness(1, 0, 0, 0) : new Thickness(1);
+        SessionPanel.Margin = isFullscreen ? new Thickness(0, 48, 0, 0) : new Thickness(0, 56, 8, 8);
+        SessionPanel.CornerRadius = radius;
+        SessionPanel.BorderThickness = isFullscreen ? new Thickness(1, 0, 0, 0) : new Thickness(1);
+        SyncSidePanelLayout();
+        UpdateViewportCornerClip();
         RefreshVideoLayout();
+        BottomBarClearanceChanged?.Invoke(EffectiveBottomClearance, false);
+    }
+
+    public void SetVideoGlassSuspended(bool suspended)
+    {
+        if (_videoGlass == null) return;
+        _videoGlass.SetActive(_isActive && !suspended);
     }
 
     public void SyncControlsVisibility(bool forceCursor = false)
@@ -1162,7 +1320,7 @@ public sealed partial class PlayerPage : Page
     /// <summary>Fills the mark form for a new moment (not when editing or returning from the timeline).</summary>
     private void PrepareMarkForm()
     {
-        if (_activePickTarget == TimelinePickTarget.None && _editingBookmark == null)
+        if (!_keepMarkForm && _activePickTarget == TimelinePickTarget.None && _editingBookmark == null)
         {
             var loc = App.GetService<Services.ILocalizationService>();
             if (MarkMomentFlyoutTitle != null) MarkMomentFlyoutTitle.Text = loc?["Player_MarkMoment_Title"] ?? "Mark Moment";
@@ -1179,6 +1337,12 @@ public sealed partial class PlayerPage : Page
             if (MarkRangeStartTimeBox != null) MarkRangeStartTimeBox.Text = FormatTimestamp(_markStartTime);
             if (MarkRangeEndTimeBox != null) MarkRangeEndTimeBox.Text = FormatTimestamp(_markEndTime);
             if (MarkMomentLabelBox != null) MarkMomentLabelBox.Text = string.Empty;
+        }
+        else
+        {
+            if (MarkPointTimeBox != null) MarkPointTimeBox.Text = FormatTimestamp(_markStartTime);
+            if (MarkRangeStartTimeBox != null) MarkRangeStartTimeBox.Text = FormatTimestamp(_markStartTime);
+            if (MarkRangeEndTimeBox != null) MarkRangeEndTimeBox.Text = FormatTimestamp(_markEndTime);
         }
 
         if (MarkModeContainer != null)
@@ -1389,11 +1553,11 @@ public sealed partial class PlayerPage : Page
         {
             if (_isMarkRangeMode)
             {
-                await ViewModel.AddBookmarkWithDetailsAsync(label, _markEndTime, _selectedMarkColor);
+                await ViewModel.AddBookmarkWithDetailsAsync(label, _markEndTime, _selectedMarkColor, _markStartTime);
             }
             else
             {
-                await ViewModel.AddBookmarkWithDetailsAsync(label, null, _selectedMarkColor);
+                await ViewModel.AddBookmarkWithDetailsAsync(label, null, _selectedMarkColor, _markStartTime);
             }
         }
         _editingBookmark = null;
@@ -1875,8 +2039,7 @@ public sealed partial class PlayerPage : Page
 
             case VirtualKey.H:
                 // Hide the controls right away (move the mouse to bring them back)
-                _inactivityTimer.Stop();
-                ViewModel.IsControlsVisible = false;
+                HideAllControlsImmediately();
                 e.Handled = true;
                 break;
 
@@ -2031,20 +2194,18 @@ public sealed partial class PlayerPage : Page
     }
 
 
+    private readonly System.Collections.Generic.List<(Border Element, double StartFrac, double EndFrac, bool IsRange)> _timelineMarkers = new();
+
     private void RenderTimelineMarkers()
     {
         var canvas = TimelineMarkersCanvas;
         if (canvas == null) return;
         canvas.Children.Clear();
+        _timelineMarkers.Clear();
         if (ViewModel.CurrentClip == null || ViewModel.TotalTime <= TimeSpan.Zero) return;
-        double sliderWidth = TimelineSeekBar.ActualWidth;
-        if (sliderWidth <= 24) return;
-
-        const double trackPadding = 0.0;
-        double usableTrackWidth = sliderWidth - (trackPadding * 2.0);
-        if (usableTrackWidth <= 0) return;
 
         double totalSecs = ViewModel.TotalTime.TotalSeconds;
+        var borderBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(220, 0, 0, 0));
         foreach (var bm in ViewModel.Bookmarks)
         {
             var baseColor = ParseColor(bm.ColorHex);
@@ -2052,50 +2213,69 @@ public sealed partial class PlayerPage : Page
             {
                 double startFrac = Math.Clamp(bm.Timestamp.TotalSeconds / totalSecs, 0.0, 1.0);
                 double endFrac = Math.Clamp(bm.EndTimestamp.Value.TotalSeconds / totalSecs, 0.0, 1.0);
-                double startX = trackPadding + (startFrac * usableTrackWidth);
-                double endX = trackPadding + (endFrac * usableTrackWidth);
-                double rangeWidth = Math.Max(6.0, endX - startX);
-                if (startX + rangeWidth > sliderWidth - trackPadding)
-                {
-                    rangeWidth = Math.Max(6.0, (sliderWidth - trackPadding) - startX);
-                }
-
                 var rangePill = new Border
                 {
-                    Width = rangeWidth,
                     Height = 8,
                     CornerRadius = new CornerRadius(4),
                     Background = new SolidColorBrush(Windows.UI.Color.FromArgb(170, baseColor.R, baseColor.G, baseColor.B)),
-                    BorderBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(220, 0, 0, 0)),
+                    BorderBrush = borderBrush,
                     BorderThickness = new Thickness(1),
                     IsHitTestVisible = false
                 };
-
-                Canvas.SetLeft(rangePill, startX);
                 Canvas.SetTop(rangePill, 0);
                 canvas.Children.Add(rangePill);
+                _timelineMarkers.Add((rangePill, startFrac, endFrac, true));
             }
             else
             {
                 double fraction = Math.Clamp(bm.Timestamp.TotalSeconds / totalSecs, 0.0, 1.0);
-                double markerX = trackPadding + (fraction * usableTrackWidth) - 3.0;
-                double markerY = 0.0;
-
                 var marker = new Border
                 {
                     Width = 6,
                     Height = 8,
                     CornerRadius = new CornerRadius(4),
                     Background = new SolidColorBrush(baseColor),
-                    BorderBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(220, 0, 0, 0)),
+                    BorderBrush = borderBrush,
                     BorderThickness = new Thickness(1),
                     IsHitTestVisible = false
                 };
-
-                Canvas.SetLeft(marker, markerX);
-                Canvas.SetTop(marker, markerY);
+                Canvas.SetTop(marker, 0);
                 canvas.Children.Add(marker);
+                _timelineMarkers.Add((marker, fraction, fraction, false));
             }
         }
+
+        LayoutTimelineMarkers();
+    }
+
+    private void LayoutTimelineMarkers()
+    {
+        var canvas = TimelineMarkersCanvas;
+        if (canvas == null || _timelineMarkers.Count == 0) return;
+        double usableTrackWidth = canvas.ActualWidth;
+        if (usableTrackWidth <= 24) return;
+
+        foreach (var (el, startFrac, endFrac, isRange) in _timelineMarkers)
+        {
+            if (isRange)
+            {
+                double startX = Math.Min(startFrac * usableTrackWidth, usableTrackWidth - 6);
+                double endX = endFrac * usableTrackWidth;
+                el.Width = Math.Max(6, endX - startX);
+                Canvas.SetLeft(el, startX);
+            }
+            else
+            {
+                Canvas.SetLeft(el, startFrac * usableTrackWidth - 3);
+            }
+        }
+    }
+
+    internal void HideAllControlsImmediately()
+    {
+        _inactivityTimer.Stop();
+        if (ViewModel.IsSidebarOpen) ViewModel.IsSidebarOpen = false;
+        if (_isSessionPanelOpen) SetSessionPanelOpen(false);
+        ViewModel.IsControlsVisible = false;
     }
 }

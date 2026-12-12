@@ -7,100 +7,247 @@
 
     <Grid x:Name="RootGrid" Background="{ThemeResource ApplicationPageBackgroundThemeBrush}">
         <Grid.RowDefinitions>
-            <!-- Content Area -->
+            <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
-            <!-- Action Bar -->
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
-        <!-- Custom TitleBar drag region -->
-        <Border x:Name="AppTitleBar" 
-                Grid.RowSpan="2"
-                Height="36" 
-                VerticalAlignment="Top" 
-                HorizontalAlignment="Stretch" 
-                Background="Transparent" 
-                Margin="0,0,140,0" 
+        <!-- Custom TitleBar drag region (leaving right 92px for Minimize + Close buttons) -->
+        <Border x:Name="AppTitleBar"
+                Grid.RowSpan="3"
+                Height="34"
+                VerticalAlignment="Top"
+                HorizontalAlignment="Stretch"
+                Background="Transparent"
+                Margin="0,0,92,0"
                 Canvas.ZIndex="10" />
 
-        <!-- Main Body -->
-        <Grid Grid.Row="0" Margin="32,36,32,16">
+        <!-- Window Caption Controls (Minimize + Close only; no disabled Maximize button) -->
+        <StackPanel Grid.RowSpan="3"
+                    Orientation="Horizontal"
+                    HorizontalAlignment="Right"
+                    VerticalAlignment="Top"
+                    Canvas.ZIndex="20">
+            <Button x:Name="MinimizeCaptionButton"
+                    Click="OnMinimizeWindowClicked"
+                    Style="{ThemeResource SubtleButtonStyle}"
+                    Width="46"
+                    Height="32"
+                    Padding="0"
+                    CornerRadius="0"
+                    IsTabStop="False">
+                <FontIcon Glyph="&#xE921;" FontSize="10" />
+            </Button>
+            <Button x:Name="CloseCaptionButton"
+                    Click="OnCloseCaptionClicked"
+                    PointerEntered="OnCloseCaptionPointerEntered"
+                    PointerExited="OnCloseCaptionPointerExited"
+                    Style="{ThemeResource SubtleButtonStyle}"
+                    Width="46"
+                    Height="32"
+                    Padding="0"
+                    CornerRadius="0"
+                    IsTabStop="False">
+                <Button.Resources>
+                    <SolidColorBrush x:Key="SubtleFillColorSecondaryBrush" Color="#C42B1C" />
+                    <SolidColorBrush x:Key="SubtleFillColorTertiaryBrush" Color="#B22518" />
+                </Button.Resources>
+                <FontIcon x:Name="CloseCaptionIcon" Glyph="&#xE8BB;" FontSize="10" />
+            </Button>
+        </StackPanel>
 
-            <!-- Confirmation Panel (Step 1) -->
-            <StackPanel x:Name="ConfirmPanel" Spacing="16" VerticalAlignment="Center">
-                <Grid ColumnDefinitions="Auto,*" Margin="0,0,0,4">
-                    <Image Grid.Column="0" Source="ms-appx:///Assets/reeled.png" Width="44" Height="44" VerticalAlignment="Center" Margin="0,0,16,0" />
-                    <StackPanel Grid.Column="1" Spacing="4" VerticalAlignment="Center">
-                        <TextBlock x:Name="TitleText" Text="Uninstall Reeled" FontSize="18" FontWeight="SemiBold" TextWrapping="Wrap" />
-                        <TextBlock x:Name="SubtitleText" Text="Are you sure you want to remove Reeled from your computer?" FontSize="13" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
-                    </StackPanel>
-                </Grid>
+        <!-- Top Branding Header: Full Reeled Logo + Version (no 'v') + Theme Toggle -->
+        <Grid Grid.Row="0" Margin="28,32,24,10">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
 
-                <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" 
-                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" 
-                        BorderThickness="1" 
-                        CornerRadius="8" 
-                        Padding="16,12" 
-                        Margin="0,8,0,0">
-                    <CheckBox x:Name="WipeUserDataCheckBox" 
-                              Content="Remove application settings and clip metadata cache" 
-                              IsChecked="False" />
-                </Border>
+            <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                <Image Height="24" Stretch="Uniform" VerticalAlignment="Center" AutomationProperties.Name="Reeled">
+                    <Image.Source>
+                        <SvgImageSource x:Name="UninstallLogoSvg" UriSource="ms-appx:///Assets/light-banner.svg" RasterizePixelHeight="84" />
+                    </Image.Source>
+                </Image>
+                <TextBlock x:Name="UninstallVersionText"
+                           Text="2.2.0"
+                           FontSize="12"
+                           VerticalAlignment="Bottom"
+                           Margin="0,0,0,2"
+                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
             </StackPanel>
 
-            <!-- Progress Panel (Step 2) -->
-            <StackPanel x:Name="ProgressPanel" Visibility="Collapsed" Spacing="16" VerticalAlignment="Center">
-                <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Spacing="12">
-                    <ProgressRing IsActive="True" Width="24" Height="24" Foreground="{ThemeResource AccentFillColorDefaultBrush}" />
-                    <TextBlock x:Name="ProgressStatusText" Text="Removing files..." FontSize="13" VerticalAlignment="Center" TextWrapping="Wrap" />
-                </StackPanel>
-                <ProgressBar x:Name="UninstallProgressBar" Maximum="100" Value="0" Height="6" CornerRadius="3" Foreground="{ThemeResource AccentFillColorDefaultBrush}" Margin="24,0" />
-            </StackPanel>
-
-            <!-- Finished Panel (Step 3) -->
-            <StackPanel x:Name="FinishedPanel" Visibility="Collapsed" Spacing="16" VerticalAlignment="Center" HorizontalAlignment="Center">
-                <Border Width="48" Height="48" 
-                        Background="{ThemeResource LayerFillColorDefaultBrush}" 
-                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" 
-                        BorderThickness="1" 
-                        CornerRadius="24" 
-                        HorizontalAlignment="Center">
-                    <FontIcon Glyph="&#xE73E;" FontSize="20" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
-                </Border>
-                <StackPanel Spacing="4" HorizontalAlignment="Center" MaxWidth="520">
-                    <TextBlock x:Name="DoneTitleText" Text="Uninstallation Complete" FontSize="18" FontWeight="SemiBold" HorizontalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap" />
-                    <TextBlock x:Name="DoneSubtitleText" Text="Reeled has been successfully removed from your computer." FontSize="13" Foreground="{ThemeResource TextFillColorSecondaryBrush}" HorizontalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap" />
-                </StackPanel>
-            </StackPanel>
+            <Button x:Name="ThemeToggleButton"
+                    Grid.Column="1"
+                    Click="OnThemeToggleClicked"
+                    Style="{ThemeResource SubtleButtonStyle}"
+                    Width="32"
+                    Height="32"
+                    Padding="0"
+                    CornerRadius="6"
+                    VerticalAlignment="Center"
+                    IsTabStop="False"
+                    AllowFocusOnInteraction="False">
+                <FontIcon x:Name="ThemeIcon" Glyph="&#xE708;" FontSize="14" />
+            </Button>
         </Grid>
 
-        <!-- Bottom Action Bar -->
-        <Border Grid.Row="1" 
-                BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}" 
-                BorderThickness="0,1,0,0" 
-                Padding="32,14">
-            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="10">
-                <Button x:Name="UninstallButton" 
-                        Content="Uninstall" 
-                        Click="OnUninstallClicked" 
-                        Style="{ThemeResource AccentButtonStyle}" 
-                        MinWidth="100" 
-                        Padding="16,6" 
-                        CornerRadius="6" />
-                <Button x:Name="CancelButton" 
-                        Content="Cancel" 
-                        Click="OnCancelClicked" 
-                        MinWidth="100" 
-                        Padding="16,6" 
-                        CornerRadius="6" />
-                <Button x:Name="CloseButton" 
-                        Content="Close" 
-                        Click="OnCloseClicked" 
-                        Visibility="Collapsed" 
-                        MinWidth="100" 
-                        Padding="16,6" 
-                        CornerRadius="6" />
+        <!-- Main Body with smooth step transition -->
+        <Grid x:Name="BodyContainer" Grid.Row="1" Margin="28,8,28,16">
+            <Grid.RenderTransform>
+                <TranslateTransform x:Name="BodyTransform" Y="0" />
+            </Grid.RenderTransform>
+
+            <!-- Step 1: Confirmation -->
+            <StackPanel x:Name="ConfirmPanel" Spacing="14" VerticalAlignment="Center">
+                <StackPanel Spacing="5">
+                    <TextBlock x:Name="TitleText" Text="Uninstall Reeled" FontSize="24" FontWeight="SemiBold" TextWrapping="Wrap" />
+                    <TextBlock x:Name="SubtitleText" Text="Remove Reeled and its Windows shortcuts from your computer." FontSize="14.5" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
+                </StackPanel>
+
+                <!-- Installed Path Summary Card -->
+                <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                        BorderThickness="1"
+                        CornerRadius="8"
+                        Padding="14,11">
+                    <Grid ColumnSpacing="12">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <FontIcon Glyph="&#xE8B7;" FontSize="17" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" VerticalAlignment="Center" />
+                        <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                            <TextBlock x:Name="LocationLabelText" Text="Installed location" FontSize="12.5" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                            <TextBlock x:Name="LocationPathText" FontSize="14" TextTrimming="CharacterEllipsis" Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
+                        </StackPanel>
+                    </Grid>
+                </Border>
+
+                <!-- Optional Settings & Cache Removal Card -->
+                <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                        BorderThickness="1"
+                        CornerRadius="8"
+                        Padding="14,11">
+                    <StackPanel Spacing="2">
+                        <CheckBox x:Name="WipeUserDataCheckBox"
+                                  Content="Remove app settings, bookmarks, and thumbnail cache"
+                                  FontSize="14"
+                                  MinHeight="0"
+                                  Padding="8,0,0,0"
+                                  VerticalContentAlignment="Center"
+                                  IsChecked="False" />
+                        <TextBlock x:Name="WipeUserDataHintText"
+                                   Text="Your actual video clips and recording folders are never deleted."
+                                   FontSize="13"
+                                   Margin="28,0,0,0"
+                                   TextWrapping="Wrap"
+                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                    </StackPanel>
+                </Border>
             </StackPanel>
+
+            <!-- Step 2: Progress -->
+            <Border x:Name="ProgressPanel"
+                    Visibility="Collapsed"
+                    VerticalAlignment="Center"
+                    Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                    BorderThickness="1"
+                    CornerRadius="8"
+                    Padding="22,20">
+                <StackPanel Spacing="14">
+                    <Grid ColumnSpacing="12">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <ProgressRing x:Name="UninstallProgressRing" IsActive="False" Width="22" Height="22" Foreground="{ThemeResource AccentFillColorDefaultBrush}" VerticalAlignment="Center" />
+                        <TextBlock x:Name="ProgressStatusText" Grid.Column="1" Text="Removing files…" FontSize="14.5" VerticalAlignment="Center" TextWrapping="Wrap" />
+                        <TextBlock x:Name="ProgressPercentText" Grid.Column="2" Text="0%" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                    </Grid>
+                    <ProgressBar x:Name="UninstallProgressBar" Maximum="100" Value="0" Height="6" CornerRadius="3" Foreground="{ThemeResource AccentFillColorDefaultBrush}" />
+                </StackPanel>
+            </Border>
+
+            <!-- Step 3: Finished (borderless, matching installer) -->
+            <Grid x:Name="FinishedPanel"
+                  Visibility="Collapsed"
+                  VerticalAlignment="Center">
+                <StackPanel Spacing="16" HorizontalAlignment="Center">
+                    <Grid Width="52" Height="52" HorizontalAlignment="Center" RenderTransformOrigin="0.5,0.5">
+                        <Grid.RenderTransform>
+                            <ScaleTransform x:Name="FinishedBadgeScale" ScaleX="1" ScaleY="1" />
+                        </Grid.RenderTransform>
+                        <Ellipse Width="52" Height="52" Fill="{ThemeResource AccentFillColorDefaultBrush}" Opacity="0.14" />
+                        <Ellipse Width="28" Height="28" Fill="{ThemeResource AccentFillColorDefaultBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        <Canvas Width="28" Height="28" HorizontalAlignment="Center" VerticalAlignment="Center">
+                            <Path Data="M 8.5,14.2 L 12.2,17.9 L 19.5,10.4"
+                                  Stroke="{ThemeResource TextOnAccentFillColorPrimaryBrush}"
+                                  StrokeThickness="2.2"
+                                  StrokeStartLineCap="Round"
+                                  StrokeEndLineCap="Round"
+                                  StrokeLineJoin="Round" />
+                        </Canvas>
+                    </Grid>
+                    <StackPanel Spacing="5" HorizontalAlignment="Center" MaxWidth="460">
+                        <TextBlock x:Name="DoneTitleText" Text="Uninstallation Complete" FontSize="20" FontWeight="SemiBold" HorizontalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap" />
+                        <TextBlock x:Name="DoneSubtitleText" Text="Reeled has been removed from your computer." FontSize="14" Foreground="{ThemeResource TextFillColorSecondaryBrush}" HorizontalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap" />
+                    </StackPanel>
+                </StackPanel>
+            </Grid>
+        </Grid>
+
+        <!-- Bottom Action Bar with Author Logo on Left -->
+        <Border Grid.Row="2"
+                BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}"
+                BorderThickness="0,1,0,0"
+                Padding="28,14">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+
+                <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                    <TextBlock x:Name="FooterByText"
+                               Text="by"
+                               FontSize="11.5"
+                               VerticalAlignment="Center"
+                               Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
+                    <Image Height="17" Stretch="Uniform" VerticalAlignment="Center" Opacity="0.88" AutomationProperties.Name="k25jura">
+                        <Image.Source>
+                            <BitmapImage x:Name="UninstallAuthorLogoImage" UriSource="ms-appx:///Assets/author-light.png" />
+                        </Image.Source>
+                    </Image>
+                </StackPanel>
+
+                <StackPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right" Spacing="10">
+                    <Button x:Name="UninstallButton"
+                            Content="Uninstall"
+                            Click="OnUninstallClicked"
+                            Style="{ThemeResource AccentButtonStyle}"
+                            MinWidth="100"
+                            Padding="16,6"
+                            CornerRadius="6" />
+                    <Button x:Name="CancelButton"
+                            Content="Cancel"
+                            Click="OnCancelClicked"
+                            MinWidth="96"
+                            Padding="16,6"
+                            CornerRadius="6" />
+                    <Button x:Name="CloseButton"
+                            Content="Close"
+                            Click="OnCloseClicked"
+                            Style="{ThemeResource AccentButtonStyle}"
+                            Visibility="Collapsed"
+                            MinWidth="100"
+                            Padding="16,6"
+                            CornerRadius="6" />
+                </StackPanel>
+            </Grid>
         </Border>
     </Grid>
 </Window>

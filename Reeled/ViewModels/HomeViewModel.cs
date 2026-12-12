@@ -193,7 +193,7 @@ public partial class HomeViewModel : ObservableObject
         NavigationSection.Home => AllClips.Count > 0 ? _localizationService["Breadcrumb_AllWatchFolders"] : string.Empty,
         NavigationSection.Favorites => FavoritesCount > 0 ? string.Format(_localizationService["Breadcrumb_FavoriteClips"], FavoritesCount) : string.Empty,
         NavigationSection.SavedMoments => SavedMomentsCount > 0 ? string.Format(_localizationService["Breadcrumb_ClipsWithMoments"], SavedMomentsCount) : string.Empty,
-        NavigationSection.Shared => SharedCount > 0 ? string.Format(_localizationService["Breadcrumb_SharedClips"], SharedCount) : string.Empty,
+        NavigationSection.Shared => string.Empty,
         NavigationSection.Folder => SelectedDirectory?.FullPath ?? string.Empty,
         _ => string.Empty
     };
@@ -324,25 +324,29 @@ public partial class HomeViewModel : ObservableObject
         }
     }
 
+    private long _cachedClipsTotalBytes;
+    private DispatcherQueueTimer? _searchDebounceTimer;
+
+    private long ClipsTotalBytes => _cachedClipsTotalBytes;
+
     /// <summary>Library size as a scaled integer for the rolling counter (see the Decimals/Unit pair).</summary>
     public int TotalStorageScaled
     {
         get
         {
-            long total = Clips.Sum(c => c.FileSizeBytes);
-            double mb = total / (1024.0 * 1024.0);
+            double mb = ClipsTotalBytes / (1024.0 * 1024.0);
             return mb < 1024 ? (int)Math.Round(mb * 10) : (int)Math.Round(mb / 1024.0 * 100);
         }
     }
 
-    public int TotalStorageDecimals => Clips.Sum(c => c.FileSizeBytes) / (1024.0 * 1024.0) < 1024 ? 1 : 2;
+    public int TotalStorageDecimals => ClipsTotalBytes / (1024.0 * 1024.0) < 1024 ? 1 : 2;
 
     public string TotalStorageUnit
     {
         get
         {
             var loc = _localizationService ?? App.GetService<ILocalizationService>();
-            bool gb = Clips.Sum(c => c.FileSizeBytes) / (1024.0 * 1024.0) >= 1024;
+            bool gb = ClipsTotalBytes / (1024.0 * 1024.0) >= 1024;
             return gb ? (loc?["Unit_GB"] ?? "GB") : (loc?["Unit_MB"] ?? "MB");
         }
     }
@@ -353,12 +357,11 @@ public partial class HomeViewModel : ObservableObject
         {
             var loc = _localizationService ?? App.GetService<ILocalizationService>();
             string bUnit = loc?["Unit_Byte"] ?? "B";
-            string kbUnit = loc?["Unit_KB"] ?? "KB";
             string mbUnit = loc?["Unit_MB"] ?? "MB";
             string gbUnit = loc?["Unit_GB"] ?? "GB";
             var culture = loc?.CurrentCulture ?? System.Globalization.CultureInfo.InvariantCulture;
 
-            long total = Clips.Sum(c => c.FileSizeBytes);
+            long total = ClipsTotalBytes;
             if (total < 1024) return string.Format(culture, "{0} {1}", total, bUnit);
             double mb = total / (1024.0 * 1024.0);
             if (mb < 1024) return string.Format(culture, "{0:F1} {1}", mb, mbUnit);
@@ -596,13 +599,37 @@ public partial class HomeViewModel : ObservableObject
                 }
             }
 
-            var list = new List<GameClip>();
+            Dictionary<string, int>? shareCounts = null;
+            if (settings.SharedLinks is { Count: > 0 } shares)
+            {
+                shareCounts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+                foreach (var r in shares)
+                {
+                    if (!string.IsNullOrEmpty(r.ClipPath))
+                        shareCounts[r.ClipPath] = shareCounts.GetValueOrDefault(r.ClipPath) + 1;
+                }
+            }
+
+            var list = new List<GameClip>(allClipsList.Count);
             var seenPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var folderClipCounts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
             foreach (var clip in allClipsList)
             {
                 if (!seenPaths.Add(clip.FilePath)) continue;
-                ApplyPersistedState(clip, settings);
+                ApplyPersistedState(clip, settings, shareCounts);
                 list.Add(clip);
+
+                // Accumulate subtree clip counts in O(depth) per clip instead of O(folders * clips)
+                string? dir = clip.DirectoryPath;
+                while (!string.IsNullOrEmpty(dir))
+                {
+                    string normalized = dir.TrimEnd('\\', '/');
+                    if (normalized.Length == 0) normalized = dir;
+                    folderClipCounts[normalized] = folderClipCounts.GetValueOrDefault(normalized) + 1;
+                    string? parent = Path.GetDirectoryName(normalized);
+                    if (string.IsNullOrEmpty(parent) || string.Equals(parent, normalized, StringComparison.OrdinalIgnoreCase)) break;
+                    dir = parent;
+                }
             }
 
             void UpdateNodeClipCounts(DirectoryNode node)
@@ -612,7 +639,9 @@ public partial class HomeViewModel : ObservableObject
                     UpdateNodeClipCounts(sub);
                 }
 
-                node.ClipCount = list.Count(c => PathUtil.IsUnder(c.FilePath, node.FullPath));
+                string normalized = node.FullPath.TrimEnd('\\', '/');
+                if (normalized.Length == 0) normalized = node.FullPath;
+                node.ClipCount = folderClipCounts.GetValueOrDefault(normalized);
             }
 
             foreach (var tree in trees)
@@ -730,6 +759,10 @@ public partial class HomeViewModel : ObservableObject
 
     private void UpdateCounts()
     {
+        long totalBytes = 0;
+        for (int i = 0; i < Clips.Count; i++) totalBytes += Clips[i].FileSizeBytes;
+        _cachedClipsTotalBytes = totalBytes;
+
         OnPropertyChanged(nameof(AllClipsCount));
         OnPropertyChanged(nameof(FavoritesCount));
         OnPropertyChanged(nameof(SavedMomentsCount));
@@ -959,7 +992,7 @@ public partial class HomeViewModel : ObservableObject
     private GameClip? FindClip(string path) =>
         AllClips.FirstOrDefault(c => string.Equals(c.FilePath, path, StringComparison.OrdinalIgnoreCase));
 
-    private static void ApplyPersistedState(GameClip clip, AppSettings settings)
+    private static void ApplyPersistedState(GameClip clip, AppSettings settings, Dictionary<string, int>? shareCounts = null)
     {
         ApplyPersistedTags(clip, settings);
         if (settings.Favorites.Contains(clip.FilePath))
@@ -980,7 +1013,11 @@ public partial class HomeViewModel : ObservableObject
             clip.CustomTitle = customTitle;
         }
 
-        if (settings.SharedLinks is { Count: > 0 } shares)
+        if (shareCounts != null)
+        {
+            clip.ShareCount = shareCounts.GetValueOrDefault(clip.FilePath);
+        }
+        else if (settings.SharedLinks is { Count: > 0 } shares)
         {
             clip.ShareCount = shares.Count(r => string.Equals(r.ClipPath, clip.FilePath, StringComparison.OrdinalIgnoreCase));
         }
@@ -1248,8 +1285,25 @@ public partial class HomeViewModel : ObservableObject
 
     partial void OnSearchQueryChanged(string value)
     {
-        if (!_suppressFilter) ApplyFilterAndSort();
         QueueTabSync();
+        if (_suppressFilter) return;
+
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            _searchDebounceTimer?.Stop();
+            ApplyFilterAndSort();
+            return;
+        }
+
+        if (_searchDebounceTimer == null)
+        {
+            _searchDebounceTimer = _dispatcherQueue.CreateTimer();
+            _searchDebounceTimer.Interval = TimeSpan.FromMilliseconds(120);
+            _searchDebounceTimer.IsRepeating = false;
+            _searchDebounceTimer.Tick += (_, _) => ApplyFilterAndSort();
+        }
+        _searchDebounceTimer.Stop();
+        _searchDebounceTimer.Start();
     }
 
     partial void OnSortIndexChanged(int value)
@@ -1263,6 +1317,7 @@ public partial class HomeViewModel : ObservableObject
 
     private void ApplyFilterAndSort()
     {
+        _searchDebounceTimer?.Stop();
         IEnumerable<GameClip> query = Clips;
 
         if (!string.IsNullOrWhiteSpace(SearchQuery))

@@ -84,6 +84,15 @@ public class AppSettings
     /// <summary>0 newest, 1 oldest, 2 A-Z, 3 Z-A, 4 longest, 5 largest, 6 shortest, 7 smallest.</summary>
     public int SortIndex { get; set; } = 0;
     public bool ReduceMotion { get; set; } = false;
+    public double EditorTimelineHeight { get; set; } = 250;
+    public int EditorPreviewDivisor { get; set; } = 1;
+    public bool EditorTimelineSnap { get; set; } = true;
+    /// <summary>0 = MP4 (H.264), 1 = WebM (VP9).</summary>
+    public int EditorDefaultFormat { get; set; } = 0;
+    public bool EditorPreferHardwareEncoder { get; set; } = true;
+    public int EditorDefaultAudioBitrateKbps { get; set; } = 160;
+    public bool EditorExportBesideSource { get; set; } = false;
+    public List<string> RecentEditorProjects { get; set; } = new();
     public DateTime? LastUpdateCheckUtc { get; set; }
     /// <summary>Download updates in the background; they install when Reeled closes.</summary>
     public bool AutoDownloadUpdates { get; set; } = true;

@@ -25,6 +25,16 @@ public sealed partial class PlayerPage
 
     private double BarClearance => _barHeight + BarGap;
 
+    /// <summary>
+    /// Total clearance from the bottom edge of the window to sit cleanly above the player bar
+    /// (tracks single-row Compact vs two-row Classic height, windowed margin, and controls visibility).
+    /// </summary>
+    public double EffectiveBottomClearance =>
+        _areControlsShowing ? (_barHeight + (_isFullscreenLayout ? 0 : 8) + 12) : 20;
+
+    /// <summary>Raised whenever the player bottom bar height, fullscreen margin, or visibility changes.</summary>
+    public event Action<double, bool>? BottomBarClearanceChanged;
+
     /// <summary>How far the current-moment pill rides up from its resting spot while the bar is showing.</summary>
     private double ActiveBadgeLift(bool controlsVisible) =>
         controlsVisible ? -Math.Max(0, BarClearance - ActiveMomentBaseMargin) : 0;
@@ -58,6 +68,8 @@ public sealed partial class PlayerPage
         {
             OsdContent.Margin = new Thickness(0, 0, 0, clearance + 16);
         }
+
+        BottomBarClearanceChanged?.Invoke(EffectiveBottomClearance, animate);
 
         _barAnchorStoryboard?.Stop();
         _barAnchorStoryboard = null;

@@ -8,6 +8,8 @@ namespace Reeled.Views;
 public sealed partial class SettingsPage
 {
     private bool _iconSourcesOpen;
+    private bool _iconSourcesLoaded;
+    private int _iconSourcesLoadVersion;
 
     private void OnIconSourcesToggleClick(object sender, RoutedEventArgs e)
     {
@@ -21,16 +23,21 @@ public sealed partial class SettingsPage
         Helpers.Motion.BeginExact(sb);
     }
 
-    /// <summary>Shows the stored keys (as dots for the secrets).</summary>
-    private void LoadIconSources()
+    /// <summary>Loads stored keys off the UI thread so DPAPI RPC never stalls opening Settings.</summary>
+    private async void LoadIconSources()
     {
-        var (key, clientId, clientSecret) = ViewModel.GetIconSources();
-        SgdbKeyBox.Password = key;
-        IgdbIdBox.Text = clientId;
-        IgdbSecretBox.Password = clientSecret;
+        _iconSourcesLoaded = false;
+        int version = ++_iconSourcesLoadVersion;
         // Keys go back to dots every time the page is opened
         SetKeyRevealed(SgdbKeyReveal, SgdbKeyBox, false);
         SetKeyRevealed(IgdbSecretReveal, IgdbSecretBox, false);
+
+        var (key, clientId, clientSecret) = await System.Threading.Tasks.Task.Run(() => ViewModel.GetIconSources());
+        if (version != _iconSourcesLoadVersion || SgdbKeyBox == null) return;
+        SgdbKeyBox.Password = key;
+        IgdbIdBox.Text = clientId;
+        IgdbSecretBox.Password = clientSecret;
+        _iconSourcesLoaded = true;
     }
 
     /// <summary>
@@ -62,7 +69,7 @@ public sealed partial class SettingsPage
     /// <summary>Saves the keys when they changed; the stored ones are encrypted.</summary>
     private void CommitIconSources()
     {
-        if (SgdbKeyBox == null) return;
+        if (SgdbKeyBox == null || !_iconSourcesLoaded) return;
         ViewModel.SetIconSources(SgdbKeyBox.Password, IgdbIdBox.Text, IgdbSecretBox.Password);
     }
 

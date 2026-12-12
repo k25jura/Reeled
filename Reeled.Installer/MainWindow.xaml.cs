@@ -1,6 +1,7 @@
 using System;
 using System.Diagnostics;
 using System.IO;
+using System.Linq;
 using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
@@ -8,6 +9,7 @@ using Microsoft.UI;
 using Microsoft.UI.Text;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Animation;
@@ -18,6 +20,9 @@ namespace Reeled.Installer;
 
 public sealed partial class MainWindow : Window
 {
+    private const int WindowWidthDip = 820;
+    private const int WindowHeightDip = 520;
+
     private enum WizardStep { Welcome = 1, Options = 2, Installing = 3, Finished = 4 }
     private WizardStep _currentStep = WizardStep.Welcome;
 
@@ -27,6 +32,9 @@ public sealed partial class MainWindow : Window
 
     private AppWindow? _appWindow;
     private ElementTheme _currentTheme = ElementTheme.Default;
+    private bool _isInitializing = true;
+    private int _diskSpaceVersion;
+    private string? _resolvedInstallDir;
 
     // Sliding indicator state
     private double _currentIndicatorY = 0;
@@ -34,19 +42,27 @@ public sealed partial class MainWindow : Window
     private bool _isIndicatorVisible = false;
     private Storyboard? _indicatorStoryboard;
 
+    [DllImport("user32.dll")]
+    private static extern uint GetDpiForWindow(IntPtr hWnd);
+
     public MainWindow()
     {
         InitializeComponent();
-        BannerVersionText.Text = $"v{Services.SystemIntegrationService.AppVersion}";
+        // Version without "v" prefix as requested
+        BannerVersionText.Text = Services.SystemIntegrationService.AppVersion;
 
         ConfigureWindow();
         InitializeLocalization();
         UpdateStepView(animate: false);
+        _isInitializing = false;
 
+        RootGrid.ActualThemeChanged += (s, e) => UpdateThemeChrome();
         RootGrid.Loaded += (s, e) =>
         {
-            UpdateTitleBarTheme(_currentTheme);
+            UpdateThemeChrome();
             AnimateIndicatorTo(GetStepRow(_currentStep), false);
+            _ = UpdateDiskSpaceAsync();
+            NextButton.Focus(FocusState.Programmatic);
         };
     }
 
@@ -62,8 +78,26 @@ public sealed partial class MainWindow : Window
         if (_appWindow != null)
         {
             _appWindow.Title = _loc["Installer_Title"];
-            _appWindow.Resize(new SizeInt32(800, 560));
-            CenterWindowOnScreen(800, 560);
+
+            uint dpi = GetDpiForWindow(hwnd);
+            double scale = (dpi > 0 ? dpi : 96) / 96.0;
+            int widthPx = (int)Math.Round(WindowWidthDip * scale);
+            int heightPx = (int)Math.Round(WindowHeightDip * scale);
+
+            var displayArea = DisplayArea.GetFromWindowId(_appWindow.Id, DisplayAreaFallback.Nearest);
+            if (displayArea != null)
+            {
+                var work = displayArea.WorkArea;
+                widthPx = Math.Min(widthPx, work.Width);
+                heightPx = Math.Min(heightPx, work.Height);
+                int x = work.X + Math.Max(0, (work.Width - widthPx) / 2);
+                int y = work.Y + Math.Max(0, (work.Height - heightPx) / 2);
+                _appWindow.MoveAndResize(new RectInt32(x, y, widthPx, heightPx));
+            }
+            else
+            {
+                _appWindow.Resize(new SizeInt32(widthPx, heightPx));
+            }
 
             string iconPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Assets", "AppIcon.ico");
             if (File.Exists(iconPath))
@@ -77,51 +111,49 @@ public sealed partial class MainWindow : Window
                 presenter.IsMaximizable = false;
             }
 
-            UpdateTitleBarTheme(_currentTheme);
-        }
-
-        try
-        {
-            SystemBackdrop = new MicaBackdrop();
-        }
-        catch { }
-
-        // Default path
-        InstallPathTextBox.Text = _installService.DefaultInstallDirectory;
-        UpdateDiskSpace();
-    }
-
-    private void CenterWindowOnScreen(int width, int height)
-    {
-        if (_appWindow == null) return;
-
-        try
-        {
-            var displayArea = DisplayArea.GetFromWindowId(_appWindow.Id, DisplayAreaFallback.Nearest);
-            if (displayArea != null)
+            if (AppWindowTitleBar.IsCustomizationSupported() && _appWindow.TitleBar != null)
             {
-                var workArea = displayArea.WorkArea;
-                int x = workArea.X + Math.Max(0, (workArea.Width - width) / 2);
-                int y = workArea.Y + Math.Max(0, (workArea.Height - height) / 2);
-                _appWindow.Move(new PointInt32(x, y));
+                // Hide OS caption buttons so the disabled Maximize box isn't shown; custom Minimize + Close handle it
+                _appWindow.TitleBar.PreferredHeightOption = TitleBarHeightOption.Collapsed;
             }
         }
-        catch { }
+
+        InstallPathTextBox.Text = _installService.DefaultInstallDirectory;
+        UpdateResetPathVisibility();
+    }
+
+    private ElementTheme EffectiveTheme =>
+        _currentTheme == ElementTheme.Default ? RootGrid.ActualTheme : _currentTheme;
+
+    private void UpdateThemeChrome()
+    {
+        var theme = EffectiveTheme;
+        bool isLight = theme == ElementTheme.Light;
+
+        // Swap banner and author logos for current theme
+        var bannerUri = new Uri(isLight ? "ms-appx:///Assets/dark-banner.svg" : "ms-appx:///Assets/light-banner.svg");
+        if (BannerLogoSvg != null && BannerLogoSvg.UriSource != bannerUri)
+            BannerLogoSvg.UriSource = bannerUri;
+
+        var authorUri = new Uri(isLight ? "ms-appx:///Assets/author-dark.png" : "ms-appx:///Assets/author-light.png");
+        if (AuthorLogoImage != null && AuthorLogoImage.UriSource != authorUri)
+            AuthorLogoImage.UriSource = authorUri;
+
+        if (ThemeIcon != null)
+            ThemeIcon.Glyph = isLight ? "\uE706" : "\uE708";
+
+        UpdateTitleBarTheme(theme);
     }
 
     private void UpdateTitleBarTheme(ElementTheme actualTheme)
     {
-        if (Microsoft.UI.Windowing.AppWindowTitleBar.IsCustomizationSupported() && _appWindow?.TitleBar != null)
+        if (AppWindowTitleBar.IsCustomizationSupported() && _appWindow?.TitleBar != null)
         {
             var titleBar = _appWindow.TitleBar;
             titleBar.ButtonBackgroundColor = Windows.UI.Color.FromArgb(0, 0, 0, 0);
             titleBar.ButtonInactiveBackgroundColor = Windows.UI.Color.FromArgb(0, 0, 0, 0);
 
-            var themeToUse = actualTheme == ElementTheme.Default
-                ? RootGrid.ActualTheme
-                : actualTheme;
-
-            if (themeToUse == ElementTheme.Dark)
+            if (actualTheme == ElementTheme.Dark)
             {
                 titleBar.ButtonForegroundColor = Windows.UI.Color.FromArgb(255, 255, 255, 255);
                 titleBar.ButtonHoverForegroundColor = Windows.UI.Color.FromArgb(255, 255, 255, 255);
@@ -146,17 +178,27 @@ public sealed partial class MainWindow : Window
     {
         _loc.LanguageChanged += ApplyLocalization;
 
-        for (int i = 0; i < LanguageComboBox.Items.Count; i++)
+        LanguageComboBox.ItemsSource = _loc.SupportedLanguages.Select(l => l.NativeName).ToArray();
+        int idx = 0;
+        for (int i = 0; i < _loc.SupportedLanguages.Count; i++)
         {
-            if (LanguageComboBox.Items[i] is ComboBoxItem item &&
-                string.Equals(item.Tag?.ToString(), _loc.CurrentLanguage, StringComparison.OrdinalIgnoreCase))
+            if (string.Equals(_loc.SupportedLanguages[i].Code, _loc.CurrentLanguage, StringComparison.OrdinalIgnoreCase))
             {
-                LanguageComboBox.SelectedIndex = i;
+                idx = i;
                 break;
             }
         }
-
+        LanguageComboBox.SelectedIndex = idx;
+        SyncLanguageTooltip();
         ApplyLocalization();
+    }
+
+    private void SyncLanguageTooltip()
+    {
+        if (LanguageComboBox.SelectedItem is string s && !string.IsNullOrEmpty(s))
+        {
+            ToolTipService.SetToolTip(LanguageComboBox, s);
+        }
     }
 
     private void ApplyLocalization()
@@ -171,23 +213,25 @@ public sealed partial class MainWindow : Window
         StepLabel2.Text = _loc["Installer_Step_Options"];
         StepLabel3.Text = _loc["Installer_Step_Installing"];
         StepLabel4.Text = _loc["Installer_Step_Finished"];
+        FooterByText.Text = _loc["Footer_By"];
+        ToolTipService.SetToolTip(ThemeToggleButton, _loc["Theme_Toggle"]);
+        AutomationProperties.SetName(ThemeToggleButton, _loc["Theme_Toggle"]);
 
         // Step 1
-        Feature1Title.Text = _loc["Welcome_Feature1_Title"];
-        Feature1Desc.Text = _loc["Welcome_Feature1_Desc"];
-        Feature2Title.Text = _loc["Welcome_Feature2_Title"];
-        Feature2Desc.Text = _loc["Welcome_Feature2_Desc"];
-        Feature3Title.Text = _loc["Welcome_Feature3_Title"];
-        Feature3Desc.Text = _loc["Welcome_Feature3_Desc"];
+        WelcomeIntroText.Text = _loc["Welcome_Intro"];
+        WelcomeHintText.Text = _loc["Welcome_Hint"];
         LanguageLabel.Text = _loc["Welcome_Language"];
 
         // Step 2
         DestinationFolderLabel.Text = _loc["Options_Destination"];
         BrowseButton.Content = _loc["Options_Browse"];
+        ToolTipService.SetToolTip(ResetPathButton, _loc["Options_ResetPath"]);
+        AutomationProperties.SetName(ResetPathButton, _loc["Options_ResetPath"]);
+        ShortcutsHeaderText.Text = _loc["Options_ShortcutsTitle"];
         DesktopShortcutCheckBox.Content = _loc["Options_Shortcut_Desktop"];
         StartMenuShortcutCheckBox.Content = _loc["Options_Shortcut_StartMenu"];
         VideoAssociationCheckBox.Content = _loc["Options_Association_Video"];
-        UpdateDiskSpace();
+        if (!_isInitializing) _ = UpdateDiskSpaceAsync();
 
         // Step 4
         FinishedTitleText.Text = _loc["Finished_Title"];
@@ -195,7 +239,7 @@ public sealed partial class MainWindow : Window
         LaunchAppCheckBox.Content = _loc["Finished_LaunchApp"];
 
         // Buttons
-        BackButton.Content = _loc["Btn_Back"];
+        BackButtonText.Text = _loc["Btn_Back"];
         CancelButton.Content = _loc["Btn_Cancel"];
 
         UpdateStepHeaders();
@@ -208,12 +252,16 @@ public sealed partial class MainWindow : Window
             case WizardStep.Welcome:
                 StepHeaderTitle.Text = _loc["Welcome_Title"];
                 StepHeaderSubtitle.Text = _loc["Welcome_Subtitle"];
-                NextButton.Content = _loc["Btn_Next"];
+                NextButtonText.Text = _loc["Btn_Next"];
+                NextButtonIcon.Glyph = "\uE76C";
+                NextButtonIcon.Visibility = Visibility.Visible;
                 break;
             case WizardStep.Options:
                 StepHeaderTitle.Text = _loc["Options_Title"];
                 StepHeaderSubtitle.Text = _loc["Options_Subtitle"];
-                NextButton.Content = _loc["Btn_Install"];
+                NextButtonText.Text = _loc["Btn_Install"];
+                NextButtonIcon.Glyph = "\uE896";
+                NextButtonIcon.Visibility = Visibility.Visible;
                 break;
             case WizardStep.Installing:
                 StepHeaderTitle.Text = _loc["Installing_Title"];
@@ -222,7 +270,9 @@ public sealed partial class MainWindow : Window
             case WizardStep.Finished:
                 StepHeaderTitle.Text = _loc["Finished_Title"];
                 StepHeaderSubtitle.Text = _loc["Finished_Subtitle"];
-                NextButton.Content = _loc["Btn_Finish"];
+                NextButtonText.Text = _loc["Btn_Finish"];
+                NextButtonIcon.Glyph = "\uE73E";
+                NextButtonIcon.Visibility = Visibility.Visible;
                 break;
         }
     }
@@ -255,12 +305,15 @@ public sealed partial class MainWindow : Window
 
         UpdateStepIndicators();
         UpdateStepHeaders();
-
         AnimateIndicatorTo(GetStepRow(_currentStep), animate);
 
         if (animate)
         {
             PlayEntranceAnimation();
+            if (_currentStep == WizardStep.Finished)
+            {
+                PlayFinishedBadgePop();
+            }
         }
     }
 
@@ -287,9 +340,7 @@ public sealed partial class MainWindow : Window
             }
 
             if (Math.Abs(_targetIndicatorY - targetY) < 1.0 && _isIndicatorVisible)
-            {
                 return;
-            }
 
             double fromY = _currentIndicatorY;
             _targetIndicatorY = targetY;
@@ -313,46 +364,29 @@ public sealed partial class MainWindow : Window
 
             double distance = Math.Abs(targetY - fromY);
             var moveSb = new Storyboard();
-            var appleEase = new QuarticEase { EasingMode = EasingMode.EaseOut };
+            var ease = new QuarticEase { EasingMode = EasingMode.EaseOut };
 
-            // 1. Vertical Glide Animation (Y translation) with fluid Apple curve
             var animTranslate = new DoubleAnimation
             {
                 From = fromY,
                 To = targetY,
-                Duration = TimeSpan.FromMilliseconds(240),
-                EasingFunction = appleEase
+                Duration = TimeSpan.FromMilliseconds(220),
+                EasingFunction = ease
             };
             moveSb.Children.Add(animTranslate);
             Storyboard.SetTarget(animTranslate, IndicatorTranslation);
             Storyboard.SetTargetProperty(animTranslate, "Y");
 
-            // 2. Fluid stretch during transit
             if (distance > 5.0 && IndicatorScale != null)
             {
                 double stretch = Math.Min(1.18, 1.0 + (distance / 400.0));
-                var animScaleKeyFrames = new DoubleAnimationUsingKeyFrames();
-                animScaleKeyFrames.KeyFrames.Add(new DiscreteDoubleKeyFrame
-                {
-                    Value = 1.0,
-                    KeyTime = KeyTime.FromTimeSpan(TimeSpan.Zero)
-                });
-                animScaleKeyFrames.KeyFrames.Add(new EasingDoubleKeyFrame
-                {
-                    Value = stretch,
-                    KeyTime = KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(80)),
-                    EasingFunction = appleEase
-                });
-                animScaleKeyFrames.KeyFrames.Add(new EasingDoubleKeyFrame
-                {
-                    Value = 1.0,
-                    KeyTime = KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(220)),
-                    EasingFunction = appleEase
-                });
-
-                moveSb.Children.Add(animScaleKeyFrames);
-                Storyboard.SetTarget(animScaleKeyFrames, IndicatorScale);
-                Storyboard.SetTargetProperty(animScaleKeyFrames, "ScaleY");
+                var animScale = new DoubleAnimationUsingKeyFrames();
+                animScale.KeyFrames.Add(new DiscreteDoubleKeyFrame { Value = 1.0, KeyTime = KeyTime.FromTimeSpan(TimeSpan.Zero) });
+                animScale.KeyFrames.Add(new EasingDoubleKeyFrame { Value = stretch, KeyTime = KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(75)), EasingFunction = ease });
+                animScale.KeyFrames.Add(new EasingDoubleKeyFrame { Value = 1.0, KeyTime = KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(200)), EasingFunction = ease });
+                moveSb.Children.Add(animScale);
+                Storyboard.SetTarget(animScale, IndicatorScale);
+                Storyboard.SetTargetProperty(animScale, "ScaleY");
             }
 
             moveSb.Completed += (s, e) =>
@@ -371,63 +405,93 @@ public sealed partial class MainWindow : Window
 
     private void PlayEntranceAnimation()
     {
-        var storyboard = new Storyboard();
+        var sb = new Storyboard();
 
         var opacityAnim = new DoubleAnimation
         {
             From = 0.0,
             To = 1.0,
-            Duration = new Duration(TimeSpan.FromMilliseconds(220)),
+            Duration = new Duration(TimeSpan.FromMilliseconds(180)),
             EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
         };
         Storyboard.SetTarget(opacityAnim, StepContentContainer);
         Storyboard.SetTargetProperty(opacityAnim, "Opacity");
-        storyboard.Children.Add(opacityAnim);
+        sb.Children.Add(opacityAnim);
 
         var slideAnim = new DoubleAnimation
         {
             From = 10.0,
             To = 0.0,
-            Duration = new Duration(TimeSpan.FromMilliseconds(240)),
+            Duration = new Duration(TimeSpan.FromMilliseconds(220)),
             EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
         };
         Storyboard.SetTarget(slideAnim, StepContentTransform);
         Storyboard.SetTargetProperty(slideAnim, "Y");
-        storyboard.Children.Add(slideAnim);
+        sb.Children.Add(slideAnim);
 
-        storyboard.Begin();
+        sb.Begin();
+    }
+
+    private void PlayFinishedBadgePop()
+    {
+        if (FinishedBadgeScale == null) return;
+        var sb = new Storyboard();
+        var ease = new BackEase { EasingMode = EasingMode.EaseOut, Amplitude = 0.35 };
+        var sx = new DoubleAnimation { From = 0.72, To = 1.0, Duration = TimeSpan.FromMilliseconds(320), EasingFunction = ease };
+        var sy = new DoubleAnimation { From = 0.72, To = 1.0, Duration = TimeSpan.FromMilliseconds(320), EasingFunction = ease };
+        Storyboard.SetTarget(sx, FinishedBadgeScale);
+        Storyboard.SetTargetProperty(sx, "ScaleX");
+        Storyboard.SetTarget(sy, FinishedBadgeScale);
+        Storyboard.SetTargetProperty(sy, "ScaleY");
+        sb.Children.Add(sx);
+        sb.Children.Add(sy);
+        sb.Begin();
     }
 
     private void UpdateStepIndicators()
     {
-        UpdateStepRow(StepIcon1, StepLabel1, WizardStep.Welcome, "\uE80F");
-        UpdateStepRow(StepIcon2, StepLabel2, WizardStep.Options, "\uE713");
-        UpdateStepRow(StepIcon3, StepLabel3, WizardStep.Installing, "\uE896");
-        UpdateStepRow(StepIcon4, StepLabel4, WizardStep.Finished, "\uE73E");
+        UpdateStepRow(StepIcon1, StepLabel1, WizardStep.Welcome, "\uE80F", "\uE80F");
+        UpdateStepRow(StepIcon2, StepLabel2, WizardStep.Options, "\uE713", "\uE713");
+        UpdateStepRow(StepIcon3, StepLabel3, WizardStep.Installing, "\uE896", "\uE896");
+        // Distinct Finished icon: outline circled check while upcoming, filled circled check when reached
+        UpdateStepRow(StepIcon4, StepLabel4, WizardStep.Finished, "\uE930", "\uEC61");
     }
 
-    private void UpdateStepRow(FontIcon icon, TextBlock label, WizardStep step, string defaultGlyph)
+    private void UpdateStepRow(FontIcon icon, TextBlock label, WizardStep step, string upcomingGlyph, string activeGlyph)
     {
         if (_currentStep == step)
         {
-            icon.Glyph = defaultGlyph;
+            icon.Glyph = activeGlyph;
             icon.Opacity = 1.0;
             label.Opacity = 1.0;
             label.FontWeight = FontWeights.SemiBold;
+            if (step == WizardStep.Finished &&
+                Application.Current.Resources.TryGetValue("AccentTextFillColorPrimaryBrush", out var accentObj) &&
+                accentObj is Brush accentBrush)
+            {
+                icon.Foreground = accentBrush;
+            }
+            else
+            {
+                icon.ClearValue(FontIcon.ForegroundProperty);
+            }
         }
         else if (_currentStep > step)
         {
-            icon.Glyph = "\uE73E"; // Completed checkmark
-            icon.Opacity = 0.7;
-            label.Opacity = 0.7;
+            // Completed previous steps use a subtle simple checkmark, visually distinct from Finished's badge
+            icon.Glyph = "\uE73E";
+            icon.Opacity = 0.6;
+            label.Opacity = 0.65;
             label.FontWeight = FontWeights.Normal;
+            icon.ClearValue(FontIcon.ForegroundProperty);
         }
         else
         {
-            icon.Glyph = defaultGlyph;
-            icon.Opacity = 0.55;
-            label.Opacity = 0.55;
+            icon.Glyph = upcomingGlyph;
+            icon.Opacity = 0.5;
+            label.Opacity = 0.5;
             label.FontWeight = FontWeights.Normal;
+            icon.ClearValue(FontIcon.ForegroundProperty);
         }
     }
 
@@ -461,8 +525,6 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private string? _resolvedInstallDir;
-
     private async void StartInstallation()
     {
         string dest = InstallPathTextBox.Text.Trim();
@@ -479,11 +541,22 @@ public sealed partial class MainWindow : Window
 
         _installCts = new CancellationTokenSource();
         InstallProgressRing.IsActive = true;
+        InstallProgressBar.Value = 0;
+        InstallPercentageText.Text = "0%";
+        InstallingStatusText.Text = _loc["Installing_Status_Preparing"];
+        InstallMetricsRow.Visibility = Visibility.Collapsed;
+        InstallMetricLeftText.Text = string.Empty;
+        InstallMetricRightText.Text = string.Empty;
+
         var progress = new Progress<InstallProgress>(p =>
         {
             InstallProgressBar.Value = p.Percentage;
             InstallPercentageText.Text = $"{(int)p.Percentage}%";
             InstallingStatusText.Text = p.StatusText;
+            bool hasMetrics = !string.IsNullOrEmpty(p.DetailLeft) || !string.IsNullOrEmpty(p.DetailRight);
+            InstallMetricsRow.Visibility = hasMetrics ? Visibility.Visible : Visibility.Collapsed;
+            InstallMetricLeftText.Text = p.DetailLeft ?? string.Empty;
+            InstallMetricRightText.Text = p.DetailRight ?? string.Empty;
         });
 
         try
@@ -492,7 +565,8 @@ public sealed partial class MainWindow : Window
             InstallProgressBar.Value = 100;
             InstallPercentageText.Text = "100%";
             InstallingStatusText.Text = _loc["Installing_Status_Finishing"];
-            await Task.Delay(400);
+            InstallMetricsRow.Visibility = Visibility.Collapsed;
+            await Task.Delay(320);
             _currentStep = WizardStep.Finished;
             UpdateStepView();
         }
@@ -535,6 +609,36 @@ public sealed partial class MainWindow : Window
         this.Close();
     }
 
+    private void OnMinimizeWindowClicked(object sender, RoutedEventArgs e)
+    {
+        if (_appWindow?.Presenter is OverlappedPresenter presenter)
+        {
+            presenter.Minimize();
+        }
+    }
+
+    private void OnCloseCaptionClicked(object sender, RoutedEventArgs e)
+    {
+        if (_currentStep == WizardStep.Finished)
+        {
+            this.Close();
+            return;
+        }
+        OnCancelClicked(sender, e);
+    }
+
+    private void OnCloseCaptionPointerEntered(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
+    {
+        CloseCaptionButton.Background = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 196, 43, 28));
+        CloseCaptionIcon.Foreground = new SolidColorBrush(Colors.White);
+    }
+
+    private void OnCloseCaptionPointerExited(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
+    {
+        CloseCaptionButton.ClearValue(Button.BackgroundProperty);
+        CloseCaptionIcon.ClearValue(FontIcon.ForegroundProperty);
+    }
+
     private async void OnCancelClicked(object sender, RoutedEventArgs e)
     {
         var dialog = new ContentDialog
@@ -544,6 +648,7 @@ public sealed partial class MainWindow : Window
             PrimaryButtonText = _loc["Dialog_Cancel_Yes"],
             CloseButtonText = _loc["Dialog_Cancel_No"],
             DefaultButton = ContentDialogButton.Close,
+            RequestedTheme = EffectiveTheme,
             XamlRoot = RootGrid.XamlRoot
         };
 
@@ -570,54 +675,63 @@ public sealed partial class MainWindow : Window
             if (folder != null)
             {
                 InstallPathTextBox.Text = Path.Combine(folder.Path, "Reeled");
-                UpdateDiskSpace();
             }
         }
-        catch
-        {
-            // Fallback
-        }
+        catch { }
+    }
+
+    private void OnResetPathClicked(object sender, RoutedEventArgs e)
+    {
+        InstallPathTextBox.Text = _installService.DefaultInstallDirectory;
+    }
+
+    private void UpdateResetPathVisibility()
+    {
+        if (ResetPathButton == null || InstallPathTextBox == null) return;
+        bool isDefault = string.Equals(
+            InstallPathTextBox.Text.Trim().TrimEnd('\\', '/'),
+            _installService.DefaultInstallDirectory.TrimEnd('\\', '/'),
+            StringComparison.OrdinalIgnoreCase);
+        ResetPathButton.Visibility = isDefault ? Visibility.Collapsed : Visibility.Visible;
     }
 
     private void OnInstallPathTextChanged(object sender, TextChangedEventArgs e)
     {
-        UpdateDiskSpace();
+        UpdateResetPathVisibility();
+        if (!_isInitializing) _ = UpdateDiskSpaceAsync();
     }
 
-    private void UpdateDiskSpace()
+    private async Task UpdateDiskSpaceAsync()
     {
         string path = InstallPathTextBox?.Text ?? string.Empty;
         if (string.IsNullOrWhiteSpace(path)) path = "C:\\";
 
-        long freeBytes = _installService.GetDriveFreeSpaceBytes(path);
-        double freeGb = freeBytes / (1024.0 * 1024.0 * 1024.0);
-
+        int version = ++_diskSpaceVersion;
         if (SpaceRequiredText != null)
             SpaceRequiredText.Text = _loc.Format("Options_SpaceRequired", 220);
 
-        if (SpaceAvailableText != null)
-            SpaceAvailableText.Text = _loc.Format("Options_SpaceAvailable", $"{freeGb:0.#}");
+        long freeBytes = await Task.Run(() => _installService.GetDriveFreeSpaceBytes(path));
+        if (version != _diskSpaceVersion || SpaceAvailableText == null) return;
+
+        double freeGb = freeBytes / (1024.0 * 1024.0 * 1024.0);
+        SpaceAvailableText.Text = _loc.Format("Options_SpaceAvailable", $"{freeGb:0.#}");
     }
 
     private void OnLanguageSelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (LanguageComboBox.SelectedItem is ComboBoxItem item && item.Tag is string langCode)
+        SyncLanguageTooltip();
+        if (_isInitializing) return;
+        int idx = LanguageComboBox.SelectedIndex;
+        if (idx >= 0 && idx < _loc.SupportedLanguages.Count)
         {
-            _loc.SetLanguage(langCode);
+            _loc.SetLanguage(_loc.SupportedLanguages[idx].Code);
         }
     }
 
     private void OnThemeToggleClicked(object sender, RoutedEventArgs e)
     {
-        _currentTheme = _currentTheme switch
-        {
-            ElementTheme.Dark => ElementTheme.Light,
-            ElementTheme.Light => ElementTheme.Dark,
-            _ => (RootGrid.ActualTheme == ElementTheme.Dark ? ElementTheme.Light : ElementTheme.Dark)
-        };
-
+        _currentTheme = EffectiveTheme == ElementTheme.Dark ? ElementTheme.Light : ElementTheme.Dark;
         RootGrid.RequestedTheme = _currentTheme;
-        ThemeIcon.Glyph = _currentTheme == ElementTheme.Dark ? "\uE708" : "\uE706";
-        UpdateTitleBarTheme(_currentTheme);
+        UpdateThemeChrome();
     }
 }

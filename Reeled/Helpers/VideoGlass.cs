@@ -39,8 +39,10 @@ public sealed class VideoGlass
         public required Backdrop.Surface Surface;
         public ContainerVisual? Container;
         public SpriteVisual? Sprite;
+        public CompositionSurfaceBrush? SurfaceBrush;
         public CompositionEffectBrush? Brush;
         public CompositionRoundedRectangleGeometry? ClipGeometry;
+        public CompositionGeometricClip? Clip;
         public EventHandler<object>? LayoutHandler;
         public System.Numerics.Vector2 LastSize;
         public System.Numerics.Vector2 LastOrigin;
@@ -52,7 +54,7 @@ public sealed class VideoGlass
     private CompositionEffectFactory? _factory;
     private VideoFrameMirror? _mirror;
     private Microsoft.UI.Dispatching.DispatcherQueueTimer? _frameTimer;
-    private bool _isActive = true;
+    private bool _isActive;
     private long _trackUntil;
     private bool _isTracking;
 
@@ -88,7 +90,15 @@ public sealed class VideoGlass
             Margin = new Thickness(-pad.Left, -pad.Top, -pad.Right, -pad.Bottom),
             IsHitTestVisible = false
         };
-        SetCornerRadius(glass, Math.Max(0, border.CornerRadius.TopLeft - border.BorderThickness.Left));
+        void SyncRadius()
+        {
+            double maxCorner = Math.Max(
+                Math.Max(border.CornerRadius.TopLeft, border.CornerRadius.TopRight),
+                Math.Max(border.CornerRadius.BottomLeft, border.CornerRadius.BottomRight));
+            SetCornerRadius(glass, Math.Max(0, maxCorner - border.BorderThickness.Left));
+            Current?.SyncAll();
+        }
+        SyncRadius();
         SetKind(glass, kind);
         // The layer must keep spanning the border's whole inner area when the padding changes later (the
         // toolbar's Compact mode does): a stale margin leaves an unblurred, dark strip along an edge
@@ -97,6 +107,8 @@ public sealed class VideoGlass
             var p = border.Padding;
             glass.Margin = new Thickness(-p.Left, -p.Top, -p.Right, -p.Bottom);
         });
+        border.RegisterPropertyChangedCallback(Microsoft.UI.Xaml.Controls.Border.CornerRadiusProperty, (_, _) => SyncRadius());
+        border.RegisterPropertyChangedCallback(Microsoft.UI.Xaml.Controls.Border.BorderThicknessProperty, (_, _) => SyncRadius());
         var grid = new Microsoft.UI.Xaml.Controls.Grid { Tag = "VideoGlassWrap" };
         grid.Children.Add(glass);
         if (content != null) grid.Children.Add(content);
@@ -161,10 +173,30 @@ public sealed class VideoGlass
         UpdateTimer();
     }
 
-    /// <summary>Stops copying frames while the player is hidden.</summary>
+    /// <summary>Stops copying frames and layout hooks while the player is hidden.</summary>
     public void SetActive(bool active)
     {
+        if (_isActive == active)
+        {
+            UpdateTimer();
+            return;
+        }
         _isActive = active;
+        foreach (var pane in _panes)
+        {
+            if (pane.LayoutHandler == null) continue;
+            if (active) pane.Host.LayoutUpdated += pane.LayoutHandler;
+            else pane.Host.LayoutUpdated -= pane.LayoutHandler;
+        }
+        if (!active && _isTracking)
+        {
+            CompositionTarget.Rendering -= OnRendering;
+            _isTracking = false;
+        }
+        else if (active)
+        {
+            SyncAll();
+        }
         UpdateTimer();
     }
 
@@ -192,6 +224,7 @@ public sealed class VideoGlass
     public bool IsVideoPlaying { get; set; } = true;
 
     private long _lastCopyTick;
+    private Windows.Foundation.Size _lastSurfaceSize;
 
     private void OnFrameTick(Microsoft.UI.Dispatching.DispatcherQueueTimer sender, object args)
     {
@@ -208,10 +241,19 @@ public sealed class VideoGlass
         if (!anyShown) return;
 
         bool hadSurface = _mirror.Surface != null;
-        if (_mirror.Update() && !hadSurface)
+        if (_mirror.Update())
         {
-            // First frame: the drawing surface exists now, so the panes can be built
-            foreach (var pane in _panes) Build(pane);
+            if (!hadSurface)
+            {
+                // First frame: the drawing surface exists now, so the panes can be built
+                _lastSurfaceSize = _mirror.Surface?.Size ?? default;
+                foreach (var pane in _panes) Build(pane);
+            }
+            else if (_mirror.Surface != null && _mirror.Surface.Size != _lastSurfaceSize)
+            {
+                _lastSurfaceSize = _mirror.Surface.Size;
+                SyncAll();
+            }
         }
     }
 
@@ -237,10 +279,14 @@ public sealed class VideoGlass
             Optimization = EffectOptimization.Speed,
             Source = new CompositionEffectSourceParameter("Video")
         };
-        // A touch of extra saturation keeps the glass from looking muddy, like the system acrylic
+        // A touch of extra saturation keeps the glass from looking muddy, like the system acrylic.
+        // Base dark fill ensures bars that span past the inset video viewport (TopHeaderBar) feather smoothly
+        // across the blur radius with no sharp inner corner seam where the video frame starts.
+        var baseFill = new ColorSourceEffect { Color = Color.FromArgb(255, 18, 18, 18) };
         var saturation = new SaturationEffect { Saturation = 1.25f, Source = blur };
         var tint = new ColorSourceEffect { Name = "Tint", Color = Color.FromArgb(160, 18, 18, 18) };
         var composite = new CompositeEffect { Mode = Microsoft.Graphics.Canvas.CanvasComposite.SourceOver };
+        composite.Sources.Add(baseFill);
         composite.Sources.Add(saturation);
         composite.Sources.Add(tint);
         return _compositor.CreateEffectFactory(composite, new[] { "Blur.BlurAmount", "Tint.Color" });
@@ -278,13 +324,13 @@ public sealed class VideoGlass
         host.SizeChanged += OnHostSizeChanged;
         // SizeChanged alone isn't enough: a popup is re-placed after its layout pass (a flyout that grows
         // upward moves without the host being resized) and panels animate their height, so any layout pass
-        // re-checks the host's size and position
+        // re-checks the host's size and position (only attached while the player is active)
         pane.LayoutHandler = (_, _) => SyncIfChanged(pane);
-        host.LayoutUpdated += pane.LayoutHandler;
+        if (_isActive) host.LayoutUpdated += pane.LayoutHandler;
         Build(pane);
         UpdateTimer();
         // Flyouts open with a slide, so follow them for the length of the open animation
-        Track(450);
+        if (_isActive) Track(450);
     }
 
     private void Unregister(FrameworkElement host)
@@ -294,16 +340,37 @@ public sealed class VideoGlass
         _panes.Remove(pane);
         host.SizeChanged -= OnHostSizeChanged;
         if (pane.LayoutHandler != null) host.LayoutUpdated -= pane.LayoutHandler;
-        ElementCompositionPreview.SetElementChildVisual(host, null);
-        pane.Brush?.Dispose();
-        pane.Sprite?.Dispose();
-        pane.Container?.Dispose();
+        DisposePaneVisuals(pane);
         UpdateTimer();
+    }
+
+    private static void DisposePaneVisuals(Pane pane)
+    {
+        ElementCompositionPreview.SetElementChildVisual(pane.Host, null);
+        pane.Brush?.Dispose();
+        pane.Brush = null;
+        pane.SurfaceBrush?.Dispose();
+        pane.SurfaceBrush = null;
+        pane.Sprite?.Dispose();
+        pane.Sprite = null;
+        pane.Clip?.Dispose();
+        pane.Clip = null;
+        pane.ClipGeometry?.Dispose();
+        pane.ClipGeometry = null;
+        pane.Container?.Dispose();
+        pane.Container = null;
     }
 
     private void OnHostSizeChanged(object sender, SizeChangedEventArgs e)
     {
-        SyncAll();
+        if (sender is FrameworkElement host && _panes.Find(p => ReferenceEquals(p.Host, host)) is Pane pane)
+        {
+            Sync(pane);
+        }
+        else
+        {
+            SyncAll();
+        }
         // The popup / panel may still be settling (placement, height animation) after this layout pass
         Track(300);
     }
@@ -329,18 +396,18 @@ public sealed class VideoGlass
 
     private void Build(Pane pane)
     {
+        DisposePaneVisuals(pane);
         if (!IsAvailable || !Backdrop.IsEnabled)
         {
-            ElementCompositionPreview.SetElementChildVisual(pane.Host, null);
-            pane.Container = null;
-            pane.Sprite = null;
-            pane.Brush = null;
             return;
         }
 
         var surfaceBrush = _compositor.CreateSurfaceBrush(_mirror!.Surface);
-        surfaceBrush.Stretch = CompositionStretch.Fill;
+        surfaceBrush.Stretch = CompositionStretch.None;
+        surfaceBrush.HorizontalAlignmentRatio = 0f;
+        surfaceBrush.VerticalAlignmentRatio = 0f;
         surfaceBrush.BitmapInterpolationMode = CompositionBitmapInterpolationMode.Linear;
+        pane.SurfaceBrush = surfaceBrush;
 
         pane.Brush = _factory!.CreateBrush();
         pane.Brush.SetSourceParameter("Video", surfaceBrush);
@@ -352,7 +419,8 @@ public sealed class VideoGlass
         pane.Container = _compositor.CreateContainerVisual();
         pane.Container.Children.InsertAtTop(pane.Sprite);
         pane.ClipGeometry = _compositor.CreateRoundedRectangleGeometry();
-        pane.Container.Clip = _compositor.CreateGeometricClip(pane.ClipGeometry);
+        pane.Clip = _compositor.CreateGeometricClip(pane.ClipGeometry);
+        pane.Container.Clip = pane.Clip;
 
         ElementCompositionPreview.SetElementChildVisual(pane.Host, pane.Container);
         Sync(pane);
@@ -427,9 +495,19 @@ public sealed class VideoGlass
             pane.ClipGeometry.Size = hostSize;
             float radius = (float)GetCornerRadius(pane.Host);
             pane.ClipGeometry.CornerRadius = new System.Numerics.Vector2(radius, radius);
-            // The sprite spans the whole video and is shifted so the glass lines up with what is behind it
-            pane.Sprite.Size = new System.Numerics.Vector2((float)_video.ActualWidth, (float)_video.ActualHeight);
-            pane.Sprite.Offset = new System.Numerics.Vector3((float)-origin.X, (float)-origin.Y, 0);
+            // The sprite spans the whole host so its blur & tint cover bars extending past the inset video,
+            // while SurfaceBrush scales & offsets the video frame to stay pixel-aligned underneath.
+            pane.Sprite.Size = hostSize;
+            pane.Sprite.Offset = System.Numerics.Vector3.Zero;
+            if (pane.SurfaceBrush != null && _mirror?.Surface is { } surf &&
+                surf.Size.Width > 0 && surf.Size.Height > 0 &&
+                _video.ActualWidth > 0 && _video.ActualHeight > 0)
+            {
+                pane.SurfaceBrush.Scale = new System.Numerics.Vector2(
+                    (float)(_video.ActualWidth / surf.Size.Width),
+                    (float)(_video.ActualHeight / surf.Size.Height));
+                pane.SurfaceBrush.Offset = new System.Numerics.Vector2((float)-origin.X, (float)-origin.Y);
+            }
         }
         catch (ArgumentException)
         {

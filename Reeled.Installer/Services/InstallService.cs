@@ -9,7 +9,7 @@ using System.Threading.Tasks;
 
 namespace Reeled.Installer.Services;
 
-public record InstallProgress(double Percentage, string StatusText);
+public record InstallProgress(double Percentage, string StatusText, string? DetailLeft = null, string? DetailRight = null);
 
 public class InstallService
 {
@@ -160,8 +160,7 @@ public class InstallService
                     current++;
 
                     double pct = startPct + ((double)current / totalEntries * spanPct);
-                    string statusMsg = loc.Format("Installing_Status_Extracting", current, totalEntries);
-                    progress.Report(new InstallProgress(pct, statusMsg));
+                    progress.Report(new InstallProgress(pct, loc["Installing_Status_ExtractingLabel"], $"{current} / {totalEntries}"));
                 }
 
                 // Copy installer as both Uninstall.exe and ReeledSetup.exe for redundancy
@@ -264,8 +263,9 @@ public class InstallService
 
             // Download spans 2% to 50%
             double pct = 2.0 + (downloadFraction * 48.0);
-            string statusMsg = loc.Format("Installing_Status_DownloadingWithSpeed", downloadedMb, totalMb, currentSpeedMbSec);
-            progress.Report(new InstallProgress(pct, statusMsg));
+            string sizeText = loc.Format("Installing_Metric_Size", downloadedMb, totalMb);
+            string speedText = loc.Format("Installing_Metric_Speed", currentSpeedMbSec);
+            progress.Report(new InstallProgress(pct, loc["Installing_Status_DownloadingLabel"], sizeText, speedText));
         }
     }
 

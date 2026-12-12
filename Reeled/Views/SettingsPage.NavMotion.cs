@@ -35,6 +35,9 @@ public sealed partial class SettingsPage
     private readonly List<NavTween> _navTweens = new();
     private readonly Dictionary<Button, TranslateTransform> _navShift = new();
     private bool _navLoopRunning;
+    private bool _pendingSwapLayout;
+    private int _swapGeneration;
+    private EventHandler<object>? _pendingSwapLayoutHandler;
 
     private TranslateTransform ShiftOf(Button button)
     {
@@ -115,6 +118,7 @@ public sealed partial class SettingsPage
 
         // A list that is still in layout (also one that is half faded) is what the new motion starts from
         var shown = ShownSubPanel();
+        CancelPendingSwapLayout();
         _navTweens.Clear();
 
         if (shown == next)
@@ -159,8 +163,19 @@ public sealed partial class SettingsPage
         }
     }
 
+    private void CancelPendingSwapLayout()
+    {
+        if (_pendingSwapLayoutHandler != null && CategoriesStackPanel != null)
+        {
+            CategoriesStackPanel.LayoutUpdated -= _pendingSwapLayoutHandler;
+        }
+        _pendingSwapLayoutHandler = null;
+        _pendingSwapLayout = false;
+    }
+
     private void SwapSubNav(StackPanel? next, string? nextTag, bool flip)
     {
+        CancelPendingSwapLayout();
         _navTweens.Clear();
         var old = ShownSubPanel();
         var buttons = CategoriesStackPanel.Children.OfType<Button>().ToList();
@@ -185,25 +200,35 @@ public sealed partial class SettingsPage
         _shownSubSection = nextTag;
         if (!flip || before == null) return;
 
-        UpdateLayout();
-        double[] after = MeasureNavButtons(buttons, keepShift: false);
-        for (int i = 0; i < buttons.Count; i++)
+        // Avoid forcing a synchronous full-page UpdateLayout() during scroll: wait for XAML's
+        // normal layout pass on CategoriesStackPanel before the frame renders.
+        int gen = ++_swapGeneration;
+        _pendingSwapLayout = true;
+        _pendingSwapLayoutHandler = (s, e) =>
         {
-            double delta = before[i] - after[i];
-            if (Math.Abs(delta) < 0.5) continue;
-            var shift = ShiftOf(buttons[i]);
-            shift.Y = delta;
-            AddNavTween(k => shift.Y = delta * (1 - k), Motion.Long);
-        }
+            CancelPendingSwapLayout();
+            if (gen != _swapGeneration) return;
 
-        if (next != null && next != old && next.RenderTransform is TranslateTransform rise)
-        {
-            // The items arrive once the buttons have cleared their space
-            rise.Y = -6;
-            AddNavTween(k => { next.Opacity = k; rise.Y = -6 * (1 - k); }, Motion.Medium, NavListDelayMs);
-        }
+            double[] after = MeasureNavButtons(buttons, keepShift: false);
+            for (int i = 0; i < buttons.Count; i++)
+            {
+                double delta = before[i] - after[i];
+                if (Math.Abs(delta) < 0.5) continue;
+                var shift = ShiftOf(buttons[i]);
+                shift.Y = delta;
+                AddNavTween(k => shift.Y = delta * (1 - k), Motion.Long);
+            }
 
-        RealignNavIndicator();
+            if (next != null && next != old && next.RenderTransform is TranslateTransform rise)
+            {
+                // The items arrive once the buttons have cleared their space
+                rise.Y = -6;
+                AddNavTween(k => { next.Opacity = k; rise.Y = -6 * (1 - k); }, Motion.Medium, NavListDelayMs);
+            }
+
+            RealignNavIndicator();
+        };
+        CategoriesStackPanel.LayoutUpdated += _pendingSwapLayoutHandler;
     }
 
     /// <summary>Y of every category button in the page. Shifts are zeroed first so the layout position is read cleanly.</summary>

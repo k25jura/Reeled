@@ -73,6 +73,10 @@
 - **Mark single points or ranges**: Press `B` while watching to save a timestamp or pick a start-to-end range right on the progress bar, with color labels and notes.
 - **Timeline markers**: Saved moments show up as colored markers on the seek bar so you can jump straight back to any highlight.
 
+<p align="center">
+  <img src=".github/assets/screenshots/bookmarks.png" alt="Reeled Moments flyout and color-coded bookmark markers on the player timeline" width="800">
+</p>
+
 ### Customization
 - **Themes & accent color**: Follow Windows, pick a preset, or choose any custom accent color.
 - **Flexible layout**: Move the navigation bar to any window edge, hide sections you don't use, scale the interface from 80% to 175%, and drag-and-drop your own player toolbar layout.

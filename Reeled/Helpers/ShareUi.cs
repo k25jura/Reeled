@@ -20,7 +20,7 @@ namespace Reeled.Helpers;
 /// (FFmpeg, a PixelDrain key, a file too big for the host), shows the job's progress and then the link.
 /// Closing it while a share runs keeps the job going; the result then arrives as a notification.
 /// </summary>
-internal static class ShareUi
+internal static partial class ShareUi
 {
     private static bool _isOpen;
 
@@ -55,6 +55,12 @@ internal static class ShareUi
         var service = App.GetService<ShareService>();
         var storage = App.GetService<ILocalStorageService>();
         var prefs = storage.CurrentSettings.Share ??= new SharePreferences();
+
+        if (service.Batch?.IsRunning == true)
+        {
+            await ShowBatchAsync(service.Batch, root, theme);
+            return;
+        }
 
         // A share already running (maybe of another clip) is shown instead of starting a new one
         ShareJob? job = service.Current?.IsRunning == true ? service.Current : null;
@@ -132,169 +138,9 @@ internal static class ShareUi
         Grid.SetColumn(headerText, 1);
         header.Children.Add(headerText);
 
-        // ---- Quality ----
-        TextBlock SectionHeader(string text, double topMargin = 0) => new()
-        {
-            Text = text,
-            FontSize = 13.5,
-            FontWeight = FontWeights.SemiBold,
-            Foreground = Brush("TextFillColorPrimaryBrush"),
-            Margin = new Thickness(0, topMargin, 0, 8)
-        };
-        var qualityHelpIcon = new FontIcon
-        {
-            Glyph = "\uE946",
-            FontSize = 13,
-            Foreground = Brush("TextFillColorSecondaryBrush"),
-            VerticalAlignment = VerticalAlignment.Center
-        };
-        var qualityHelpHost = new Border
-        {
-            Child = qualityHelpIcon,
-            Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
-            Padding = new Thickness(4, 2, 0, 2),
-            VerticalAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(0, 0, 0, 8)
-        };
-        Helpers.Tip.Set(qualityHelpHost, loc["Share_QualityHelpTip"]);
-        var qualityHeaderRow = new Grid();
-        qualityHeaderRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        qualityHeaderRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        qualityHeaderRow.Children.Add(SectionHeader(loc["Share_Quality"], topMargin: 0));
-        Grid.SetColumn(qualityHelpHost, 1);
-        qualityHeaderRow.Children.Add(qualityHelpHost);
-
-        Button Segment(string text) => new()
-        {
-            Content = new TextBlock { Text = text, TextTrimming = TextTrimming.CharacterEllipsis, FontSize = 13 },
-            HorizontalAlignment = HorizontalAlignment.Stretch,
-            Padding = new Thickness(10, 6, 10, 7),
-            CornerRadius = new CornerRadius(5)
-        };
-        var compressedButton = Segment(string.Format(loc["Share_SegCompressed"], prefs.TargetSizeMb));
-        var originalButton = Segment(loc["Share_SegOriginal"]);
-        var customButton = Segment(loc["Share_SegCustom"]);
-        var qualityRow = new Grid { ColumnSpacing = 4 };
-        qualityRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.3, GridUnitType.Star) });
-        qualityRow.ColumnDefinitions.Add(new ColumnDefinition());
-        qualityRow.ColumnDefinitions.Add(new ColumnDefinition());
-        Grid.SetColumn(originalButton, 1);
-        Grid.SetColumn(customButton, 2);
-        qualityRow.Children.Add(compressedButton);
-        qualityRow.Children.Add(originalButton);
-        qualityRow.Children.Add(customButton);
-        var qualityTrack = new Border
-        {
-            Child = qualityRow,
-            Background = Brush("CardBackgroundFillColorSecondaryBrush"),
-            BorderBrush = Brush("CardStrokeColorDefaultBrush"),
-            BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(7),
-            Padding = new Thickness(3)
-        };
-
-        // ---- Custom quality: resolution, frame rate, bitrate (remembered) ----
-        int[] heights = CustomHeights;
-        int[] frameRates = CustomFrameRates;
-        var heightBox = new ComboBox { HorizontalAlignment = HorizontalAlignment.Stretch, MinWidth = 0, Header = loc["Share_CustomResolution"] };
-        foreach (var h in heights) heightBox.Items.Add(h == 0 ? loc["Share_CustomSameAsClip"] : $"{h}p");
-        heightBox.SelectedIndex = Math.Max(0, Array.IndexOf(heights, prefs.CustomHeight));
-        var fpsBox = new ComboBox { HorizontalAlignment = HorizontalAlignment.Stretch, MinWidth = 0, Header = loc["Share_CustomFps"] };
-        foreach (var f in frameRates) fpsBox.Items.Add(f == 0 ? loc["Share_CustomSameAsClip"] : $"{f} fps");
-        fpsBox.SelectedIndex = Math.Max(0, Array.IndexOf(frameRates, prefs.CustomFps));
-        var bitrateBox = new NumberBox
-        {
-            Header = loc["Share_CustomBitrate"],
-            Minimum = 0.3,
-            Maximum = 100,
-            SmallChange = 0.5,
-            LargeChange = 2,
-            Value = Math.Round(prefs.CustomVideoKbps / 1000.0, 1),
-            SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Compact,
-            NumberFormatter = new Windows.Globalization.NumberFormatting.DecimalFormatter { FractionDigits = 1, IntegerDigits = 1 }
-        };
-        var customPanel = new Grid { ColumnSpacing = 8 };
-        customPanel.ColumnDefinitions.Add(new ColumnDefinition());
-        customPanel.ColumnDefinitions.Add(new ColumnDefinition());
-        customPanel.ColumnDefinitions.Add(new ColumnDefinition());
-        Grid.SetColumn(fpsBox, 1);
-        Grid.SetColumn(bitrateBox, 2);
-        customPanel.Children.Add(heightBox);
-        customPanel.Children.Add(fpsBox);
-        customPanel.Children.Add(bitrateBox);
-        var customHost = new Border
-        {
-            Child = customPanel,
-            Padding = new Thickness(0, 10, 0, 0),
-            Visibility = Visibility.Collapsed
-        };
-
-        // ---- Destination + dynamic provider state row ----
-        var destinations = new[] { ShareDestination.Litterbox, ShareDestination.Catbox, ShareDestination.GoFile, ShareDestination.PixelDrain, ShareDestination.FileOnly };
-        var destinationBox = new ComboBox { HorizontalAlignment = HorizontalAlignment.Stretch, MinWidth = 0 };
-        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(destinationBox, loc["Share_Destination"]);
-        foreach (var d in destinations)
-        {
-            var itemRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
-            itemRow.Children.Add(new FontIcon
-            {
-                Glyph = d == ShareDestination.FileOnly ? "\uE8C8" : "\uE753",
-                FontSize = 13,
-                Foreground = Brush("TextFillColorSecondaryBrush"),
-                VerticalAlignment = VerticalAlignment.Center
-            });
-            itemRow.Children.Add(new TextBlock
-            {
-                Text = DestinationName(d, prefs),
-                VerticalAlignment = VerticalAlignment.Center
-            });
-            destinationBox.Items.Add(new ComboBoxItem { Content = itemRow });
-        }
-        destinationBox.SelectedIndex = Math.Max(0, Array.IndexOf(destinations, initialDestination ?? prefs.Destination));
-
-        var providerStateIcon = new FontIcon
-        {
-            FontSize = 13,
-            VerticalAlignment = VerticalAlignment.Center,
-            Visibility = Visibility.Collapsed
-        };
-        var providerStateText = new TextBlock
-        {
-            FontSize = 12.5,
-            Foreground = Brush("TextFillColorSecondaryBrush"),
-            TextWrapping = TextWrapping.Wrap,
-            VerticalAlignment = VerticalAlignment.Center
-        };
-        var providerStateLeft = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
-        providerStateLeft.Children.Add(providerStateIcon);
-        providerStateLeft.Children.Add(providerStateText);
-
-        var providerStateAction = new HyperlinkButton
-        {
-            Padding = new Thickness(2, 0, 0, 0),
-            MinHeight = 0,
-            FontSize = 12.5,
-            VerticalAlignment = VerticalAlignment.Center,
-            Visibility = Visibility.Collapsed
-        };
-        var providerStateInfoHost = new Border
-        {
-            Child = new FontIcon { Glyph = "\uE946", FontSize = 13, Foreground = Brush("TextFillColorSecondaryBrush"), VerticalAlignment = VerticalAlignment.Center },
-            Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
-            Padding = new Thickness(4, 2, 0, 2),
-            VerticalAlignment = VerticalAlignment.Center,
-            Visibility = Visibility.Collapsed
-        };
-        var providerStateRight = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-        providerStateRight.Children.Add(providerStateAction);
-        providerStateRight.Children.Add(providerStateInfoHost);
-
-        var providerStateRow = new Grid { ColumnSpacing = 10, Margin = new Thickness(2, 7, 0, 0) };
-        providerStateRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        providerStateRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        providerStateRow.Children.Add(providerStateLeft);
-        Grid.SetColumn(providerStateRight, 1);
-        providerStateRow.Children.Add(providerStateRight);
+        // ---- Quality and host ----
+        var choices = new ShareChoices(prefs, theme, initialDestination);
+        var notice = choices.Notice;
 
         // ---- Only the looped part ----
         CheckBox? rangeBox = null;
@@ -356,31 +202,6 @@ internal static class ShareUi
         outputRow.Children.Add(outputTextStack);
         Grid.SetColumn(outputInfoHost, 2);
         outputRow.Children.Add(outputInfoHost);
-
-        // ---- Problems ----
-        var noticeIcon = new FontIcon { FontSize = 16, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 1, 0, 0) };
-        var noticeTitle = new TextBlock { FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap };
-        var noticeMessage = new TextBlock { FontSize = 13, TextWrapping = TextWrapping.Wrap, Foreground = Brush("TextFillColorSecondaryBrush") };
-        var noticeButtons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Margin = new Thickness(0, 2, 0, 0) };
-        var noticeText = new StackPanel { Spacing = 4 };
-        noticeText.Children.Add(noticeTitle);
-        noticeText.Children.Add(noticeMessage);
-        noticeText.Children.Add(noticeButtons);
-        var noticeGrid = new Grid { ColumnSpacing = 12 };
-        noticeGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        noticeGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        Grid.SetColumn(noticeText, 1);
-        noticeGrid.Children.Add(noticeIcon);
-        noticeGrid.Children.Add(noticeText);
-        var notice = new Border
-        {
-            Child = noticeGrid,
-            BorderThickness = new Thickness(1),
-            BorderBrush = Brush("CardStrokeColorDefaultBrush"),
-            CornerRadius = new CornerRadius(8),
-            Padding = new Thickness(14, 11, 14, 12),
-            Visibility = Visibility.Collapsed
-        };
 
         // ---- Progress view (flat, percentage next to progress bar) ----
         var progressRing = new ProgressRing
@@ -504,6 +325,11 @@ internal static class ShareUi
             Padding = new Thickness(10, 6, 10, 6),
             CornerRadius = new CornerRadius(6)
         };
+        // An icon and a text next to it don't give a button a name by themselves
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(copyLink, loc["Share_CopyLink"]);
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(copyPlayerLink, loc["Share_CopyPlayerLink"]);
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(copyFile, loc["Share_CopyVideo"]);
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(showFile, loc["Share_ShowFile"]);
         var fileRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
         fileRow.Children.Add(copyFile);
         fileRow.Children.Add(showFile);
@@ -531,13 +357,13 @@ internal static class ShareUi
         var options = new StackPanel { Spacing = 0 };
         if (sequence == null)
         {
-            options.Children.Add(qualityHeaderRow);
-            options.Children.Add(qualityTrack);
-            options.Children.Add(customHost);
+            options.Children.Add(choices.QualityHeader);
+            options.Children.Add(choices.QualityTrack);
+            options.Children.Add(choices.CustomHost);
         }
-        options.Children.Add(SectionHeader(loc["Share_Destination"], topMargin: sequence == null ? 16 : 0));
-        options.Children.Add(destinationBox);
-        options.Children.Add(providerStateRow);
+        options.Children.Add(choices.SectionHeader(loc["Share_Destination"], topMargin: sequence == null ? 16 : 0));
+        options.Children.Add(choices.DestinationBox);
+        options.Children.Add(choices.ProviderRow);
         if (rangeBox != null) options.Children.Add(rangeBox);
         if (sequence == null)
         {
@@ -571,14 +397,11 @@ internal static class ShareUi
             CloseButtonText = loc["Common_Cancel"],
             DefaultButton = ContentDialogButton.Primary
         };
-        ShareQuality quality = prefs.Quality;
-        bool optionsInitialized = false;
-        bool customShown = false;
         if (editButton != null)
         {
             editButton.Click += (s, e) =>
             {
-                prefs.Quality = quality;
+                prefs.Quality = choices.Quality;
                 prefs.Destination = Destination();
                 _ = storage.SaveSettingsAsync(storage.CurrentSettings);
                 openEditor = true;
@@ -586,13 +409,13 @@ internal static class ShareUi
             };
         }
 
-        ShareDestination Destination() => destinations[Math.Max(0, destinationBox.SelectedIndex)];
+        ShareDestination Destination() => choices.Destination;
         bool UseRange() => rangeBox?.IsChecked == true;
 
         void OpenSharingSettingsAndResume()
         {
             var resumeDestination = Destination();
-            if (sequence == null) prefs.Quality = quality;
+            if (sequence == null) prefs.Quality = choices.Quality;
             prefs.Destination = resumeDestination;
             _ = storage.SaveSettingsAsync(storage.CurrentSettings);
             dialog.Hide();
@@ -606,50 +429,14 @@ internal static class ShareUi
                 editedExported: editedExported));
         }
 
-        providerStateAction.Click += (s, e) => OpenSharingSettingsAndResume();
+        choices.ManageAccount += OpenSharingSettingsAndResume;
 
         // ---- State ----
-        void ShowNotice(InfoBarSeverity severity, string title, string message, params (string Text, Action Click)[] actions)
-        {
-            bool warning = severity == InfoBarSeverity.Warning;
-            notice.Background = Brush(warning ? "SystemFillColorCautionBackgroundBrush" : "SystemFillColorAttentionBackgroundBrush");
-            noticeIcon.Glyph = warning ? "\uE7BA" : "\uE946";
-            noticeIcon.Foreground = Brush(warning ? "SystemFillColorCautionBrush" : "AccentTextFillColorPrimaryBrush");
-            noticeTitle.Text = title;
-            noticeMessage.Text = message;
-            noticeButtons.Children.Clear();
-            foreach (var (text, click) in actions)
-            {
-                var b = new Button { Content = text, CornerRadius = new CornerRadius(6), Padding = new Thickness(12, 5, 12, 6) };
-                b.Click += (s, e) => click();
-                noticeButtons.Children.Add(b);
-            }
-            noticeButtons.Visibility = actions.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
-            notice.Visibility = Visibility.Visible;
-        }
-
         void Refresh()
         {
             if (job != null) return;
-            SegmentedButtons.Select(quality switch
-            {
-                ShareQuality.Original => originalButton,
-                ShareQuality.Custom => customButton,
-                _ => compressedButton
-            }, compressedButton, originalButton, customButton);
-
-            bool wantCustom = quality == ShareQuality.Custom;
-            if (!optionsInitialized)
-            {
-                customHost.Visibility = wantCustom ? Visibility.Visible : Visibility.Collapsed;
-                customShown = wantCustom;
-                optionsInitialized = true;
-            }
-            else if (wantCustom != customShown)
-            {
-                customShown = wantCustom;
-                Motion.Reveal(customHost, wantCustom);
-            }
+            choices.RefreshQuality();
+            var quality = choices.Quality;
             var destination = Destination();
             double seconds = UseRange() && range is { } rr ? rr.Length.TotalSeconds : subject.Duration.TotalSeconds;
             long originalBytes = UseRange() && subject.Duration.TotalSeconds > 0
@@ -691,72 +478,15 @@ internal static class ShareUi
                 ShareQuality.Custom => customBytes,
                 _ => originalBytes
             };
-            var (hostTitle, hostFacts, hostDetail) = DestinationInfo(destination, prefs);
-            bool hasPixelDrainKey = !string.IsNullOrWhiteSpace(GameIconCredentials.Unprotect(prefs.ProtectedPixelDrainKey));
-            bool tooBig = sequence == null && ShareUploader.MaxBytes(destination) is long hostMax && uploadBytes > hostMax;
-
-            // Dynamic provider status line
-            providerStateIcon.Visibility = Visibility.Collapsed;
-            providerStateAction.Visibility = Visibility.Collapsed;
-            providerStateInfoHost.Visibility = Visibility.Collapsed;
-            providerStateText.Foreground = Brush("TextFillColorSecondaryBrush");
-
-            bool blocked = false;
-            if (destination == ShareDestination.PixelDrain)
-            {
-                if (!hasPixelDrainKey)
-                {
-                    blocked = true;
-                    providerStateIcon.Glyph = "\uE7BA";
-                    providerStateIcon.Foreground = Brush("SystemFillColorCautionBrush");
-                    providerStateIcon.Visibility = Visibility.Visible;
-                    providerStateText.Text = loc["Share_AccountNotConnected"];
-                    providerStateText.Foreground = Brush("SystemFillColorCautionBrush");
-                    providerStateAction.Content = loc["Share_AccountConnect"];
-                    providerStateAction.Visibility = Visibility.Visible;
-                }
-                else
-                {
-                    providerStateIcon.Glyph = "\uE930";
-                    providerStateIcon.Foreground = Brush("SystemFillColorSuccessBrush");
-                    providerStateIcon.Visibility = Visibility.Visible;
-                    providerStateText.Text = loc["Share_AccountConnected"];
-                    providerStateAction.Content = loc["Share_AccountManage"];
-                    providerStateAction.Visibility = Visibility.Visible;
-                }
-            }
-            else if (tooBig && ShareUploader.MaxBytes(destination) is long maxLimit)
-            {
-                blocked = true;
-                providerStateIcon.Glyph = "\uE7BA";
-                providerStateIcon.Foreground = Brush("SystemFillColorCautionBrush");
-                providerStateIcon.Visibility = Visibility.Visible;
-                providerStateText.Text = string.Format(loc["Share_TooBigMessage"], ShareUploader.HostName(destination), maxLimit / (1024 * 1024));
-                providerStateText.Foreground = Brush("SystemFillColorCautionBrush");
-            }
-            else if (destination == ShareDestination.FileOnly)
-            {
-                providerStateText.Text = $"{hostFacts}  ·  {hostTitle}";
-                Helpers.Tip.Set(providerStateInfoHost, hostDetail);
-                providerStateInfoHost.Visibility = Visibility.Visible;
-            }
-            else
-            {
-                providerStateText.Text = $"{loc["Share_ProviderAnonymous"]}  ·  {hostTitle}";
-                Helpers.Tip.Set(providerStateInfoHost, $"{hostFacts}\n{hostDetail}");
-                providerStateInfoHost.Visibility = Visibility.Visible;
-            }
+            string? tooBig = sequence == null && ShareUploader.MaxBytes(destination) is long hostMax && uploadBytes > hostMax
+                ? string.Format(loc["Share_TooBigMessage"], ShareUploader.HostName(destination), hostMax / (1024 * 1024)) : null;
+            bool blocked = choices.RefreshProvider(tooBig);
 
             notice.Visibility = Visibility.Collapsed;
             if (needsFfmpeg && !hasFfmpeg)
             {
                 blocked = true;
-                var actions = new System.Collections.Generic.List<(string, Action)>();
-                if (FfmpegLocator.IsWingetAvailable) actions.Add((loc["Share_FfmpegInstall"], () => _ = InstallFfmpegAsync(root, theme, dialog)));
-                actions.Add((loc["Share_FfmpegLocate"], () => _ = LocateFfmpegAsync()));
-                actions.Add((loc["Share_FfmpegDownload"], () => _ = Windows.System.Launcher.LaunchUriAsync(new Uri(FfmpegLocator.DownloadPage))));
-                ShowNotice(InfoBarSeverity.Informational, loc["Share_FfmpegTitle"],
-                    loc[quality == ShareQuality.Compressed ? "Share_FfmpegMessage" : "Share_FfmpegMessageTrim"], actions.ToArray());
+                choices.ShowFfmpegNotice(root, dialog, loc[quality == ShareQuality.Compressed ? "Share_FfmpegMessage" : "Share_FfmpegMessageTrim"]);
             }
             dialog.IsPrimaryButtonEnabled = !blocked;
         }
@@ -837,21 +567,7 @@ internal static class ShareUi
 
         void OnJobChanged(object? sender, PropertyChangedEventArgs e) => dialog.DispatcherQueue.TryEnqueue(ShowJob);
 
-        compressedButton.Click += (s, e) => { quality = ShareQuality.Compressed; Refresh(); };
-        originalButton.Click += (s, e) => { quality = ShareQuality.Original; Refresh(); };
-        customButton.Click += (s, e) => { quality = ShareQuality.Custom; Refresh(); };
-        void SaveCustom()
-        {
-            prefs.CustomHeight = heights[Math.Max(0, heightBox.SelectedIndex)];
-            prefs.CustomFps = frameRates[Math.Max(0, fpsBox.SelectedIndex)];
-            if (!double.IsNaN(bitrateBox.Value)) prefs.CustomVideoKbps = (int)Math.Round(Math.Clamp(bitrateBox.Value, 0.3, 100) * 1000);
-            _ = storage.SaveSettingsAsync(storage.CurrentSettings);
-            Refresh();
-        }
-        heightBox.SelectionChanged += (s, e) => SaveCustom();
-        fpsBox.SelectionChanged += (s, e) => SaveCustom();
-        bitrateBox.ValueChanged += (s, e) => SaveCustom();
-        destinationBox.SelectionChanged += (s, e) => Refresh();
+        choices.Changed += Refresh;
         if (rangeBox != null) rangeBox.Click += (s, e) => Refresh();
         copyLink.Click += (s, e) =>
         {
@@ -913,15 +629,15 @@ internal static class ShareUi
                 return;
             }
 
-            if (sequence == null) prefs.Quality = quality;
+            if (sequence == null) prefs.Quality = choices.Quality;
             prefs.Destination = Destination();
             _ = storage.SaveSettingsAsync(storage.CurrentSettings);
             var request = sequence != null
                 ? new ShareRequest(clip, export!.TargetSizeMb > 0 ? ShareQuality.Compressed : ShareQuality.Custom,
                     Destination(), Sequence: sequence, Export: export)
                 : UseRange() && range is { } part
-                ? new ShareRequest(clip, quality, Destination(), part.Start, part.Length)
-                : new ShareRequest(clip, quality, Destination());
+                ? new ShareRequest(clip, choices.Quality, Destination(), part.Start, part.Length)
+                : new ShareRequest(clip, choices.Quality, Destination());
             var started = service.Start(request);
             if (sequence != null && editedExported != null)
             {
@@ -1023,6 +739,7 @@ internal static class ShareUi
             CornerRadius = new CornerRadius(6),
             IsEnabled = originalExists && play != null
         };
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(playButton, loc["Share_History_Play"]);
         var revealButton = new Button
         {
             Style = subtle,
@@ -1032,6 +749,7 @@ internal static class ShareUi
             CornerRadius = new CornerRadius(6),
             IsEnabled = originalExists
         };
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(revealButton, loc["Share_ShowOriginal"]);
         var originalLinks = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, Margin = new Thickness(-7, 4, 0, 0) };
         originalLinks.Children.Add(playButton);
         originalLinks.Children.Add(revealButton);

@@ -42,6 +42,9 @@ public sealed partial class ShareJob : ObservableObject
 
     internal readonly CancellationTokenSource Cancellation = new();
 
+    /// <summary>Part of a <see cref="ShareBatch"/>, which copies the links and reports the result itself.</summary>
+    internal bool InBatch { get; init; }
+
     public ShareJob(ShareRequest request) => Request = request;
 
     partial void OnStageChanged(ShareStage value) => OnPropertyChanged(nameof(IsRunning));
@@ -58,6 +61,14 @@ public sealed class ShareService
     private readonly ILocalizationService _loc;
 
     public ShareJob? Current { get; private set; }
+
+    /// <summary>The latest batch. Between two of its clips <see cref="Current"/> isn't running, so check <see cref="IsBusy"/>.</summary>
+    public ShareBatch? Batch { get; private set; }
+    public bool IsBusy => Current?.IsRunning == true || Batch?.IsRunning == true;
+
+    /// <summary>Raised on the UI thread. The jobs of a batch don't raise the events for single shares.</summary>
+    public event Action<ShareBatch>? BatchStarted;
+    public event Action<ShareBatch>? BatchFinished;
 
     /// <summary>Raised on the UI thread when a new job starts.</summary>
     public event Action<ShareJob>? JobStarted;
@@ -214,20 +225,54 @@ public sealed class ShareService
 
     public ShareJob Start(ShareRequest request)
     {
-        if (Current?.IsRunning == true) throw new InvalidOperationException("A clip is already being shared.");
-        var job = new ShareJob(request)
-        {
-            StageTitle = _loc["Share_Status_Preparing"],
-            Status = _loc["Share_Status_Preparing"],
-            IsIndeterminate = true
-        };
+        if (IsBusy) throw new InvalidOperationException("A clip is already being shared.");
+        var job = NewJob(request, inBatch: false);
         Current = job;
         JobStarted?.Invoke(job);
         _ = RunAsync(job);
         return job;
     }
 
-    public void Cancel() => Current?.Cancellation.Cancel();
+    private ShareJob NewJob(ShareRequest request, bool inBatch) => new(request)
+    {
+        InBatch = inBatch,
+        StageTitle = _loc["Share_Status_Preparing"],
+        Status = _loc["Share_Status_Preparing"],
+        IsIndeterminate = true
+    };
+
+    /// <summary>Shares the clips one after another. Given a batch that already ran, it does what is left of it.</summary>
+    public void Start(ShareBatch batch)
+    {
+        if (IsBusy) throw new InvalidOperationException("A clip is already being shared.");
+        Batch = batch;
+        var run = batch.RunAsync(async item =>
+        {
+            // Compressing plans with the length, and clips far down the library may not have been read yet
+            if (item.Clip.Duration <= TimeSpan.Zero && File.Exists(item.Clip.FilePath))
+                await App.GetService<IClipMetadataService>().PopulateMetadataAsync(item.Clip);
+            var job = item.Job = Current = NewJob(item.Request, inBatch: true);
+            if (batch.Cancellation.IsCancellationRequested) job.Cancellation.Cancel();
+            job.PropertyChanged += (_, _) => batch.Report(job);
+            await RunAsync(job);
+        }, Prefs.CopyLinkAutomatically);
+        BatchStarted?.Invoke(batch);
+        _ = FinishAsync();
+
+        async Task FinishAsync()
+        {
+            try { await run; }
+            catch (Exception ex) { Helpers.Log.Error("ShareBatch", ex); }
+            BatchFinished?.Invoke(batch);
+        }
+    }
+
+    /// <summary>Stops what is running; in a batch, the clips still waiting too.</summary>
+    public void Cancel()
+    {
+        if (Batch?.IsRunning == true) Batch.Cancellation.Cancel();
+        Current?.Cancellation.Cancel();
+    }
 
     private async Task RunAsync(ShareJob job)
     {
@@ -360,12 +405,12 @@ public sealed class ShareService
                     ? GameIconCredentials.Unprotect(prefs.ProtectedPixelDrainKey)
                     : null;
                 job.Link = await ShareUploader.UploadAsync(request.Destination, fileToShare, prefs.LitterboxExpiry, key, progress, token);
-                if (prefs.CopyLinkAutomatically) job.LinkCopied = CopyText(job.Link);
+                if (prefs.CopyLinkAutomatically && !job.InBatch) job.LinkCopied = CopyText(job.Link);
                 job.Status = _loc[job.LinkCopied ? "Share_Status_DoneCopied" : "Share_Status_Done"];
             }
             else
             {
-                job.FileCopied = await CopyFileAsync(fileToShare);
+                job.FileCopied = !job.InBatch && await CopyFileAsync(fileToShare);
                 job.Status = _loc[job.FileCopied ? "Share_Status_FileCopied" : "Share_Status_FileReady"];
             }
 
@@ -399,7 +444,7 @@ public sealed class ShareService
         {
             try { File.Delete(workFile); } catch { }
         }
-        JobFinished?.Invoke(job);
+        if (!job.InBatch) JobFinished?.Invoke(job);
     }
 
     /// <summary>FFmpeg failures carry its whole log; the dialog only needs the first line.</summary>
@@ -412,8 +457,16 @@ public sealed class ShareService
     private static string FormatMb(double bytes) => (bytes / (1024 * 1024)).ToString("0.0");
 
     /// <summary>A copy's name: the clip's name and when it was made, so shares of one clip don't overwrite each other.</summary>
-    private static string CopyName(GameClip clip, string extension) =>
-        $"{SafeName(clip)} {DateTime.Now:yyyy-MM-dd HH.mm.ss}{extension}";
+    private static string CopyName(GameClip clip, string extension)
+    {
+        string name = $"{SafeName(clip)} {DateTime.Now:yyyy-MM-dd HH.mm.ss}";
+        // Two clips with one name can get here within a second when several are shared
+        for (int i = 1; ; i++)
+        {
+            string candidate = (i == 1 ? name : $"{name} ({i})") + extension;
+            if (!File.Exists(Path.Combine(WorkFolder, candidate))) return candidate;
+        }
+    }
 
     /// <summary>The clip's name made safe for a file name and a URL.</summary>
     private static string SafeName(GameClip clip)
@@ -442,16 +495,19 @@ public sealed class ShareService
     }
 
     /// <summary>The video itself on the clipboard, to paste into Discord or a chat.</summary>
-    public static async Task<bool> CopyFileAsync(string path)
+    public static Task<bool> CopyFileAsync(string path) => CopyFilesAsync([path]);
+
+    public static async Task<bool> CopyFilesAsync(IReadOnlyList<string> paths)
     {
         try
         {
-            var file = await Windows.Storage.StorageFile.GetFileFromPathAsync(path);
+            var files = new List<Windows.Storage.IStorageItem>();
+            foreach (var path in paths) files.Add(await Windows.Storage.StorageFile.GetFileFromPathAsync(path));
             var package = new Windows.ApplicationModel.DataTransfer.DataPackage
             {
                 RequestedOperation = Windows.ApplicationModel.DataTransfer.DataPackageOperation.Copy
             };
-            package.SetStorageItems(new[] { file });
+            package.SetStorageItems(files);
             Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(package);
             Windows.ApplicationModel.DataTransfer.Clipboard.Flush();
             return true;

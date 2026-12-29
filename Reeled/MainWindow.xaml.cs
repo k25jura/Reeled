@@ -231,6 +231,8 @@ public sealed partial class MainWindow : Window
         var shareService = App.GetService<Services.Sharing.ShareService>();
         shareService.JobStarted += OnShareStarted;
         shareService.JobFinished += OnShareFinished;
+        shareService.BatchStarted += OnShareBatchStarted;
+        shareService.BatchFinished += OnShareBatchFinished;
         Helpers.ShareUi.IsOpenChanged += OnShareDialogOpenChanged;
         InitializeShareFloatingCard();
         Helpers.ShareUi.OpenSettingsRequested += reopen =>
@@ -828,8 +830,7 @@ public sealed partial class MainWindow : Window
         DispatcherQueue.TryEnqueue(() =>
         {
             AttachTrackedShareJob(job);
-            _finishedShareJob = null;
-            _finishedSharePlayerLink = null;
+            ForgetFinishedShare();
             StopShareCardTimer();
             if (!Helpers.ShareUi.IsOpen)
             {
@@ -850,17 +851,83 @@ public sealed partial class MainWindow : Window
                 return;
             }
 
-            var current = App.GetService<Services.Sharing.ShareService>().Current;
+            var service = App.GetService<Services.Sharing.ShareService>();
+            if (service.Batch?.IsRunning == true)
+            {
+                ForgetFinishedShare();
+                RenderRunningBatchCard(service.Batch);
+                ShowShareFloatingCard();
+                return;
+            }
+
+            var current = service.Current;
             if (current?.IsRunning == true)
             {
                 AttachTrackedShareJob(current);
-                _finishedShareJob = null;
-                _finishedSharePlayerLink = null;
+                ForgetFinishedShare();
                 StopShareCardTimer();
                 RenderRunningShareCard(current);
                 ShowShareFloatingCard();
             }
         });
+    }
+
+    private Services.Sharing.ShareBatch? _finishedShareBatch;
+
+    private void ForgetFinishedShare()
+    {
+        _finishedShareJob = null;
+        _finishedSharePlayerLink = null;
+        _finishedShareBatch = null;
+    }
+
+    private void OnShareBatchStarted(Services.Sharing.ShareBatch batch)
+    {
+        ForgetFinishedShare();
+        StopShareCardTimer();
+        // "Try again" runs the same batch once more
+        batch.PropertyChanged -= OnShareBatchChanged;
+        batch.PropertyChanged += OnShareBatchChanged;
+    }
+
+    private void OnShareBatchChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (sender is not Services.Sharing.ShareBatch { IsRunning: true, Current: not null } batch || Helpers.ShareUi.IsOpen) return;
+        RenderRunningBatchCard(batch);
+        if (!_shareCardVisible) ShowShareFloatingCard();
+    }
+
+    private void RenderRunningBatchCard(Services.Sharing.ShareBatch batch)
+    {
+        if (ShareFloatingCard == null || batch.Current is not { } item) return;
+        var loc = App.GetService<ILocalizationService>();
+        RenderRunningShareCard(string.Format(loc["Share_ManyProgress"], batch.Position, batch.RunCount), item.Clip.DisplayName, batch.Progress, indeterminate: false);
+    }
+
+    /// <summary>All clips are through and the window is closed: one card for the lot, not one per clip.</summary>
+    private void OnShareBatchFinished(Services.Sharing.ShareBatch batch)
+    {
+        batch.PropertyChanged -= OnShareBatchChanged;
+        if (Helpers.ShareUi.IsOpen) return;
+        if (batch.DoneCount == 0 && batch.Items.All(i => i.State == Services.Sharing.ShareItemState.Cancelled))
+        {
+            HideShareFloatingCard();
+            return;
+        }
+
+        var loc = App.GetService<ILocalizationService>();
+        bool failed = batch.Items.Any(i => i.State == Services.Sharing.ShareItemState.Failed);
+        _finishedShareBatch = batch;
+        var firstError = batch.Items.FirstOrDefault(i => i.State == Services.Sharing.ShareItemState.Failed);
+        string subtitle = firstError != null
+            ? $"{firstError.Clip.DisplayName}: {firstError.Job?.Error}"
+            : string.Join(", ", batch.Items.Where(i => i.State == Services.Sharing.ShareItemState.Done).Select(i => i.Clip.DisplayName));
+        bool wasVisible = BeginShareResultCard(failed, Helpers.ShareUi.BatchResult(batch), subtitle);
+        SetShareCardButton(ShareCardCopyLinkButton, batch.FilesOnly ? "\uE8C8" : "\uE71B", loc[batch.FilesOnly ? "Share_CopyAllVideos" : "Share_CopyAllLinks"]);
+        ShareCardCopyLinkButton.Visibility = batch.DoneCount > 0 ? Visibility.Visible : Visibility.Collapsed;
+        ShareCardCopyPlayerButton.Visibility = Visibility.Collapsed;
+        ShareCardRetryButton.Visibility = batch.HasUnfinished ? Visibility.Visible : Visibility.Collapsed;
+        EndShareResultCard(failed, wasVisible);
     }
 
     private void AttachTrackedShareJob(Services.Sharing.ShareJob job)
@@ -891,6 +958,14 @@ public sealed partial class MainWindow : Window
 
     private void RenderRunningShareCard(Services.Sharing.ShareJob job)
     {
+        // Avoid repeating a percentage in the subtitle when we already display it right beside the bar
+        RenderRunningShareCard(job.Clip.DisplayName,
+            job.Stage == Services.Sharing.ShareStage.Uploading && !job.IsIndeterminate || string.IsNullOrEmpty(job.StageTitle) ? job.Status : job.StageTitle,
+            job.Progress, job.IsIndeterminate || job.Stage == Services.Sharing.ShareStage.Preparing);
+    }
+
+    private void RenderRunningShareCard(string title, string subtitle, double progress, bool indeterminate)
+    {
         if (ShareFloatingCard == null) return;
         var loc = App.GetService<ILocalizationService>();
         bool swapped = _shareCardVisible && _shareCardShowingResult;
@@ -899,16 +974,12 @@ public sealed partial class MainWindow : Window
 
         ShareCardIcon.Glyph = "\uE72D";
         ShareCardIcon.Foreground = Helpers.ThemeBrushes.Get("AccentTextFillColorPrimaryBrush", ShareFloatingCard);
-        ShareCardTitle.Text = job.Clip.DisplayName;
-        // Avoid repeating a percentage in the subtitle when we already display it right beside the bar
-        ShareCardSubtitle.Text = job.Stage == Services.Sharing.ShareStage.Uploading && !job.IsIndeterminate
-            ? job.Status
-            : (string.IsNullOrEmpty(job.StageTitle) ? job.Status : job.StageTitle);
+        ShareCardTitle.Text = title;
+        ShareCardSubtitle.Text = subtitle;
 
-        bool indeterminate = job.IsIndeterminate || job.Stage == Services.Sharing.ShareStage.Preparing;
         ShareCardProgressRow.Visibility = Visibility.Visible;
         ShareCardProgressBar.IsIndeterminate = indeterminate;
-        ShareCardProgressBar.Value = Math.Clamp(job.Progress, 0, 1);
+        ShareCardProgressBar.Value = Math.Clamp(progress, 0, 1);
 
         if (indeterminate)
         {
@@ -916,7 +987,7 @@ public sealed partial class MainWindow : Window
         }
         else
         {
-            ShareCardPercent.Text = $"{Math.Clamp((int)Math.Round(job.Progress * 100), 0, 99)}%";
+            ShareCardPercent.Text = $"{Math.Clamp((int)Math.Round(progress * 100), 0, 99)}%";
             ShareCardPercent.Visibility = Visibility.Visible;
         }
 
@@ -955,63 +1026,66 @@ public sealed partial class MainWindow : Window
                 : null;
             _finishedSharePlayerLink = record != null ? Helpers.PlayerLink.For(record) : null;
 
-            bool wasAlreadyVisible = _shareCardVisible;
-            _shareCardShowingResult = true;
-            UpdateShareCardPlacement(animate: wasAlreadyVisible);
-            ShareCardIcon.Glyph = failed ? "\uEA39" : "\uE73E";
-            ShareCardIcon.Foreground = Helpers.ThemeBrushes.Get(
-                failed ? "SystemFillColorCriticalBrush" : "AccentTextFillColorPrimaryBrush", ShareFloatingCard);
-
-            ShareCardTitle.Text = failed
+            bool wasAlreadyVisible = BeginShareResultCard(failed, failed
                 ? loc["Share_Notify_FailedTitle"]
                 : job.Link == null
                     ? loc["Share_Notify_File"]
-                    : loc[job.LinkCopied ? "Share_Status_DoneCopied" : "Share_Status_Done"];
+                    : loc[job.LinkCopied ? "Share_Status_DoneCopied" : "Share_Status_Done"],
+                failed ? job.Error ?? string.Empty : job.Link ?? job.Clip.DisplayName);
 
-            ShareCardSubtitle.Text = failed
-                ? (job.Error ?? string.Empty)
-                : (job.Link ?? job.Clip.DisplayName);
-
-            ShareCardProgressRow.Visibility = Visibility.Collapsed;
-            ShareCardPercent.Visibility = Visibility.Collapsed;
-            ShareCardOpenButton.Visibility = Visibility.Collapsed;
-            ShareCardCancelIcon.Glyph = "\uE711";
-            Helpers.Tip.Set(ShareCardCancelButton, loc["Share_Close"]);
-
-            ShareCardCopyLinkButton.Content = BuildShareCardButtonContent("\uE71B", loc["Share_CopyLink"]);
+            SetShareCardButton(ShareCardCopyLinkButton, "\uE71B", loc["Share_CopyLink"]);
             ShareCardCopyLinkButton.Visibility = !failed && !string.IsNullOrEmpty(job.Link) ? Visibility.Visible : Visibility.Collapsed;
 
-            ShareCardCopyPlayerButton.Content = BuildShareCardButtonContent("\uE774", loc["Share_CopyPlayerLink"]);
+            SetShareCardButton(ShareCardCopyPlayerButton, "\uE774", loc["Share_CopyPlayerLink"]);
             ShareCardCopyPlayerButton.Visibility = !failed && !string.IsNullOrEmpty(_finishedSharePlayerLink) ? Visibility.Visible : Visibility.Collapsed;
 
-            ShareCardRetryButton.Content = BuildShareCardButtonContent("\uE72C", loc["Share_TryAgain"]);
             ShareCardRetryButton.Visibility = failed ? Visibility.Visible : Visibility.Collapsed;
-
-            ShareCardActions.Visibility =
-                ShareCardCopyLinkButton.Visibility == Visibility.Visible ||
-                ShareCardCopyPlayerButton.Visibility == Visibility.Visible ||
-                ShareCardRetryButton.Visibility == Visibility.Visible
-                    ? Visibility.Visible
-                    : Visibility.Collapsed;
-
-            if (wasAlreadyVisible)
-            {
-                AnimateShareCardStateSwap();
-            }
-            else
-            {
-                ShowShareFloatingCard();
-            }
-            RestartShareCardHideTimer(failed ? 8500 : 7000);
+            EndShareResultCard(failed, wasAlreadyVisible);
         });
     }
 
-    private static StackPanel BuildShareCardButtonContent(string glyph, string text)
+    /// <summary>The part of the result card that one share and a batch have in common; the buttons are set in between.</summary>
+    private bool BeginShareResultCard(bool failed, string title, string subtitle)
     {
+        var loc = App.GetService<ILocalizationService>();
+        bool wasVisible = _shareCardVisible;
+        _shareCardShowingResult = true;
+        UpdateShareCardPlacement(animate: wasVisible);
+        ShareCardIcon.Glyph = failed ? "\uEA39" : "\uE73E";
+        ShareCardIcon.Foreground = Helpers.ThemeBrushes.Get(
+            failed ? "SystemFillColorCriticalBrush" : "AccentTextFillColorPrimaryBrush", ShareFloatingCard);
+        ShareCardTitle.Text = title;
+        ShareCardSubtitle.Text = subtitle;
+        ShareCardProgressRow.Visibility = Visibility.Collapsed;
+        ShareCardPercent.Visibility = Visibility.Collapsed;
+        ShareCardOpenButton.Visibility = Visibility.Collapsed;
+        ShareCardCancelIcon.Glyph = "\uE711";
+        Helpers.Tip.Set(ShareCardCancelButton, loc["Share_Close"]);
+        SetShareCardButton(ShareCardRetryButton, "\uE72C", loc["Share_TryAgain"]);
+        return wasVisible;
+    }
+
+    private void EndShareResultCard(bool failed, bool wasVisible)
+    {
+        ShareCardActions.Visibility =
+            ShareCardCopyLinkButton.Visibility == Visibility.Visible ||
+            ShareCardCopyPlayerButton.Visibility == Visibility.Visible ||
+            ShareCardRetryButton.Visibility == Visibility.Visible
+                ? Visibility.Visible
+                : Visibility.Collapsed;
+
+        if (wasVisible) AnimateShareCardStateSwap();
+        else ShowShareFloatingCard();
+        RestartShareCardHideTimer(failed ? 8500 : 7000);
+    }
+
+    private static void SetShareCardButton(Button button, string glyph, string text)
+    {
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(button, text);
         var sp = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
         sp.Children.Add(new FontIcon { Glyph = glyph, FontSize = 12, VerticalAlignment = VerticalAlignment.Center });
         sp.Children.Add(new TextBlock { Text = text, FontSize = 12, VerticalAlignment = VerticalAlignment.Center });
-        return sp;
+        button.Content = sp;
     }
 
     private void ShowShareFloatingCard()
@@ -1103,7 +1177,7 @@ public sealed partial class MainWindow : Window
     private void OnShareCardHideTimerTick(Microsoft.UI.Dispatching.DispatcherQueueTimer sender, object args)
     {
         sender.Stop();
-        if (!_shareCardHovered && App.GetService<Services.Sharing.ShareService>().Current?.IsRunning != true)
+        if (!_shareCardHovered && !App.GetService<Services.Sharing.ShareService>().IsBusy)
         {
             HideShareFloatingCard();
         }
@@ -1118,7 +1192,7 @@ public sealed partial class MainWindow : Window
     private void OnShareCardPointerExited(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
     {
         _shareCardHovered = false;
-        if (App.GetService<Services.Sharing.ShareService>().Current?.IsRunning != true && _shareCardVisible)
+        if (!App.GetService<Services.Sharing.ShareService>().IsBusy && _shareCardVisible)
         {
             RestartShareCardHideTimer(3500);
         }
@@ -1141,13 +1215,18 @@ public sealed partial class MainWindow : Window
     private void ReopenShareDialogFromCard()
     {
         var service = App.GetService<Services.Sharing.ShareService>();
+        var targetBatch = service.Batch?.IsRunning == true ? service.Batch : _finishedShareBatch;
         var targetJob = service.Current?.IsRunning == true ? service.Current : _finishedShareJob;
-        if (targetJob == null || Helpers.ShareUi.IsOpen) return;
+        if (targetJob == null && targetBatch == null || Helpers.ShareUi.IsOpen) return;
 
         StopShareCardTimer();
         HideShareFloatingCard();
         var theme = IsPlayerVisible ? ElementTheme.Dark : RootWindowGrid.ActualTheme;
-        if (targetJob.Stage == Services.Sharing.ShareStage.Done)
+        if (targetBatch != null)
+        {
+            _ = Helpers.ShareUi.ShowBatchAsync(targetBatch, RootWindowGrid.XamlRoot, theme);
+        }
+        else if (targetJob!.Stage == Services.Sharing.ShareStage.Done)
         {
             _ = Helpers.ShareUi.ShowHistoryAsync(targetJob.Clip, RootWindowGrid.XamlRoot, theme);
         }
@@ -1161,7 +1240,7 @@ public sealed partial class MainWindow : Window
     private void OnShareCardCancelOrDismissClick(object sender, RoutedEventArgs e)
     {
         var service = App.GetService<Services.Sharing.ShareService>();
-        if (service.Current?.IsRunning == true)
+        if (service.IsBusy)
         {
             service.Cancel();
         }
@@ -1172,13 +1251,15 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private void OnShareCardCopyLinkClick(object sender, RoutedEventArgs e)
+    private async void OnShareCardCopyLinkClick(object sender, RoutedEventArgs e)
     {
-        if (string.IsNullOrEmpty(_finishedShareJob?.Link)) return;
-        if (Services.Sharing.ShareService.CopyText(_finishedShareJob.Link))
+        bool copied = _finishedShareBatch is { } batch
+            ? batch.FilesOnly ? await batch.CopyFilesAsync() : batch.CopyLinks()
+            : !string.IsNullOrEmpty(_finishedShareJob?.Link) && Services.Sharing.ShareService.CopyText(_finishedShareJob.Link);
+        if (copied)
         {
             var loc = App.GetService<ILocalizationService>();
-            ShareCardCopyLinkButton.Content = BuildShareCardButtonContent("\uE73E", loc["Share_Copied"]);
+            SetShareCardButton(ShareCardCopyLinkButton, "\uE73E", loc["Share_Copied"]);
             RestartShareCardHideTimer(4500);
         }
     }
@@ -1189,7 +1270,7 @@ public sealed partial class MainWindow : Window
         if (Services.Sharing.ShareService.CopyText(_finishedSharePlayerLink))
         {
             var loc = App.GetService<ILocalizationService>();
-            ShareCardCopyPlayerButton.Content = BuildShareCardButtonContent("\uE73E", loc["Share_Copied"]);
+            SetShareCardButton(ShareCardCopyPlayerButton, "\uE73E", loc["Share_Copied"]);
             RestartShareCardHideTimer(4500);
         }
     }

@@ -320,13 +320,13 @@ internal sealed class AgentTools(string client, CancellationToken token)
             throw new AgentException("The user's sharing settings don't upload anything. They can pick a host under Sharing in Reeled's settings.");
         if (ShareService.NeedsFfmpeg(prefs.Quality, part)) NeedFfmpeg();
         var service = App.GetService<ShareService>();
-        if (service.Current?.IsRunning == true) throw new AgentException("Reeled is already sharing a clip. Try again when it's done.");
+        if (service.IsBusy) throw new AgentException("Reeled is already sharing a clip. Try again when it's done.");
 
         // The very thing the user agreed to is what runs: nothing is read again from the settings afterwards
         var request = new ShareRequest(clip, prefs.Quality, prefs.Destination, part ? start : null, part ? end - start : null);
         string? range = part ? $"{Clock(start)} - {Clock(end!.Value)}" : null;
         await ConfirmAsync(new AgentQuestion(client, false, [clip], range, ShareUploader.HostName(prefs.Destination)), _settings.Agents.AskBeforeSharing);
-        if (service.Current?.IsRunning == true) throw new AgentException("Reeled started sharing another clip meanwhile. Try again when it's done.");
+        if (service.IsBusy) throw new AgentException("Reeled started sharing another clip meanwhile. Try again when it's done.");
 
         var job = service.Start(request);
         // Long uploads go on in Reeled; the agent can look the link up later

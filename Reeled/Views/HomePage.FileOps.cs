@@ -284,6 +284,8 @@ public sealed partial class HomePage
         Item(loc["ContextMenu_Copy"], "", () => _ = CopyClipsToClipboardAsync(clips, cut: false), "Ctrl+C");
         flyout.Items.Add(new MenuFlyoutSeparator());
 
+        Item(string.Format(loc["ContextMenu_ShareMany"], clips.Count, loc.FormatPlural("Plural_Clip", clips.Count)), "\uE72D",
+            () => _ = ShareClipsAsync(clips));
         bool allFavorite = clips.All(c => c.IsFavorite);
         Item(loc[allFavorite ? "ContextMenu_RemoveFromFavoritesMany" : "ContextMenu_AddToFavoritesMany"],
             allFavorite ? "" : "",

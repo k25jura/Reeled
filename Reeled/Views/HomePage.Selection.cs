@@ -230,6 +230,7 @@ public sealed partial class HomePage
         row.Children.Add(_selectionText);
         row.Children.Add(BarButton("", () => loc["ContextMenu_Copy"], () => _ = CopyClipsToClipboardAsync(_selection.ToList(), cut: false)));
         row.Children.Add(BarButton("", () => loc["ContextMenu_Cut"], () => _ = CopyClipsToClipboardAsync(_selection.ToList(), cut: true)));
+        row.Children.Add(BarButton("\uE72D", () => loc["Share_Button"], () => _ = ShareClipsAsync(_selection)));
         row.Children.Add(BarButton("", () => loc["ContextMenu_DeleteRecycle"], () => _ = ShowDeleteConfirmDialogAsync(_selection.ToList())));
         row.Children.Add(new Border { Width = 1, Height = 18, Margin = new Thickness(4, 0, 4, 0), VerticalAlignment = VerticalAlignment.Center, Background = Helpers.ThemeBrushes.Get("DividerStrokeColorDefaultBrush", this) });
         row.Children.Add(BarButton("", () => loc["Selection_Clear"], ClearSelection));
@@ -251,6 +252,14 @@ public sealed partial class HomePage
         });
         _fileOpStack.Children.Add(bar);
         return bar;
+    }
+
+    /// <summary>In the order they have on screen, which is the order the links come out in, not the order of the clicks.</summary>
+    private Task ShareClipsAsync(IEnumerable<GameClip> clips)
+    {
+        var wanted = clips.ToHashSet();
+        var ordered = DisplayOrder().Where(wanted.Contains).ToList();
+        return Helpers.ShareUi.ShowManyAsync(ordered, XamlRoot, DialogTheme);
     }
 
     private Button BarButton(string glyph, Func<string> tooltip, Action click)

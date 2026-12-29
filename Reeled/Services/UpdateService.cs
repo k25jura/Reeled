@@ -538,16 +538,20 @@ public class UpdateService : IUpdateService
         Write-Log "Applying $Version from '$Source' to '$Target'"
         try { Wait-Process -Id $ProcessId -Timeout 60 -ErrorAction Stop } catch { }
 
-        # Any other Reeled window from this folder would keep files locked
-        Get-Process -Name Reeled -ErrorAction SilentlyContinue | Where-Object {
-            $_.Path -and $_.Path.StartsWith($Target, [System.StringComparison]::OrdinalIgnoreCase)
-        } | ForEach-Object {
-            $_.CloseMainWindow() | Out-Null
-            if (-not $_.WaitForExit(5000)) { $_.Kill() }
+        # Any other Reeled from this folder would keep files locked. Bridges for AI agents (Reeled.exe --mcp)
+        # have no window to close and nothing to save, and an agent's program may start another one meanwhile.
+        function Stop-OtherReeled {
+            Get-Process -Name Reeled -ErrorAction SilentlyContinue | Where-Object {
+                $_.Path -and $_.Path.StartsWith($Target, [System.StringComparison]::OrdinalIgnoreCase)
+            } | ForEach-Object {
+                if (-not $_.CloseMainWindow()) { $_.Kill(); $_.WaitForExit(5000) | Out-Null }
+                elseif (-not $_.WaitForExit(5000)) { $_.Kill(); $_.WaitForExit(5000) | Out-Null }
+            }
         }
 
         $ok = $false
         for ($i = 0; $i -lt 6 -and -not $ok; $i++) {
+            Stop-OtherReeled
             robocopy "$Source" "$Target" /E /R:2 /W:1 /NFL /NDL /NJH /NJS /NP | Out-Null
             if ($LASTEXITCODE -lt 8) { $ok = $true } else { Write-Log "robocopy exit $LASTEXITCODE, retrying"; Start-Sleep -Seconds 2 }
         }

@@ -59,7 +59,7 @@ public sealed partial class SettingsPage
         var index = new List<SearchEntry>();
         var groupNames = SubCategories.SelectMany(s => s.Headers).ToHashSet();
         FrameworkElement[] sections = { FoldersSection, PlaybackSection, AppearanceSection, EditorSection,
-            SharingSection, LocalizationSection, StorageSection, UpdateSection, AboutSection };
+            SharingSection, AgentsSection, LocalizationSection, StorageSection, UpdateSection, AboutSection };
 
         foreach (var section in sections)
         {

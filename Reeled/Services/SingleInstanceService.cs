@@ -11,6 +11,8 @@ namespace Reeled.Services;
 public static class SingleInstanceService
 {
     private const string PipeName = "Reeled_SingleInstance_Pipe_k25jura";
+    /// <summary>Where <see cref="Agents.AgentServer"/> listens while agents are allowed.</summary>
+    internal const string AgentPipeName = "Reeled_Agents_Pipe_k25jura";
     private const string MutexName = "Reeled_SingleInstance_Mutex_k25jura";
     private static Mutex? _mutex;
     private static CancellationTokenSource? _pipeCts;
@@ -129,6 +131,7 @@ public static class SingleInstanceService
 
     public static void Stop()
     {
+        Agents.AgentServer.Stop();
         try
         {
             _pipeCts?.Cancel();

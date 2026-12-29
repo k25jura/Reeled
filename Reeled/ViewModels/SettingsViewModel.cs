@@ -1630,6 +1630,10 @@ public partial class SettingsViewModel : ObservableObject
         settings.EditorDefaultAudioBitrateKbps = 160;
         settings.EditorExportBesideSource = false;
 
+        // Agents are off by default
+        settings.Agents = new AgentPreferences();
+        Services.Agents.AgentServer.Apply();
+
         // Sharing preferences (preserve saved encrypted PixelDrain API key)
         string? savedPixelDrainKey = settings.Share?.ProtectedPixelDrainKey;
         settings.Share = new SharePreferences

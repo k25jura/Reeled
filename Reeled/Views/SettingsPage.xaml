@@ -399,6 +399,24 @@
                         </Grid>
                     </Button>
 
+                    <!-- AI agents -->
+                    <Button AutomationProperties.Name="{x:Bind CatAgentsText.Text, Mode=OneWay}" x:Name="CatAgentsBtn"
+                            Click="OnCategoryButtonClick"
+                            PointerPressed="OnCategoryPointerPressed"
+                            PointerReleased="OnCategoryPointerReleased"
+                            PointerCanceled="OnCategoryPointerReleased"
+                            Tag="AgentsSection"
+                            Style="{StaticResource SettingsCategoryButtonStyle}">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <FontIcon x:Name="CatAgentsIcon" Grid.Column="0" Glyph="&#xE99A;" FontSize="16" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Margin="0,0,12,0" VerticalAlignment="Center" />
+                            <TextBlock x:Name="CatAgentsText" Grid.Column="1" Text="AI agents" FontSize="13" VerticalAlignment="Center" />
+                        </Grid>
+                    </Button>
+
                     <!-- 4. Language & Region -->
                     <Button AutomationProperties.Name="{x:Bind CatLanguageText.Text, Mode=OneWay}" x:Name="CatLanguageBtn"
                             Click="OnCategoryButtonClick"
@@ -2355,6 +2373,140 @@
                                    TextWrapping="Wrap"
                                    Foreground="{ThemeResource TextFillColorTertiaryBrush}"
                                    Text="Shared clips are uploaded to the service you pick, and anyone with the link can watch them. Nothing is uploaded unless you share." />
+                    </StackPanel>
+
+                    <!-- ========================================== -->
+                    <!-- AI agents Section (SettingsPage.Agents.cs) -->
+                    <!-- ========================================== -->
+                    <StackPanel x:Name="AgentsSection" Spacing="8">
+                        <TextBlock x:Name="AgentsSectionTitle"
+                                   Text="AI agents"
+                                   FontSize="15"
+                                   FontWeight="SemiBold"
+                                   Foreground="{ThemeResource TextFillColorPrimaryBrush}"
+                                   Margin="2,0,0,2" />
+
+                        <!-- Card: main switch, and what agents may do while it is on -->
+                        <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                                BorderThickness="1"
+                                CornerRadius="8"
+                                Padding="16,14">
+                            <StackPanel>
+                                <Grid ColumnSpacing="16">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <FontIcon Grid.Column="0" Glyph="&#xE99A;" FontSize="18" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" VerticalAlignment="Center" HorizontalAlignment="Center" Width="24" Height="24" />
+                                    <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                                        <TextBlock x:Name="AgentsEnabledTitleText" Style="{ThemeResource BodyStrongTextBlockStyle}" FontSize="14" />
+                                        <TextBlock x:Name="AgentsEnabledSubtitleText"
+                                                   Style="{ThemeResource CaptionTextBlockStyle}"
+                                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                   TextWrapping="Wrap" />
+                                    </StackPanel>
+                                    <ToggleSwitch AutomationProperties.Name="{x:Bind AgentsEnabledTitleText.Text, Mode=OneWay}" x:Name="AgentsEnabledToggle" Grid.Column="2" OnContent="" OffContent="" MinWidth="0" Toggled="OnAgentsToggled" VerticalAlignment="Center" />
+                                </Grid>
+                                <Border x:Name="AgentsPermissionsHost" Padding="40,10,0,0" SizeChanged="OnRevealClipSizeChanged" Visibility="Collapsed" Opacity="0">
+                                    <StackPanel Spacing="4">
+                                        <Grid ColumnSpacing="12" MinHeight="44">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <StackPanel VerticalAlignment="Center">
+                                                <TextBlock x:Name="AgentsReadLabel" FontSize="13" TextWrapping="Wrap" />
+                                                <TextBlock x:Name="AgentsReadHint" Style="{ThemeResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
+                                            </StackPanel>
+                                            <ToggleSwitch AutomationProperties.Name="{x:Bind AgentsReadLabel.Text, Mode=OneWay}" AutomationProperties.HelpText="{x:Bind AgentsReadHint.Text, Mode=OneWay}" x:Name="AgentsReadToggle" Grid.Column="1" OnContent="" OffContent="" MinWidth="0" Toggled="OnAgentsToggled" VerticalAlignment="Center" />
+                                        </Grid>
+                                        <Grid ColumnSpacing="12" MinHeight="44">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <StackPanel VerticalAlignment="Center">
+                                                <TextBlock x:Name="AgentsOrganizeLabel" FontSize="13" TextWrapping="Wrap" />
+                                                <TextBlock x:Name="AgentsOrganizeHint" Style="{ThemeResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
+                                            </StackPanel>
+                                            <ToggleSwitch AutomationProperties.Name="{x:Bind AgentsOrganizeLabel.Text, Mode=OneWay}" AutomationProperties.HelpText="{x:Bind AgentsOrganizeHint.Text, Mode=OneWay}" x:Name="AgentsOrganizeToggle" Grid.Column="1" OnContent="" OffContent="" MinWidth="0" Toggled="OnAgentsToggled" VerticalAlignment="Center" />
+                                        </Grid>
+                                        <Grid ColumnSpacing="12" MinHeight="44">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <StackPanel VerticalAlignment="Center">
+                                                <TextBlock x:Name="AgentsCreateLabel" FontSize="13" TextWrapping="Wrap" />
+                                                <TextBlock x:Name="AgentsCreateHint" Style="{ThemeResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
+                                            </StackPanel>
+                                            <ToggleSwitch AutomationProperties.Name="{x:Bind AgentsCreateLabel.Text, Mode=OneWay}" AutomationProperties.HelpText="{x:Bind AgentsCreateHint.Text, Mode=OneWay}" x:Name="AgentsCreateToggle" Grid.Column="1" OnContent="" OffContent="" MinWidth="0" Toggled="OnAgentsToggled" VerticalAlignment="Center" />
+                                        </Grid>
+                                        <Grid ColumnSpacing="12" MinHeight="44">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <StackPanel VerticalAlignment="Center">
+                                                <TextBlock x:Name="AgentsShareLabel" FontSize="13" TextWrapping="Wrap" />
+                                                <TextBlock x:Name="AgentsShareHint" Style="{ThemeResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
+                                            </StackPanel>
+                                            <ToggleSwitch AutomationProperties.Name="{x:Bind AgentsShareLabel.Text, Mode=OneWay}" AutomationProperties.HelpText="{x:Bind AgentsShareHint.Text, Mode=OneWay}" x:Name="AgentsShareToggle" Grid.Column="1" OnContent="" OffContent="" MinWidth="0" Toggled="OnAgentsToggled" VerticalAlignment="Center" />
+                                        </Grid>
+                                    </StackPanel>
+                                </Border>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- Card: connect -->
+                        <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                                BorderThickness="1"
+                                CornerRadius="8"
+                                Padding="16,14">
+                            <Grid ColumnSpacing="16">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <FontIcon Grid.Column="0" Glyph="&#xE71B;" FontSize="18" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" VerticalAlignment="Center" HorizontalAlignment="Center" Width="24" Height="24" />
+                                <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                                    <TextBlock x:Name="AgentsConnectTitleText" Style="{ThemeResource BodyStrongTextBlockStyle}" FontSize="14" />
+                                    <TextBlock x:Name="AgentsConnectSubtitleText"
+                                               Style="{ThemeResource CaptionTextBlockStyle}"
+                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                               TextWrapping="Wrap" />
+                                </StackPanel>
+                                <Button x:Name="AgentsCopyPromptButton" Grid.Column="2" Click="OnAgentsCopyPromptClick" VerticalAlignment="Center" />
+                            </Grid>
+                        </Border>
+
+                        <!-- Card: details -->
+                        <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                                BorderThickness="1"
+                                CornerRadius="8"
+                                Padding="16,14">
+                            <Grid ColumnSpacing="16">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <FontIcon Grid.Column="0" Glyph="&#xE946;" FontSize="18" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" VerticalAlignment="Center" HorizontalAlignment="Center" Width="24" Height="24" />
+                                <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                                    <TextBlock x:Name="AgentsDetailsTitleText" Style="{ThemeResource BodyStrongTextBlockStyle}" FontSize="14" />
+                                    <TextBlock x:Name="AgentsDetailsSubtitleText"
+                                               Style="{ThemeResource CaptionTextBlockStyle}"
+                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                               TextWrapping="Wrap" />
+                                </StackPanel>
+                                <Button x:Name="AgentsDetailsButton" Grid.Column="2" Click="OnAgentsDetailsClick" VerticalAlignment="Center" />
+                            </Grid>
+                        </Border>
                     </StackPanel>
 
                     <!-- ========================================== -->

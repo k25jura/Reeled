@@ -628,6 +628,7 @@ public sealed partial class SettingsPage : Page
             "AppearanceSection" => AppearanceSection,
             "EditorSection" => EditorSection,
             "SharingSection" => SharingSection,
+            "AgentsSection" => AgentsSection,
             "LocalizationSection" => LocalizationSection,
             "StorageSection" => StorageSection,
             "UpdateSection" => UpdateSection,
@@ -674,9 +675,9 @@ public sealed partial class SettingsPage : Page
 
     private void UpdateCategoryButtonColors(ElementTheme theme)
     {
-        var buttons = new[] { CatFoldersBtn, CatPlaybackBtn, CatAppearanceBtn, CatEditorBtn, CatSharingBtn, CatLanguageBtn, CatStorageBtn, CatUpdatesBtn, CatAboutBtn };
-        var icons = new[] { CatFoldersIcon, CatPlaybackIcon, CatAppearanceIcon, CatEditorIcon, CatSharingIcon, CatLanguageIcon, CatStorageIcon, CatUpdatesIcon, CatAboutIcon };
-        var texts = new[] { CatFoldersText, CatPlaybackText, CatAppearanceText, CatEditorText, CatSharingText, CatLanguageText, CatStorageText, CatUpdatesText, CatAboutText };
+        var buttons = new[] { CatFoldersBtn, CatPlaybackBtn, CatAppearanceBtn, CatEditorBtn, CatSharingBtn, CatAgentsBtn, CatLanguageBtn, CatStorageBtn, CatUpdatesBtn, CatAboutBtn };
+        var icons = new[] { CatFoldersIcon, CatPlaybackIcon, CatAppearanceIcon, CatEditorIcon, CatSharingIcon, CatAgentsIcon, CatLanguageIcon, CatStorageIcon, CatUpdatesIcon, CatAboutIcon };
+        var texts = new[] { CatFoldersText, CatPlaybackText, CatAppearanceText, CatEditorText, CatSharingText, CatAgentsText, CatLanguageText, CatStorageText, CatUpdatesText, CatAboutText };
 
         bool isLight = (theme == ElementTheme.Light);
         var selectedBrush = isLight ? LightSelectedBrush : DarkSelectedBrush;
@@ -706,7 +707,7 @@ public sealed partial class SettingsPage : Page
         string previousTag = _activeSectionTag;
         _activeSectionTag = sectionTag;
 
-        var buttons = new[] { CatFoldersBtn, CatPlaybackBtn, CatAppearanceBtn, CatEditorBtn, CatSharingBtn, CatLanguageBtn, CatStorageBtn, CatUpdatesBtn, CatAboutBtn };
+        var buttons = new[] { CatFoldersBtn, CatPlaybackBtn, CatAppearanceBtn, CatEditorBtn, CatSharingBtn, CatAgentsBtn, CatLanguageBtn, CatStorageBtn, CatUpdatesBtn, CatAboutBtn };
         Button? selectedBtn = null;
 
         for (int i = 0; i < buttons.Length; i++)
@@ -1126,6 +1127,7 @@ public sealed partial class SettingsPage : Page
             (AppearanceSection, "AppearanceSection"),
             (EditorSection, "EditorSection"),
             (SharingSection, "SharingSection"),
+            (AgentsSection, "AgentsSection"),
             (LocalizationSection, "LocalizationSection"),
             (StorageSection, "StorageSection"),
             (UpdateSection, "UpdateSection"),
@@ -1633,6 +1635,8 @@ public sealed partial class SettingsPage : Page
         if (CatLanguageText != null) CatLanguageText.Text = loc["Cat_Language"];
         if (CatSharingText != null) CatSharingText.Text = loc["Cat_Sharing"];
         LocalizeSharing(loc);
+        if (CatAgentsText != null) CatAgentsText.Text = loc["Cat_Agents"];
+        LocalizeAgents(loc);
         if (CatStorageText != null) CatStorageText.Text = loc["Cat_Storage"];
         if (CatUpdatesText != null) CatUpdatesText.Text = loc["Cat_Updates"];
         if (CatAboutText != null) CatAboutText.Text = loc["Cat_About"];

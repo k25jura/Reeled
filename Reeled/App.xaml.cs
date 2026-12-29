@@ -94,6 +94,8 @@ public partial class App : Application
         ApplyTheme(storage.CurrentSettings.AppTheme);
         WindowReveal.ActivateWhenDrawn(Window);
         _ = System.Threading.Tasks.Task.Run(ProjectFileRegistration.Ensure);
+        Services.GetRequiredService<ILocalStorageService>().CurrentSettings.Agents ??= new();
+        Reeled.Services.Agents.AgentServer.Apply();
 
         if (launchFiles.Count > 0) await OpenFilesAsync(launchFiles);
 

@@ -122,6 +122,7 @@ public class AppSettings
     public OsdPreferences Osd { get; set; } = new();
     public PlayerSessionPreferences PlayerSession { get; set; } = new();
     public SharePreferences Share { get; set; } = new();
+    public AgentPreferences Agents { get; set; } = new();
     /// <summary>Every share made, newest first; the library's Shared section lists their clips.</summary>
     public List<SharedLink> SharedLinks { get; set; } = new();
     /// <summary>Where snapshots go; empty = Pictures\Reeled.</summary>

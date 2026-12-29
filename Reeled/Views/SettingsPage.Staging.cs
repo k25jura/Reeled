@@ -21,7 +21,7 @@ public sealed partial class SettingsPage
     {
         _stagedSections = new FrameworkElement[]
         {
-            PlaybackSection, AppearanceSection, EditorSection, SharingSection,
+            PlaybackSection, AppearanceSection, EditorSection, SharingSection, AgentsSection,
             LocalizationSection, StorageSection, UpdateSection, AboutSection
         };
         foreach (var section in _stagedSections) section.Visibility = Visibility.Collapsed;

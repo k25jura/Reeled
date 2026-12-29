@@ -33,6 +33,7 @@ public sealed partial class HomePage : Page
         WireFileOps();
         WireMarquee();
         WireKeyboardAccess();
+        WireProjects();
 
         Helpers.CursorHelper.SetElementCursor(SidebarResizeHandle, Microsoft.UI.Input.InputSystemCursor.Create(Microsoft.UI.Input.InputSystemCursorShape.SizeWestEast));
 
@@ -370,6 +371,7 @@ public sealed partial class HomePage : Page
         if (ClipsHost == null || ClipsHostTranslate == null) return;
 
         _viewSwitchStoryboard?.Stop();
+        PlayProjectsTransition();
         if (IsReduceMotionEnabled())
         {
             ClipsHost.Opacity = 1.0;
@@ -441,7 +443,7 @@ public sealed partial class HomePage : Page
             if (SavedMomentsNavText != null) SavedMomentsNavText.Text = loc["Nav_SavedMoments"];
             if (SharedNavText != null) SharedNavText.Text = loc["Nav_Shared"];
             EditorNavText.Text = loc["Nav_ClipEditor"];
-            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(EditorNavButton, loc["Nav_ClipEditor"]);
+            LocalizeProjects(loc);
             if (FoldersHeaderNavText != null) FoldersHeaderNavText.Text = loc["Nav_Folders"];
             if (FoldersAddNavText != null) FoldersAddNavText.Text = loc["Nav_AddFolder"];
             if (SettingsNavText != null) SettingsNavText.Text = loc["Nav_Settings"];
@@ -563,7 +565,7 @@ public sealed partial class HomePage : Page
         UpdateNavButtonState(HomeNavButton, HomeSelectedBg, HomeNavIcon, HomeNavText, ViewModel.IsHomeSelected, animate);
         UpdateNavButtonState(FavoritesNavButton, FavoritesSelectedBg, FavoritesNavIcon, FavoritesNavText, ViewModel.IsFavoritesSelected, animate);
         UpdateNavButtonState(SavedMomentsNavButton, SavedMomentsSelectedBg, SavedMomentsNavIcon, SavedMomentsNavText, ViewModel.IsSavedMomentsSelected, animate);
-        UpdateNavButtonState(EditorNavButton, null, EditorNavIcon, EditorNavText, isSelected: false, animate: false);
+        UpdateNavButtonState(EditorNavButton, EditorSelectedBg, EditorNavIcon, EditorNavText, ViewModel.IsProjectsSelected, animate);
         UpdateNavButtonState(SharedNavButton, SharedSelectedBg, SharedNavIcon, SharedNavText, ViewModel.IsSharedSelected, animate);
     }
 
@@ -636,7 +638,7 @@ public sealed partial class HomePage : Page
             return;
 
         ActiveSectionKind newSection = ActiveSectionKind.None;
-        if (ViewModel.IsHomeSelected || ViewModel.IsFavoritesSelected || ViewModel.IsSavedMomentsSelected || ViewModel.IsSharedSelected)
+        if (ViewModel.IsHomeSelected || ViewModel.IsFavoritesSelected || ViewModel.IsSavedMomentsSelected || ViewModel.IsSharedSelected || ViewModel.IsProjectsSelected)
         {
             newSection = ActiveSectionKind.TopNav;
         }
@@ -674,9 +676,17 @@ public sealed partial class HomePage : Page
             else
                 AnimateIndicatorTo(targetY, animate);
         }
+        else if (ViewModel.IsProjectsSelected)
+        {
+            double targetY = GetTargetIndicatorY(EditorNavButton, 171);
+            if (isCrossSection && animate)
+                AnimateCrossSectionTransition(targetY);
+            else
+                AnimateIndicatorTo(targetY, animate);
+        }
         else if (ViewModel.IsSharedSelected)
         {
-            double targetY = GetTargetIndicatorY(SharedNavButton, 171);
+            double targetY = GetTargetIndicatorY(SharedNavButton, 212);
             if (isCrossSection && animate)
                 AnimateCrossSectionTransition(targetY);
             else
@@ -2587,18 +2597,21 @@ public sealed partial class HomePage : Page
 
         Add(Windows.System.VirtualKey.F, Windows.System.VirtualKeyModifiers.Control, () =>
         {
+            if (ViewModel.IsProjectsSelected) return false;
             SetSearchOpen(true, focus: true);
             return true;
         });
 
         Add(Windows.System.VirtualKey.O, Windows.System.VirtualKeyModifiers.Control, () =>
         {
-            OnOpenVideoFileClick(this, new RoutedEventArgs());
+            if (ViewModel.IsProjectsSelected) OnOpenProjectClick(this, new RoutedEventArgs());
+            else OnOpenVideoFileClick(this, new RoutedEventArgs());
             return true;
         });
 
         Add(Windows.System.VirtualKey.F5, Windows.System.VirtualKeyModifiers.None, () =>
         {
+            if (ViewModel.IsProjectsSelected) ProjectsPanel.Refresh();
             _ = ViewModel.RefreshClipsAsync();
             return true;
         });
@@ -2661,7 +2674,9 @@ public sealed partial class HomePage : Page
         };
 
     /// <summary>The card focused with the keyboard, else the one under the pointer or the last right-clicked one.</summary>
-    private GameClip? GetShortcutTargetClip() => KeyboardClip() ?? _hoveredClip ?? ViewModel.SelectedClip;
+    private GameClip? GetShortcutTargetClip() =>
+        // No clips on screen: a key must not reach the one that was last used in another section
+        ViewModel.IsProjectsSelected ? null : KeyboardClip() ?? _hoveredClip ?? ViewModel.SelectedClip;
 
     private void OnAutoscrollRendering(object? sender, object e)
     {
@@ -3675,11 +3690,6 @@ public sealed partial class HomePage : Page
     private async void OnAddFolderClick(object sender, RoutedEventArgs e)
     {
         await ViewModel.AddDirectoryAsync(App.WindowHandle);
-    }
-
-    private void OnOpenEditorClick(object sender, RoutedEventArgs e)
-    {
-        if (sender is FrameworkElement anchor) Helpers.EditorLauncher.ShowProjects(anchor);
     }
 
     private async void OnOpenVideoFileClick(object sender, RoutedEventArgs e)

@@ -325,10 +325,8 @@ public sealed partial class HomePage
             () => OnSavedMomentsTabClick(this, new RoutedEventArgs()), out _hMomentsCount, NavigationSection.SavedMoments,
             initiallyVisible: IsNavSectionShown(NavigationSection.SavedMoments));
 
-        var editor = CreateHorizontalItemButton("\uE8B2", loc["Nav_ClipEditor"], 0, out var editorLabel, out var editorIcon, out _);
-        _hNavEntries.Add((editor, () => false, editorLabel, editorIcon));
-        editor.Click += OnOpenEditorClick;
-        HorizontalNavItems.Children.Add(WrapHorizontalHost(editor, visible: true));
+        AddHorizontalTab("\uE8B2", loc["Nav_ClipEditor"], 0, () => ViewModel.IsProjectsSelected,
+            () => OnProjectsTabClick(this, new RoutedEventArgs()), out _, NavigationSection.Projects);
 
         _hSharedHost = AddHorizontalTab("", loc["Nav_Shared"], ViewModel.SharedCount, () => ViewModel.IsSharedSelected,
             () => OnSharedTabClick(this, new RoutedEventArgs()), out _hSharedCount, NavigationSection.Shared,
@@ -905,8 +903,8 @@ public sealed partial class HomePage
         menu.Opening += OnFlyoutOpening;
         menu.Opened += OnFlyoutOpened;
         menu.Items.Add(CreateOpenInNewTabItem(() => OpenSectionInNewTab(section)));
-        // Home can't be hidden, so it has nothing but the tab entry
-        if (section == NavigationSection.Home) return menu;
+        // Home and the editor can't be hidden, so they have nothing but the tab entry
+        if (section is NavigationSection.Home or NavigationSection.Projects) return menu;
         menu.Items.Add(new MenuFlyoutSeparator());
         var options = new[]
         {

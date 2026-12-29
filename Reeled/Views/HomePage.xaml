@@ -7,6 +7,7 @@
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
     xmlns:models="using:Reeled.Models"
     xmlns:viewmodels="using:Reeled.ViewModels"
+    xmlns:views="using:Reeled.Views"
     xmlns:controls="using:Reeled.Controls"
     mc:Ignorable="d"
     NavigationCacheMode="Required">
@@ -694,12 +695,19 @@
 
                         <!-- Clip Editor -->
                         <Border Padding="0,0,0,3">
-                        <Button AutomationProperties.Name="{x:Bind EditorNavText.Text, Mode=OneWay}" x:Name="EditorNavButton" Click="OnOpenEditorClick"
+                        <Button AutomationProperties.Name="{x:Bind EditorNavText.Text, Mode=OneWay}" x:Name="EditorNavButton" Click="OnProjectsTabClick"
                                 Style="{StaticResource NavTabButtonStyle}" PointerPressed="OnItemPointerPressed">
-                            <StackPanel Orientation="Horizontal" Height="38" Padding="14,0,12,0" Spacing="12">
-                                <FontIcon x:Name="EditorNavIcon" Glyph="&#xE8B2;" FontSize="16" />
-                                <TextBlock x:Name="EditorNavText" FontSize="13" VerticalAlignment="Center" />
-                            </StackPanel>
+                            <Grid Height="38">
+                                <Border x:Name="EditorSelectedBg"
+                                        Background="{ThemeResource SubtleFillColorSecondaryBrush}"
+                                        CornerRadius="6"
+                                        Opacity="0"
+                                        IsHitTestVisible="False" />
+                                <StackPanel Orientation="Horizontal" Padding="14,0,12,0" Spacing="12">
+                                    <FontIcon x:Name="EditorNavIcon" Glyph="&#xE8B2;" FontSize="16" />
+                                    <TextBlock x:Name="EditorNavText" FontSize="13" VerticalAlignment="Center" />
+                                </StackPanel>
+                            </Grid>
                         </Button>
                         </Border>
 
@@ -1046,7 +1054,8 @@
 
                         <!-- Every piece sits in the same 17px centred slot the rolling counters use, so numbers and
                              words share one baseline -->
-                        <StackPanel Orientation="Horizontal" Spacing="7" VerticalAlignment="Center">
+                        <StackPanel Orientation="Horizontal" Spacing="7" VerticalAlignment="Center"
+                                    Visibility="{x:Bind ViewModel.IsProjectsSelected, Mode=OneWay, Converter={StaticResource InverseBoolToVisibilityConverter}}">
                             <StackPanel Orientation="Horizontal" Spacing="4">
                                 <controls:RollingCounter Value="{x:Bind ViewModel.TotalClipsCount, Mode=OneWay}"
                                                          FontSize="12.5"
@@ -1099,10 +1108,13 @@
                                            VerticalAlignment="Center" />
                             </Grid>
                         </StackPanel>
+                        <Grid Height="17" Visibility="{x:Bind ViewModel.IsProjectsSelected, Mode=OneWay, Converter={StaticResource BoolToVisibilityConverter}}">
+                            <TextBlock x:Name="ProjectsCountText" FontSize="12.5" Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" />
+                        </Grid>
                     </StackPanel>
 
                     <!-- Open file & Search (grows leftward inside the * column; never moves Tags/Sort/View) -->
-                    <StackPanel Grid.Column="1" x:Name="HeaderSearchGroup" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                    <StackPanel Grid.Column="1" x:Name="HeaderSearchGroup" Visibility="{x:Bind ViewModel.IsProjectsSelected, Mode=OneWay, Converter={StaticResource InverseBoolToVisibilityConverter}}" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
                         <StackPanel.RenderTransform>
                             <TranslateTransform x:Name="HeaderSearchTranslate" X="0" />
                         </StackPanel.RenderTransform>
@@ -1168,9 +1180,28 @@
                             <TranslateTransform x:Name="HeaderToolbarTranslate" X="0" />
                         </StackPanel.RenderTransform>
 
+                        <!-- Clip editor section: new and open take the place of the clip tools -->
+                        <Button AutomationProperties.Name="{x:Bind NewProjectText.Text, Mode=OneWay}" x:Name="NewProjectButton" Click="OnNewProjectClick"
+                                Style="{ThemeResource AccentButtonStyle}" Padding="10,5,12,5" CornerRadius="6" MinHeight="32"
+                                Visibility="{x:Bind ViewModel.IsProjectsSelected, Mode=OneWay, Converter={StaticResource BoolToVisibilityConverter}}">
+                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                <FontIcon Glyph="&#xE710;" FontSize="13" />
+                                <TextBlock x:Name="NewProjectText" FontSize="12.5" />
+                            </StackPanel>
+                        </Button>
+                        <Button AutomationProperties.Name="{x:Bind OpenProjectText.Text, Mode=OneWay}" x:Name="OpenProjectButton" Click="OnOpenProjectClick"
+                                Padding="10,5,12,5" CornerRadius="6" MinHeight="32"
+                                Visibility="{x:Bind ViewModel.IsProjectsSelected, Mode=OneWay, Converter={StaticResource BoolToVisibilityConverter}}">
+                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                <FontIcon Glyph="&#xE838;" FontSize="13" />
+                                <TextBlock x:Name="OpenProjectText" FontSize="12.5" />
+                            </StackPanel>
+                        </Button>
+
                         <!-- Tags filter: the user's tags and folder tags (a searchable picker, set in code);
                              the label carries the active filter count -->
                         <DropDownButton AutomationProperties.Name="{x:Bind TagsFilterText.Text, Mode=OneWay}" x:Name="TagsFilterButton"
+                                        Visibility="{x:Bind ViewModel.IsProjectsSelected, Mode=OneWay, Converter={StaticResource InverseBoolToVisibilityConverter}}"
                                         Padding="10,5,10,5"
                                         CornerRadius="6"
                                         MinHeight="32"
@@ -1183,6 +1214,7 @@
 
                         <!-- Sort DropDown Button -->
                         <DropDownButton AutomationProperties.Name="{x:Bind CurrentSortText.Text, Mode=OneWay}" x:Name="SortOptionsButton"
+                                        Visibility="{x:Bind ViewModel.IsProjectsSelected, Mode=OneWay, Converter={StaticResource InverseBoolToVisibilityConverter}}"
                                         Padding="10,5,10,5"
                                         CornerRadius="6"
                                         MinHeight="32"
@@ -1213,6 +1245,7 @@
 
                         <!-- View Options DropDown Button -->
                         <DropDownButton AutomationProperties.Name="{x:Bind ViewOptionsText.Text, Mode=OneWay}" x:Name="ViewOptionsButton"
+                                        Visibility="{x:Bind ViewModel.IsProjectsSelected, Mode=OneWay, Converter={StaticResource InverseBoolToVisibilityConverter}}"
                                         Padding="10,5,10,5"
                                         CornerRadius="6"
                                         MinHeight="32"
@@ -1251,6 +1284,7 @@
 
             <!-- Clip Cards Grid Container (fades/slides in when the sidebar view changes) -->
             <Grid Grid.Row="2" x:Name="ClipsHost"
+                  Visibility="{x:Bind ViewModel.IsProjectsSelected, Mode=OneWay, Converter={StaticResource InverseBoolToVisibilityConverter}}"
                   Background="Transparent"
                   AllowDrop="True"
                   DragOver="OnClipsAreaDragOver"
@@ -1916,6 +1950,13 @@
                     <Border CornerRadius="10" BorderBrush="{ThemeResource AccentFillColorDefaultBrush}" BorderThickness="2" />
                 </Grid>
             </Grid>
+
+            <!-- The clip editor's projects -->
+            <views:ProjectsView Grid.Row="2" x:Name="ProjectsPanel" Visibility="{x:Bind ViewModel.IsProjectsSelected, Mode=OneWay, Converter={StaticResource BoolToVisibilityConverter}}">
+                <views:ProjectsView.RenderTransform>
+                    <TranslateTransform x:Name="ProjectsTranslate" />
+                </views:ProjectsView.RenderTransform>
+            </views:ProjectsView>
 
             <!-- The tab strip sits in the title-bar row at the top of the content (built in HomePage.Tabs.cs) -->
             <Grid x:Name="TabStripOverlayMain" Grid.RowSpan="3" Height="40" VerticalAlignment="Top" />

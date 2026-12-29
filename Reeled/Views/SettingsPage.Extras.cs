@@ -467,6 +467,7 @@ public sealed partial class SettingsPage
         var settings = Storage.CurrentSettings;
         if (settings.RecentEditorProjects.Count == 0) return;
         settings.RecentEditorProjects.Clear();
+        Services.Editing.EditorProjects.NotifyChanged();
         await Storage.SaveSettingsAsync(settings);
         UpdateEditorRecentStats(ViewModel.Loc);
         ShowToast(ViewModel.Loc["Settings_EditorRecentCleared"], SettingsViewModel.StatusGlyphs.Cleared, false);

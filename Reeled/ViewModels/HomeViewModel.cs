@@ -23,7 +23,8 @@ public enum NavigationSection
     Favorites,
     SavedMoments,
     Folder,
-    Shared
+    Shared,
+    Projects
 }
 
 public partial class HomeViewModel : ObservableObject
@@ -46,6 +47,7 @@ public partial class HomeViewModel : ObservableObject
     [NotifyPropertyChangedFor(nameof(IsFavoritesSelected))]
     [NotifyPropertyChangedFor(nameof(IsSavedMomentsSelected))]
     [NotifyPropertyChangedFor(nameof(IsSharedSelected))]
+    [NotifyPropertyChangedFor(nameof(IsProjectsSelected))]
     [NotifyPropertyChangedFor(nameof(IsFolderSelected))]
     [NotifyPropertyChangedFor(nameof(CurrentDirectoryTitle))]
     [NotifyPropertyChangedFor(nameof(CurrentDirectoryPath))]
@@ -58,6 +60,7 @@ public partial class HomeViewModel : ObservableObject
     public bool IsHomeSelected => CurrentSection == NavigationSection.Home;
     public bool IsFavoritesSelected => CurrentSection == NavigationSection.Favorites;
     public bool IsSavedMomentsSelected => CurrentSection == NavigationSection.SavedMoments;
+    public bool IsProjectsSelected => CurrentSection == NavigationSection.Projects;
     public bool IsFolderSelected => CurrentSection == NavigationSection.Folder;
 
     public int AllClipsCount => AllClips.Count;
@@ -192,6 +195,7 @@ public partial class HomeViewModel : ObservableObject
         NavigationSection.Favorites => _localizationService["Nav_Favorites"],
         NavigationSection.SavedMoments => _localizationService["Nav_SavedMoments"],
         NavigationSection.Shared => _localizationService["Nav_Shared"],
+        NavigationSection.Projects => _localizationService["Nav_ClipEditor"],
         NavigationSection.Folder => SelectedDirectory != null
             ? (!string.IsNullOrEmpty(SelectedDirectory.Name) ? SelectedDirectory.Name : _localizationService["Breadcrumb_Library"])
             : _localizationService["Breadcrumb_GameplayLibrary"],
@@ -469,6 +473,16 @@ public partial class HomeViewModel : ObservableObject
         return Task.CompletedTask;
     }
 
+    /// <summary>The clip editor's projects: a section with no clips of its own (see ProjectsView).</summary>
+    [RelayCommand]
+    public Task SelectProjectsAsync()
+    {
+        CurrentSection = NavigationSection.Projects;
+        SelectedDirectory = null;
+        RefreshCurrentViewClips();
+        return Task.CompletedTask;
+    }
+
     public async Task SelectDirectoryAsync(DirectoryNode node)
     {
         if (CurrentSection == NavigationSection.Folder && SelectedDirectory == node)
@@ -707,6 +721,10 @@ public partial class HomeViewModel : ObservableObject
         else if (CurrentSection == NavigationSection.Shared)
         {
             await SelectSharedAsync();
+        }
+        else if (CurrentSection == NavigationSection.Projects)
+        {
+            await SelectProjectsAsync();
         }
         else
         {

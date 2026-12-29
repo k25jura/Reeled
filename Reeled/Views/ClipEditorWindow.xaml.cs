@@ -49,7 +49,7 @@ public sealed partial class ClipEditorWindow : Window
         (TimeSpan Start, TimeSpan Length)? range = null, ShareDestination? destination = null, string? projectFile = null)
     {
         initialClip = clip;
-        initialProject = projectFile;
+        initialProject = openingProject = projectFile;
         initialPosition = position;
         initialRange = range;
         this.destination = destination;

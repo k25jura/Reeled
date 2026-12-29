@@ -17,9 +17,11 @@ namespace Reeled.Views;
 
 public sealed partial class ClipEditorWindow
 {
-    private sealed record ProjectFile(int Version, EditSequence Sequence);
     private EditSequence? cleanSequence;
-    private string? projectPath;
+    private string? projectPath, openingProject;
+
+    /// <summary>The project this window has open or is opening.</summary>
+    internal string? ProjectPath => projectPath ?? openingProject;
     private int activeProjectTab = 2;
     private Guid? selectedElement;
     private bool projectPanelOpen, closeApproved, projectDialogOpen;
@@ -389,6 +391,8 @@ public sealed partial class ClipEditorWindow
         })) projectDialogOpen = false;
     }
 
+    internal void BringToFront() => ActivateForClose();
+
     private void ActivateForClose()
     {
         if (closed) return;
@@ -435,6 +439,7 @@ public sealed partial class ClipEditorWindow
                 var file = await picker.PickSaveFileAsync();
                 if (file == null || closed) return false;
                 path = file.Path;
+                if (EditorLauncher.IsOpenElsewhere(path, this)) throw new IOException(L("ProjectOpenElsewhere"));
             }
             var sequence = document.Sequence;
             var temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
@@ -449,7 +454,7 @@ public sealed partial class ClipEditorWindow
             UpdateProjectTitle();
             Status.Text = L("ProjectSaved");
             SettingsMessage.Text = L("ProjectSaved");
-            await EditorLauncher.RememberProjectAsync(path);
+            await EditorProjects.RememberAsync(path);
             return true;
         }
         catch (Exception ex) { if (!closed) SettingsMessage.Text = Status.Text = ex.Message; return false; }
@@ -472,10 +477,10 @@ public sealed partial class ClipEditorWindow
             foreach (var part in sequence.Segments)
                 sources[part.Source.Path] = library.ResolveOrCreateClip(new FileInfo(part.Source.Path));
             LoadProject(sequence, path);
-            await EditorLauncher.RememberProjectAsync(path);
+            await EditorProjects.RememberAsync(path);
         }
         catch (Exception ex) { if (!closed) Status.Text = ex.Message; }
-        finally { projectDialogOpen = false; }
+        finally { projectDialogOpen = false; openingProject = null; }
     }
 
     private static EditSegment MigrateClipEffects(EditSegment segment)

@@ -31,6 +31,10 @@ public static class ThemeBrushes
         bool light = theme == ElementTheme.Light;
         if (Cache.TryGetValue((key, light), out var cached)) return cached;
 
+        // WinUI's own red follows Windows' theme even in the Light dictionary: a pale pink on white
+        if (key == "SystemFillColorCriticalBrush")
+            return Cache[(key, light)] = new SolidColorBrush(light ? Windows.UI.Color.FromArgb(255, 0xC4, 0x2B, 0x1C) : Windows.UI.Color.FromArgb(255, 0xFF, 0x99, 0xA4));
+
         var resources = Application.Current?.Resources;
         if (resources != null)
         {

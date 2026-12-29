@@ -65,6 +65,10 @@ public sealed partial class SettingsPage : Page
             {
                 RenderUpdateNotes();
             }
+            else if (e.PropertyName == nameof(SettingsViewModel.IsCheckingForUpdates))
+            {
+                UpdateCheckRing();
+            }
             else if (e.PropertyName == nameof(SettingsViewModel.IsDownloadingUpdate))
             {
                 AnimateDownloadStateTransition(ViewModel.IsDownloadingUpdate);
@@ -1189,6 +1193,15 @@ public sealed partial class SettingsPage : Page
     private DispatcherTimer? _toastTimer;
     private bool _isToastShown;
 
+    private Storyboard? _toastStoryboard;
+
+    private void UpdateCheckRing()
+    {
+        bool checking = ViewModel.IsCheckingForUpdates;
+        CheckUpdatesRingHost.Child = checking ? new ProgressRing { IsActive = true, Width = 14, Height = 14, MinWidth = 0, MinHeight = 0 } : null;
+        CheckUpdatesRingHost.Visibility = checking ? Visibility.Visible : Visibility.Collapsed;
+    }
+
     private AcrylicBrush? _toastAcrylic;
 
     /// <summary>A share that finished in the background (its dialog was hidden).</summary>
@@ -1209,15 +1222,15 @@ public sealed partial class SettingsPage : Page
         Helpers.Backdrop.ApplyAppSurface(_toastAcrylic, Helpers.ThemeBrushes.ThemeOf(this));
 
         _toastTimer?.Stop();
-        if (!_isToastShown)
-        {
-            _isToastShown = true;
-            SettingsToast.Visibility = Visibility.Visible;
-            var sb = new Storyboard();
-            sb.Children.Add(Helpers.Motion.Spline(SettingsToast, "Opacity", 1, Helpers.Motion.Medium, from: 0));
-            sb.Children.Add(Helpers.Motion.Spline(SettingsToastTranslation, "Y", 0, Helpers.Motion.Long, from: 16));
-            Helpers.Motion.BeginExact(sb);
-        }
+        // A message over one still showing (or on its way out) comes in again, just from closer by
+        _toastStoryboard?.Stop();
+        SettingsToast.Visibility = Visibility.Visible;
+        var enter = new Storyboard();
+        enter.Children.Add(Helpers.Motion.Spline(SettingsToast, "Opacity", 1, Helpers.Motion.Medium, from: _isToastShown ? 0.4 : 0));
+        enter.Children.Add(Helpers.Motion.Spline(SettingsToastTranslation, "Y", 0, Helpers.Motion.Long, from: _isToastShown ? 8 : 16));
+        _isToastShown = true;
+        _toastStoryboard = enter;
+        Helpers.Motion.BeginExact(enter);
 
         _toastTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(isError ? 5000 : 3200) };
         _toastTimer.Tick += (s, e) =>
@@ -1234,6 +1247,7 @@ public sealed partial class SettingsPage : Page
             };
             Helpers.Motion.BeginExact(sb);
         };
+            _toastStoryboard = sb;
         _toastTimer.Start();
     }
 

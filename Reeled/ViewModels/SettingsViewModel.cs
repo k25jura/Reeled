@@ -1054,19 +1054,40 @@ public partial class SettingsViewModel : ObservableObject
         }
     }
 
-    [RelayCommand]
+    // Set while a check has to say how it went: the user asked, or asked again during a background check
+    private bool _announceUpdateCheck;
+
+    // The button stays enabled during a check, so it keeps the keyboard focus; extra clicks join the running one
+    [RelayCommand(AllowConcurrentExecutions = true)]
     public Task CheckForUpdatesAsync() => CheckForUpdatesCoreAsync(silent: false);
 
     private async Task CheckForUpdatesCoreAsync(bool silent)
     {
-        if (IsCheckingForUpdates || IsDownloadingUpdate || IsPreparingUpdate || _isApplyingUpdate) return;
+        if (IsCheckingForUpdates)
+        {
+            if (!silent) _announceUpdateCheck = true;
+            return;
+        }
+        if (IsDownloadingUpdate || IsPreparingUpdate || _isApplyingUpdate)
+        {
+            if (!silent)
+            {
+                MarkStatus(StatusGlyphs.UpdateAvailable);
+                UpdatesStatusMessage = UpdateStatusFormatted;
+            }
+            return;
+        }
 
+        _announceUpdateCheck = !silent;
         IsCheckingForUpdates = true;
         RefreshUpdateStatusText();
 
         try
         {
+            // An answer that comes back at once still shows the ring long enough to be seen
+            var shown = silent ? Task.CompletedTask : Task.Delay(700);
             var info = await _updateService.CheckForUpdatesAsync();
+            await shown;
 
             if (info.IsUpdateAvailable)
             {
@@ -1086,7 +1107,7 @@ public partial class SettingsViewModel : ObservableObject
                 }
                 IsUpdateAvailable = true;
 
-                if (!silent)
+                if (_announceUpdateCheck)
                 {
                     MarkStatus(StatusGlyphs.UpdateAvailable);
                     UpdatesStatusMessage = string.Format(_localizationService["Updates_StatusAvailableFormat"], tag);
@@ -1104,13 +1125,28 @@ public partial class SettingsViewModel : ObservableObject
             }
             else if (!string.IsNullOrEmpty(info.ErrorMessage))
             {
-                if (!silent)
+                if (_announceUpdateCheck)
                 {
                     MarkStatus(StatusGlyphs.Error, error: true);
                     UpdatesStatusMessage = string.Format(_localizationService["Updates_ErrorCheck"], info.ErrorMessage);
                 }
             }
-            else if (!silent && !IsUpdateAvailable)
+            else if (IsUpdateAvailable && !IsUpdateReadyToInstall)
+            {
+                // The release offered earlier was withdrawn
+                IsUpdateAvailable = false;
+                if (_announceUpdateCheck)
+                {
+                    MarkStatus(StatusGlyphs.UpToDate);
+                    UpdatesStatusMessage = string.Format(_localizationService["Updates_NoUpdates"], info.CurrentVersion);
+                }
+            }
+            else if (_announceUpdateCheck && IsUpdateReadyToInstall)
+            {
+                MarkStatus(StatusGlyphs.UpdateAvailable);
+                UpdatesStatusMessage = string.Format(_localizationService["Updates_StatusReadyFormat"], UpdateAvailableVersion);
+            }
+            else if (_announceUpdateCheck)
             {
                 MarkStatus(StatusGlyphs.UpToDate);
                 UpdatesStatusMessage = string.Format(_localizationService["Updates_NoUpdates"], info.CurrentVersion);
@@ -1126,7 +1162,7 @@ public partial class SettingsViewModel : ObservableObject
         }
         catch (Exception ex)
         {
-            if (!silent)
+            if (_announceUpdateCheck)
             {
                 MarkStatus(StatusGlyphs.Error, error: true);
                 UpdatesStatusMessage = string.Format(_localizationService["Updates_ErrorCheck"], ex.Message);

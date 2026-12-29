@@ -10,6 +10,9 @@ public class AgentPreferences
     public bool Organize { get; set; } = true;
     public bool Create { get; set; } = true;
     public bool ShareAndDelete { get; set; }
+    /// <summary>Whether Reeled asks each time. Turned off here or with "don't ask again" in the question itself.</summary>
+    public bool AskBeforeSharing { get; set; } = true;
+    public bool AskBeforeDeleting { get; set; } = true;
 
     public bool Allows(AgentPermission permission) => Enabled && permission switch
     {

@@ -1305,7 +1305,7 @@
   "Agents_AllowCreate": "Створювати кліпи",
   "Agents_AllowCreateHint": "Обрізані копії та чернетки в редакторі. Оригінали ніколи не змінюються.",
   "Agents_AllowShareAndDelete": "Поширювати й видаляти",
-  "Agents_AllowShareAndDeleteHint": "Reeled щоразу питатиме вас. Видалені кліпи потрапляють до Кошика.",
+  "Agents_AllowShareAndDeleteHint": "Посилання доступні всім, хто їх має. Видалені кліпи потрапляють до Кошика.",
   "Agents_ConnectTitle": "Підключіть свого агента",
   "Agents_ConnectSubtitle": "Скопіюйте запит і вставте його своєму агенту. У ньому пояснено, як налаштувати підключення.",
   "Agents_CopyPrompt": "Копіювати запит",
@@ -1330,5 +1330,11 @@
   "Agents_ConfirmDeleteNote": "Їх буде переміщено до Кошика, звідки їх можна відновити.",
   "Agents_ConfirmDeleteButton": "Видалити",
   "Agents_ConfirmNo": "Не дозволяти",
-  "Agents_ConfirmTime": "Без відповіді за {0} буде відмова"
+  "Agents_ConfirmTime": "Відмова через {0}",
+  "Agents_AskShare": "Питати мене перед поширенням",
+  "Agents_AskDelete": "Питати мене перед видаленням",
+  "Agents_AskDeleteHint": "Reeled завжди питатиме, якщо кліпів більше ніж {0} за раз",
+  "Agents_ConfirmDontAsk": "Надалі дозволяти без запитань",
+  "Agents_ConfirmDontAskHint": "Це можна змінити в налаштуваннях, у розділі «ШІ-агенти»",
+  "Agents_ConfirmPart": "Лише {0}"
 }

@@ -2446,6 +2446,31 @@
                                             </StackPanel>
                                             <ToggleSwitch AutomationProperties.Name="{x:Bind AgentsShareLabel.Text, Mode=OneWay}" AutomationProperties.HelpText="{x:Bind AgentsShareHint.Text, Mode=OneWay}" x:Name="AgentsShareToggle" Grid.Column="1" OnContent="" OffContent="" MinWidth="0" Toggled="OnAgentsToggled" VerticalAlignment="Center" />
                                         </Grid>
+                                        <Border x:Name="AgentsAskHost" Padding="24,0,0,0" SizeChanged="OnRevealClipSizeChanged" Visibility="Collapsed" Opacity="0">
+                                            <StackPanel>
+                                                <Grid ColumnSpacing="12" MinHeight="40">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="Auto" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <StackPanel VerticalAlignment="Center">
+                                                        <TextBlock x:Name="AgentsAskShareLabel" FontSize="13" TextWrapping="Wrap" />
+                                                    </StackPanel>
+                                                    <ToggleSwitch AutomationProperties.Name="{x:Bind AgentsAskShareLabel.Text, Mode=OneWay}" x:Name="AgentsAskShareToggle" Grid.Column="1" OnContent="" OffContent="" MinWidth="0" Toggled="OnAgentsToggled" VerticalAlignment="Center" />
+                                                </Grid>
+                                                <Grid ColumnSpacing="12" MinHeight="40">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="Auto" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <StackPanel VerticalAlignment="Center">
+                                                        <TextBlock x:Name="AgentsAskDeleteLabel" FontSize="13" TextWrapping="Wrap" />
+                                                        <TextBlock x:Name="AgentsAskDeleteHint" Style="{ThemeResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
+                                                    </StackPanel>
+                                                    <ToggleSwitch AutomationProperties.Name="{x:Bind AgentsAskDeleteLabel.Text, Mode=OneWay}" AutomationProperties.HelpText="{x:Bind AgentsAskDeleteHint.Text, Mode=OneWay}" x:Name="AgentsAskDeleteToggle" Grid.Column="1" OnContent="" OffContent="" MinWidth="0" Toggled="OnAgentsToggled" VerticalAlignment="Center" />
+                                                </Grid>
+                                            </StackPanel>
+                                        </Border>
                                     </StackPanel>
                                 </Border>
                             </StackPanel>

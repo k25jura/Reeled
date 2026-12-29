@@ -25,6 +25,10 @@ internal static class AgentServer
     private static readonly Lock Gate = new();
     private static CancellationTokenSource? _running;
 
+    /// <summary>A question was turned off from the question itself, so an open Settings page has to catch up. UI thread.</summary>
+    internal static event Action? PreferencesChanged;
+    internal static void NotifyPreferencesChanged() => PreferencesChanged?.Invoke();
+
     private static AgentPreferences Prefs => App.GetService<ILocalStorageService>().CurrentSettings.Agents;
 
     /// <summary>Starts or stops listening to match the setting. Stopping also ends calls in progress.</summary>

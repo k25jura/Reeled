@@ -1305,7 +1305,7 @@
   "Agents_AllowCreate": "Make clips",
   "Agents_AllowCreateHint": "Trimmed copies and editor drafts. Originals are never changed.",
   "Agents_AllowShareAndDelete": "Share and delete",
-  "Agents_AllowShareAndDeleteHint": "Reeled asks you every single time. Deleted clips go to the Recycle Bin.",
+  "Agents_AllowShareAndDeleteHint": "Shared links are public. Deleted clips go to the Recycle Bin.",
   "Agents_ConnectTitle": "Connect your agent",
   "Agents_ConnectSubtitle": "Copy the prompt and paste it into your agent. It explains how to set up the connection.",
   "Agents_CopyPrompt": "Copy prompt",
@@ -1330,5 +1330,11 @@
   "Agents_ConfirmDeleteNote": "They go to the Recycle Bin, where you can restore them.",
   "Agents_ConfirmDeleteButton": "Delete",
   "Agents_ConfirmNo": "Don't allow",
-  "Agents_ConfirmTime": "No answer in {0} means no"
+  "Agents_ConfirmTime": "No answer in {0} means no",
+  "Agents_AskShare": "Ask me before sharing",
+  "Agents_AskDelete": "Ask me before deleting",
+  "Agents_AskDeleteHint": "Reeled always asks when it's more than {0} clips at once",
+  "Agents_ConfirmDontAsk": "Allow without asking from now on",
+  "Agents_ConfirmDontAskHint": "You can change this in Settings, under AI agents",
+  "Agents_ConfirmPart": "Only {0}"
 }

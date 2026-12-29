@@ -132,12 +132,13 @@ public sealed partial class SettingsPage : Page
         }
 
         this.SizeChanged += (s, e) => UpdateTitleBarDragArea();
+        Services.Agents.AgentServer.PreferencesChanged += () => SyncAgents(animate: false);
 
         ViewModel.Loc.LanguageChanged += (s, e) =>
         {
             ApplyLocalization(ViewModel.Loc);
-            UpdateTitleBarDragArea();
             ResetDefaultsHeaderText.Visibility = Visibility.Visible; // its new width decides whether it stays
+            UpdateTitleBarDragArea();
         };
 
         ActualThemeChanged += (s, e) =>

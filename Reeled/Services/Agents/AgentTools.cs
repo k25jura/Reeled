@@ -324,9 +324,8 @@ internal sealed class AgentTools(string client, CancellationToken token)
 
         // The very thing the user agreed to is what runs: nothing is read again from the settings afterwards
         var request = new ShareRequest(clip, prefs.Quality, prefs.Destination, part ? start : null, part ? end - start : null);
-        string name = part ? $"{clip.DisplayName}  ({Clock(start)} - {Clock(end!.Value)})" : clip.DisplayName;
-        await ConfirmAsync(_loc["Agents_ConfirmShareTitle"], [name],
-            string.Format(_loc["Agents_ConfirmShareNote"], ShareUploader.HostName(prefs.Destination)), _loc["Agents_ConfirmShareButton"]);
+        string? range = part ? $"{Clock(start)} - {Clock(end!.Value)}" : null;
+        await ConfirmAsync(new AgentQuestion(client, false, [clip], range, ShareUploader.HostName(prefs.Destination)), _settings.Agents.AskBeforeSharing);
         if (service.Current?.IsRunning == true) throw new AgentException("Reeled started sharing another clip meanwhile. Try again when it's done.");
 
         var job = service.Start(request);
@@ -344,15 +343,22 @@ internal sealed class AgentTools(string client, CancellationToken token)
     private async Task<object> DeleteClipsAsync()
     {
         var clips = Clips();
-        string title = clips.Count == 1 ? _loc["Agents_ConfirmDeleteTitleOne"] : string.Format(_loc["Agents_ConfirmDeleteTitle"], clips.Count);
-        await ConfirmAsync(title, clips.Select(c => c.FilePath).ToList(), _loc["Agents_ConfirmDeleteNote"], _loc["Agents_ConfirmDeleteButton"]);
+        await ConfirmAsync(new AgentQuestion(client, true, clips, null, null),
+            _settings.Agents.AskBeforeDeleting || clips.Count > AgentCatalog.MaxUnaskedDeletes);
         int failed = await _library.DeleteClipsAsync(clips);
         return new { deleted = clips.Count - failed, failed, where = "Recycle Bin" };
     }
 
-    private async Task ConfirmAsync(string title, IReadOnlyList<string> items, string note, string button)
+    private async Task ConfirmAsync(AgentQuestion question, bool ask)
     {
-        var answer = await AgentConfirmWindow.AskAsync(client, title, items, note, button, token);
+        string names = string.Join(", ", question.Clips.Select(c => c.FilePath));
+        string action = question.Delete ? "delete" : "share";
+        if (!ask)
+        {
+            AgentLog.Add(client, "confirmation", $"not asked, {action}: {names}");
+            return;
+        }
+        var (answer, remember) = await AgentConfirmWindow.AskAsync(question, token);
         token.ThrowIfCancellationRequested();
         switch (answer)
         {
@@ -361,7 +367,12 @@ internal sealed class AgentTools(string client, CancellationToken token)
             case AgentAnswer.No: throw new AgentException("The user said no in Reeled. Nothing was done.");
         }
         AgentServer.Require(AgentPermission.ShareAndDelete);
-        AgentLog.Add(client, "confirmation", $"the user clicked \"{button}\" for: {string.Join(", ", items)}");
+        AgentLog.Add(client, "confirmation", $"the user allowed it, {action}: {names}{(remember ? " (and turned the question off)" : "")}");
+        if (!remember) return;
+        if (question.Delete) _settings.Agents.AskBeforeDeleting = false;
+        else _settings.Agents.AskBeforeSharing = false;
+        await App.GetService<ILocalStorageService>().SaveSettingsAsync(_settings);
+        AgentServer.NotifyPreferencesChanged();
     }
 
     // ---- Arguments --------------------------------------------------------------------------------

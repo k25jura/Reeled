@@ -36,6 +36,9 @@ public sealed partial class SettingsPage
         AgentsCreateHint.Text = loc["Agents_AllowCreateHint"];
         AgentsShareLabel.Text = loc["Agents_AllowShareAndDelete"];
         AgentsShareHint.Text = loc["Agents_AllowShareAndDeleteHint"];
+        AgentsAskShareLabel.Text = loc["Agents_AskShare"];
+        AgentsAskDeleteLabel.Text = loc["Agents_AskDelete"];
+        AgentsAskDeleteHint.Text = string.Format(loc["Agents_AskDeleteHint"], AgentCatalog.MaxUnaskedDeletes);
         AgentsConnectTitleText.Text = loc["Agents_ConnectTitle"];
         AgentsConnectSubtitleText.Text = loc["Agents_ConnectSubtitle"];
         AgentsCopyPromptButton.Content = loc["Agents_CopyPrompt"];
@@ -54,20 +57,25 @@ public sealed partial class SettingsPage
         AgentsOrganizeToggle.IsOn = prefs.Organize;
         AgentsCreateToggle.IsOn = prefs.Create;
         AgentsShareToggle.IsOn = prefs.ShareAndDelete;
+        AgentsAskShareToggle.IsOn = prefs.AskBeforeSharing;
+        AgentsAskDeleteToggle.IsOn = prefs.AskBeforeDeleting;
         _syncingAgents = false;
         AgentsCopyPromptButton.IsEnabled = prefs.Enabled;
+        SetConditionalReveal(AgentsAskHost, prefs.ShareAndDelete, animate);
         SetConditionalReveal(AgentsPermissionsHost, prefs.Enabled, animate);
     }
 
     private void OnAgentsToggled(object sender, RoutedEventArgs e)
     {
-        if (_syncingAgents || _isInitializing || AgentsShareToggle == null) return;
+        if (_syncingAgents || _isInitializing || AgentsAskDeleteToggle == null) return;
         var prefs = AgentPrefs;
         prefs.Enabled = AgentsEnabledToggle.IsOn;
         prefs.Read = AgentsReadToggle.IsOn;
         prefs.Organize = AgentsOrganizeToggle.IsOn;
         prefs.Create = AgentsCreateToggle.IsOn;
         prefs.ShareAndDelete = AgentsShareToggle.IsOn;
+        prefs.AskBeforeSharing = AgentsAskShareToggle.IsOn;
+        prefs.AskBeforeDeleting = AgentsAskDeleteToggle.IsOn;
         _ = Storage.SaveSettingsAsync(Storage.CurrentSettings);
         AgentServer.Apply();
         SyncAgents(animate: true);

@@ -1256,7 +1256,7 @@
                             </StackPanel>
                             <DropDownButton.Flyout>
                                 <MenuFlyout x:Name="ViewMenuFlyout" Placement="BottomEdgeAlignedRight" Opening="OnFlyoutOpening" Opened="OnFlyoutOpened">
-                                    <controls:SliderMenuItem x:Name="CardSizeItem" Style="{StaticResource SliderMenuItemStyle}" Step="10" KeyStep="20" ValueChangedByUser="OnCardSizeChanged" />
+                                    <controls:SliderMenuItem x:Name="CardSizeItem" Style="{StaticResource SliderMenuItemStyle}" Step="2" KeyStep="20" ValueChangedByUser="OnCardSizeChanged" />
                                     <MenuFlyoutSeparator x:Name="ViewDensitySeparator" />
                                     <MenuFlyoutItem x:Name="ViewGroupingHeader" Text="Group by Date" IsEnabled="False" />
                                     <RadioMenuFlyoutItem x:Name="ViewGroupingNoneItem" GroupName="ViewGrouping" Click="OnViewGroupingItemClick" Tag="0">

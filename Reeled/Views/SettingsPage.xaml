@@ -1591,7 +1591,7 @@
                                             <ColumnDefinition Width="Auto" />
                                         </Grid.ColumnDefinitions>
                                         <TextBlock x:Name="LibDensityLabel" Text="Card size" FontSize="13" VerticalAlignment="Center" />
-                                        <Slider AutomationProperties.Name="{x:Bind LibDensityLabel.Text, Mode=OneWay}" x:Name="LibCardSizeSlider" Grid.Column="1" Width="200" Minimum="180" Maximum="460" StepFrequency="10" SmallChange="20" Value="280" IsThumbToolTipEnabled="False" ValueChanged="OnLibraryCardSizeChanged" VerticalAlignment="Center" />
+                                        <Slider AutomationProperties.Name="{x:Bind LibDensityLabel.Text, Mode=OneWay}" x:Name="LibCardSizeSlider" Grid.Column="1" Width="200" Minimum="180" Maximum="460" StepFrequency="2" SmallChange="20" Value="280" IsThumbToolTipEnabled="False" ValueChanged="OnLibraryCardSizeChanged" VerticalAlignment="Center" />
                                     </Grid>
                                     <Grid ColumnSpacing="12" MinHeight="36">
                                         <Grid.ColumnDefinitions>

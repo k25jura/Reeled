@@ -165,9 +165,7 @@ public sealed partial class HomePage : Page
             else if (e.PropertyName == nameof(HomeViewModel.CardWidth))
             {
                 UpdateViewOptionsMenuUI();
-                _lastCalculatedWidth = -1;
-                _lastColumnCount = -1;
-                UpdateGridResponsiveLayout();
+                ResizeCardsAnimated();
             }
             else if (e.PropertyName == nameof(HomeViewModel.DateGrouping))
             {

@@ -50,7 +50,7 @@ internal static class EditorLauncher
                 try { Application.Current?.Exit(); } catch { }
             }
         };
-        window.Activate();
+        WindowReveal.ActivateWhenDrawn(window);
     }
 
     public static void ShowProjects(FrameworkElement anchor)

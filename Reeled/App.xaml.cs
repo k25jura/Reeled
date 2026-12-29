@@ -92,7 +92,8 @@ public partial class App : Application
         var loc = GetService<ILocalizationService>();
         loc.SetLanguage(storage.CurrentSettings.Language ?? "System");
         ApplyTheme(storage.CurrentSettings.AppTheme);
-        Window.Activate();
+        WindowReveal.ActivateWhenDrawn(Window);
+        _ = System.Threading.Tasks.Task.Run(ProjectFileRegistration.Ensure);
 
         if (launchFiles.Count > 0) await OpenFilesAsync(launchFiles);
 

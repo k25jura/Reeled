@@ -137,6 +137,7 @@ public sealed partial class SettingsPage : Page
         {
             ApplyLocalization(ViewModel.Loc);
             UpdateTitleBarDragArea();
+            ResetDefaultsHeaderText.Visibility = Visibility.Visible; // its new width decides whether it stays
         };
 
         ActualThemeChanged += (s, e) =>
@@ -296,10 +297,13 @@ public sealed partial class SettingsPage : Page
         {
             var transform = ResetDefaultsHeaderButton.TransformToVisual(this);
             var bounds = transform.TransformBounds(new Windows.Foundation.Rect(0, 0, ResetDefaultsHeaderButton.ActualWidth, ResetDefaultsHeaderButton.ActualHeight));
-            double titleRight = PlaceSettingsSearch(bounds.Left, bounds.Right);
-            // Dragging works between the title's buttons and the search field
-            double rightOffset = SettingsSearchHost.Margin.Right + SettingsSearchHost.ActualWidth + 8;
-            (App.Window as MainWindow)?.UpdateSettingsTitleBarMargin(titleRight + 16, rightOffset);
+            double titleRight = PlaceSettingsSearch(bounds.Right);
+            // Only one stretch can drag the window: the wider one of those beside the search field
+            double searchLeft = SettingsSearchHost.Margin.Left + SettingsHeader.Padding.Left, searchRight = searchLeft + SettingsSearchHost.Width;
+            if (searchLeft - titleRight > ActualWidth - MainWindow.CaptionInset - searchRight)
+                (App.Window as MainWindow)?.UpdateSettingsTitleBarMargin(titleRight + 16, ActualWidth - searchLeft + 8);
+            else
+                (App.Window as MainWindow)?.UpdateSettingsTitleBarMargin(searchRight + 8, 0);
         }
         catch
         {

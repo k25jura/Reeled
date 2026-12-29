@@ -349,6 +349,8 @@
 
   "Settings_Title": "Settings",
   "Settings_Back": "Back to Library",
+  "Settings_SearchPlaceholder": "Search settings",
+  "Settings_SearchNoResults": "No settings found",
   "Cat_Folders": "Watch Folders",
   "Cat_Playback": "Playback",
   "Cat_Appearance": "Appearance",

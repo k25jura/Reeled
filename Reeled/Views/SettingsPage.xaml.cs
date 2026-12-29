@@ -756,6 +756,8 @@ public sealed partial class SettingsPage : Page
         if (selectedBtn != null)
         {
             AnimateIndicatorTo(selectedBtn, animate);
+            // Only does something when the window is too low for the whole list
+            selectedBtn.StartBringIntoView(new BringIntoViewOptions { AnimationDesired = animate && !Helpers.Motion.IsReduced });
         }
     }
 
@@ -1602,6 +1604,7 @@ public sealed partial class SettingsPage : Page
         _localizedLanguage = lang;
 
         LocalizeSubCategories(loc);
+        LocalizeSettingsSearch(loc);
 
         // Header
         if (SettingsTitleText != null) SettingsTitleText.Text = loc["Settings_Title"];

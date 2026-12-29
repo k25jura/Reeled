@@ -349,6 +349,8 @@
 
   "Settings_Title": "Налаштування",
   "Settings_Back": "Назад до бібліотеки",
+  "Settings_SearchPlaceholder": "Пошук у налаштуваннях",
+  "Settings_SearchNoResults": "Налаштувань не знайдено",
   "Cat_Folders": "Папки медіатеки",
   "Cat_Playback": "Відтворення",
   "Cat_Appearance": "Вигляд",

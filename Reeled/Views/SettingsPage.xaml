@@ -7,6 +7,7 @@
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
     xmlns:viewmodels="using:Reeled.ViewModels"
     xmlns:controls="using:Reeled.Controls"
+    xmlns:local="using:Reeled.Views"
     mc:Ignorable="d"
     NavigationCacheMode="Required">
 
@@ -217,8 +218,40 @@
             </Grid.ColumnDefinitions>
 
             <!-- Category Navigation Sidebar Rail (Floating left-center with sliding handle pill) -->
+            <!-- Search stays put at the top: the list below is centered and moves when a section unfolds -->
+            <Grid Grid.Column="0">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+            </Grid.RowDefinitions>
+            <AutoSuggestBox x:Name="SettingsSearchBox"
+                            Width="220"
+                            Margin="38,16,16,12"
+                            HorizontalAlignment="Left"
+                            QueryIcon="Find"
+                            MaxSuggestionListHeight="440"
+                            KeyboardAcceleratorPlacementMode="Hidden"
+                            UpdateTextOnSelect="False"
+                            GotFocus="OnSettingsSearchGotFocus"
+                            PreviewKeyDown="OnSettingsSearchPreviewKeyDown"
+                            TextChanged="OnSettingsSearchTextChanged"
+                            QuerySubmitted="OnSettingsSearchSubmitted">
+                <AutoSuggestBox.KeyboardAccelerators>
+                    <KeyboardAccelerator Key="F" Modifiers="Control" Invoked="OnSettingsSearchShortcut" />
+                </AutoSuggestBox.KeyboardAccelerators>
+                <AutoSuggestBox.ItemTemplate>
+                    <DataTemplate x:DataType="local:SettingsSearchResult">
+                        <StackPanel Padding="0,7,0,8" Spacing="1">
+                            <TextBlock Text="{x:Bind Title}" FontSize="13" TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis" />
+                            <TextBlock Text="{x:Bind Place}" Visibility="{x:Bind PlaceVisibility}" FontSize="12" TextTrimming="CharacterEllipsis"
+                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                        </StackPanel>
+                    </DataTemplate>
+                </AutoSuggestBox.ItemTemplate>
+            </AutoSuggestBox>
+            <!-- Scrolls only when the window is too low for the whole list -->
+            <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" IsTabStop="False">
             <Grid x:Name="CategoriesNavRoot"
-                  Grid.Column="0"
                   Width="230"
                   Margin="28,0,16,0"
                   VerticalAlignment="Center">
@@ -410,6 +443,8 @@
                         </Grid>
                     </Button>
                 </StackPanel>
+            </Grid>
+            </ScrollViewer>
             </Grid>
 
             <!-- Centered Settings Content Scroll Viewer -->

@@ -27,6 +27,7 @@ public sealed partial class MainWindow : Window
     private const int WM_SIZING = 0x0214;
     private const int WM_SETCURSOR = 0x0020;
     private const int WM_ACTIVATE = 0x0006;
+    private const int WM_SETFOCUS = 0x0007;
     private const int WM_ACTIVATEAPP = 0x001C;
     private const int WM_KILLFOCUS = 0x0008;
     private const int WM_NCACTIVATE = 0x0086;
@@ -1813,6 +1814,12 @@ public sealed partial class MainWindow : Window
         return DefSubclassProc(hWnd, uMsg, wParam, lParam);
     }
 
+    [DllImport("user32.dll")]
+    private static extern IntPtr SetFocus(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetFocus();
+
     private IntPtr WindowSubclassProc(IntPtr hWnd, uint uMsg, IntPtr wParam, IntPtr lParam, nuint uIdSubclass, nuint dwRefData)
     {
         var mainHwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
@@ -1826,6 +1833,16 @@ public sealed partial class MainWindow : Window
                 {
                     SetCursorHidden(false);
                 }
+            }
+            else if (uMsg == WM_SETFOCUS && IsChild(hWnd, wParam))
+            {
+                // Starting a video moves the focus from the page's input window to this frame, where no key
+                // reaches the page: Space, Esc and the rest went dead until a click. Hand it back.
+                IntPtr content = wParam;
+                DispatcherQueue.TryEnqueue(() =>
+                {
+                    if (GetFocus() == hWnd) SetFocus(content);
+                });
             }
             else if (uMsg == WM_ACTIVATEAPP)
             {

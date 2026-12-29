@@ -116,7 +116,7 @@ public sealed partial class HomePage
     private void UpdateTabStripTooltips()
     {
         var add = FindVisualChildByName<Button>(_tabView, "AddButton");
-        if (add != null) ToolTipService.SetToolTip(add, LayoutLoc["Tabs_NewTab"] + " (Ctrl+T)");
+        if (add != null) Helpers.Tip.Set(add, LayoutLoc["Tabs_NewTab"] + " (Ctrl+T)");
     }
 
     /// <summary>Language changes and new game icons: titles, menus and tooltips are rebuilt.</summary>
@@ -184,7 +184,7 @@ public sealed partial class HomePage
         header.Children.Add(text);
 
         item.Header = header;
-        ToolTipService.SetToolTip(item, tip ?? title);
+        Helpers.Tip.Set(item, tip ?? title);
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(item, title);
         item.ContextFlyout = CreateTabMenu(tab);
     }

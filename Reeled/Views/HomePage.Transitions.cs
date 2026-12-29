@@ -4,6 +4,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Animation;
+using Reeled.Models;
 
 namespace Reeled.Views;
 
@@ -50,6 +51,7 @@ public sealed partial class HomePage
         _contentStoryboard?.Stop();
         _contentStoryboard = null;
 
+        ApplyPendingGrouping();
         ResetClipsVisuals();
 
         var skeleton = ActiveSkeleton;
@@ -161,6 +163,7 @@ public sealed partial class HomePage
         _pendingSort = sortIndex;
         _sortFading = true;
         _contentStoryboard?.Stop();
+        ApplyPendingGrouping();
         var translate = ActiveContentTranslate;
         var sb = new Storyboard();
         sb.Children.Add(Helpers.Motion.Spline(content, "Opacity", 0, Helpers.Motion.Micro, from: content.Opacity, accelerate: true));
@@ -176,6 +179,61 @@ public sealed partial class HomePage
         };
         _contentStoryboard = sb;
         Helpers.Motion.BeginExact(sb);
+    }
+
+    private DateGroupingMode? _pendingGrouping;
+
+    /// <summary>Changes the date grouping behind the same fade as a change of sort order.</summary>
+    private void ChangeGroupingAnimated(DateGroupingMode grouping)
+    {
+        if ((_pendingGrouping ?? ViewModel.DateGrouping) == grouping)
+        {
+            UpdateViewOptionsMenuUI();
+            return;
+        }
+        if (_pendingGrouping != null)
+        {
+            _pendingGrouping = grouping; // already fading out: just change where it goes
+            return;
+        }
+
+        var content = ActiveClipsView;
+        bool animate = !Helpers.Motion.IsReduced && !ViewModel.ShowSkeletonLoading && !_sortFading &&
+                       content.Visibility == Visibility.Visible && content.ActualHeight > 0 &&
+                       ViewModel.FilteredClips.Count > 0;
+        _pendingGrouping = grouping;
+        if (!animate)
+        {
+            ApplyPendingGrouping();
+            return;
+        }
+
+        _contentStoryboard?.Stop();
+        var translate = ActiveContentTranslate;
+        var sb = new Storyboard();
+        sb.Children.Add(Helpers.Motion.Spline(content, "Opacity", 0, Helpers.Motion.Micro, from: content.Opacity, accelerate: true));
+        sb.Children.Add(Helpers.Motion.Spline(translate, "Y", -4, Helpers.Motion.Micro, from: translate.Y, accelerate: true));
+        sb.Completed += (s, e) =>
+        {
+            if (!ReferenceEquals(_contentStoryboard, sb)) return;
+            ApplyPendingGrouping();
+            // The regrouped cards get their size in a queued layout pass; come in after it
+            DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+            {
+                if (ReferenceEquals(_contentStoryboard, sb)) PlayContentEnter();
+            });
+        };
+        _contentStoryboard = sb;
+        Helpers.Motion.BeginExact(sb);
+    }
+
+    /// <summary>Applies a grouping whose fade-out ended or was taken over by another transition.</summary>
+    private void ApplyPendingGrouping()
+    {
+        if (_pendingGrouping is not { } grouping) return;
+        _pendingGrouping = null;
+        ViewModel.DateGrouping = grouping;
+        UpdateViewOptionsMenuUI();
     }
 
     /// <summary>Fades the clips in from slightly below; used once a new sort order is in place.</summary>

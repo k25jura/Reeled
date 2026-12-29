@@ -22,6 +22,9 @@ public partial class GameClip : ObservableObject
 
     public string DisplayName => !string.IsNullOrWhiteSpace(CustomTitle) ? CustomTitle : FileName;
 
+    /// <summary>What screen readers say for the clip's card or row.</summary>
+    public override string ToString() => DisplayName;
+
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(FolderName))]
     private string _directoryPath = string.Empty;

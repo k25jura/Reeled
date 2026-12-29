@@ -116,7 +116,7 @@ public sealed partial class SettingsPage
             BorderThickness = new Thickness(0),
             Template = s_tileButtonTemplate
         };
-        ToolTipService.SetToolTip(button, name);
+        Helpers.Tip.Set(button, name);
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(button, name);
         return button;
     }
@@ -138,7 +138,7 @@ public sealed partial class SettingsPage
             foreach (var (button, _, _, _, key) in _navTiles)
             {
                 string label = loc[key];
-                ToolTipService.SetToolTip(button, label);
+                Helpers.Tip.Set(button, label);
                 Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(button, label);
             }
             UpdateNavPositionTiles();

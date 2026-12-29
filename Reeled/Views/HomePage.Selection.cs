@@ -262,8 +262,8 @@ public sealed partial class HomePage
             Content = new FontIcon { Glyph = glyph, FontSize = 14 }
         };
         // The tooltip is read when it opens so a language change needs no rebuild
-        button.PointerEntered += (s, e) => ToolTipService.SetToolTip(button, tooltip());
-        ToolTipService.SetToolTip(button, tooltip());
+        button.PointerEntered += (s, e) => Helpers.Tip.Set(button, tooltip());
+        Helpers.Tip.Set(button, tooltip());
         button.Click += (s, e) => click();
         return button;
     }

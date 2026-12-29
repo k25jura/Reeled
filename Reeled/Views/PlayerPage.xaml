@@ -371,7 +371,7 @@
                 </StackPanel>
 
                 <!-- Left: Back Button -->
-                <Button x:Name="BackToLibraryButton"
+                <Button AutomationProperties.LabeledBy="{x:Bind BackToLibraryText}" x:Name="BackToLibraryButton"
                         HorizontalAlignment="Left"
                         VerticalAlignment="Center"
                         Command="{x:Bind ViewModel.BackToHomeCommand}"
@@ -385,7 +385,7 @@
                 </Button>
 
                 <!-- Right (clear of the caption buttons): session settings -->
-                <Button x:Name="SessionHeaderButton"
+                <Button AutomationProperties.LabeledBy="{x:Bind SessionHeaderText}" x:Name="SessionHeaderButton"
                         HorizontalAlignment="Right"
                         VerticalAlignment="Center"
                         Margin="0,0,132,0"

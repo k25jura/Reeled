@@ -255,8 +255,8 @@ public sealed partial class PlayerPage : Page
     private void UpdateSkipTooltips(Services.ILocalizationService loc)
     {
         int step = ViewModel.SkipStepSeconds;
-        if (SkipBackwardButton != null) ToolTipService.SetToolTip(SkipBackwardButton, string.Format(loc["Player_Tooltip_SkipBackward"], step));
-        if (SkipForwardButton != null) ToolTipService.SetToolTip(SkipForwardButton, string.Format(loc["Player_Tooltip_SkipForward"], step));
+        if (SkipBackwardButton != null) Helpers.Tip.Set(SkipBackwardButton, string.Format(loc["Player_Tooltip_SkipBackward"], step));
+        if (SkipForwardButton != null) Helpers.Tip.Set(SkipForwardButton, string.Format(loc["Player_Tooltip_SkipForward"], step));
     }
 
     private void ApplyLocalization()
@@ -268,27 +268,28 @@ public sealed partial class PlayerPage : Page
 
             // Header Back Button
             if (BackToLibraryText != null) BackToLibraryText.Text = loc["Player_BackToLibrary"];
-            if (BackToLibraryButton != null) ToolTipService.SetToolTip(BackToLibraryButton, loc["Player_Tooltip_BackToLibrary"]);
-            ToolTipService.SetToolTip(PlayerEditButton, loc["Clip_Edit"]);
+            if (BackToLibraryButton != null) Helpers.Tip.Set(BackToLibraryButton, loc["Player_Tooltip_BackToLibrary"]);
+            Helpers.Tip.Set(PlayerEditButton, loc["Clip_Edit"]);
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(PlayerEditButton, loc["Clip_Edit"]);
             if (PlayerShareButton != null)
             {
-                ToolTipService.SetToolTip(PlayerShareButton, loc["Player_Share"]);
+                Helpers.Tip.Set(PlayerShareButton, loc["Player_Share"]);
                 Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(PlayerShareButton, loc["Player_Share"]);
             }
 
             // Playback Tooltips
-            if (PlayPauseButton != null) ToolTipService.SetToolTip(PlayPauseButton, loc["Player_Tooltip_PlayPause"]);
-            if (PreviousClipButton != null) ToolTipService.SetToolTip(PreviousClipButton, loc["Player_Tooltip_PreviousClip"]);
-            if (StopClipButton != null) ToolTipService.SetToolTip(StopClipButton, loc["Player_Tooltip_Stop"]);
-            if (NextClipButton != null) ToolTipService.SetToolTip(NextClipButton, loc["Player_Tooltip_NextClip"]);
-            if (RepeatButton != null) ToolTipService.SetToolTip(RepeatButton, ViewModel.RepeatTooltip);
+            if (PlayPauseButton != null) Helpers.Tip.Set(PlayPauseButton, loc["Player_Tooltip_PlayPause"]);
+            if (MediaOverlayButton != null) Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(MediaOverlayButton, loc["Player_Tooltip_PlayPause"]);
+            if (PreviousClipButton != null) Helpers.Tip.Set(PreviousClipButton, loc["Player_Tooltip_PreviousClip"]);
+            if (StopClipButton != null) Helpers.Tip.Set(StopClipButton, loc["Player_Tooltip_Stop"]);
+            if (NextClipButton != null) Helpers.Tip.Set(NextClipButton, loc["Player_Tooltip_NextClip"]);
+            if (RepeatButton != null) Helpers.Tip.Set(RepeatButton, ViewModel.RepeatTooltip);
             UpdateSkipTooltips(loc);
-            if (ClipQueueButton != null) ToolTipService.SetToolTip(ClipQueueButton, loc["Player_Tooltip_ClipQueue"]);
-            if (MuteButton != null) ToolTipService.SetToolTip(MuteButton, loc["Player_Tooltip_MuteUnmute"]);
-            if (FullscreenButton != null) ToolTipService.SetToolTip(FullscreenButton, loc["Player_Tooltip_Fullscreen"]);
-            if (MomentsPromptDismissButton != null) ToolTipService.SetToolTip(MomentsPromptDismissButton, loc["Player_Dismiss"]);
-            if (CloseQueueButton != null) ToolTipService.SetToolTip(CloseQueueButton, loc["Player_Tooltip_CloseQueue"]);
+            if (ClipQueueButton != null) Helpers.Tip.Set(ClipQueueButton, loc["Player_Tooltip_ClipQueue"]);
+            if (MuteButton != null) Helpers.Tip.Set(MuteButton, loc["Player_Tooltip_MuteUnmute"]);
+            if (FullscreenButton != null) Helpers.Tip.Set(FullscreenButton, loc["Player_Tooltip_Fullscreen"]);
+            if (MomentsPromptDismissButton != null) Helpers.Tip.Set(MomentsPromptDismissButton, loc["Player_Dismiss"]);
+            if (CloseQueueButton != null) Helpers.Tip.Set(CloseQueueButton, loc["Player_Tooltip_CloseQueue"]);
 
             // Moments Flyout
             if (MomentsFlyoutEmptyTitle != null) MomentsFlyoutEmptyTitle.Text = loc["Player_NoMomentsMarked"];
@@ -299,7 +300,7 @@ public sealed partial class PlayerPage : Page
             if (CustomSpeedLabel != null) CustomSpeedLabel.Text = loc["Player_CustomSpeed"];
             if (ResetSpeedButton != null)
             {
-                ToolTipService.SetToolTip(ResetSpeedButton, loc["Player_Reset"]);
+                Helpers.Tip.Set(ResetSpeedButton, loc["Player_Reset"]);
                 Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(ResetSpeedButton, loc["Player_Reset"]);
             }
 
@@ -322,7 +323,7 @@ public sealed partial class PlayerPage : Page
 
             // Moments Jump Prompt & Active Moment Prompt
             if (MomentsPromptTitle != null) MomentsPromptTitle.Text = loc["Player_MomentsInClip"];
-            if (DismissActiveMomentButton != null) ToolTipService.SetToolTip(DismissActiveMomentButton, loc["Player_ActiveMoment_DismissTooltip"] ?? loc["Player_Dismiss"]);
+            if (DismissActiveMomentButton != null) Helpers.Tip.Set(DismissActiveMomentButton, loc["Player_ActiveMoment_DismissTooltip"] ?? loc["Player_Dismiss"]);
 
             // Timeline Picker Prompt
             if (TimelinePickerPromptText != null) TimelinePickerPromptText.Text = loc["Player_PickingTimelinePrompt"];

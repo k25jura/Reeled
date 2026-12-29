@@ -445,15 +445,16 @@ public sealed partial class HomePage : Page
             if (SettingsNavText != null) SettingsNavText.Text = loc["Nav_Settings"];
 
             // Tooltips
-            if (CollapseSidebarButton != null) ToolTipService.SetToolTip(CollapseSidebarButton, loc["Tooltip_CollapseSidebar"]);
-            if (ShowSidebarButton != null) ToolTipService.SetToolTip(ShowSidebarButton, loc["Tooltip_ShowSidebar"]);
-            if (AddWatchFolderButton != null) ToolTipService.SetToolTip(AddWatchFolderButton, loc["Tooltip_AddWatchFolder"]);
-            if (OpenFileHeaderButton != null) ToolTipService.SetToolTip(OpenFileHeaderButton, loc["Tooltip_OpenFile"] + " (Ctrl+O)");
+            if (SearchToggleButton != null && !_isSearchOpen) Helpers.Tip.Set(SearchToggleButton, loc["Search_Placeholder"]);
+            if (CollapseSidebarButton != null) Helpers.Tip.Set(CollapseSidebarButton, loc["Tooltip_CollapseSidebar"]);
+            if (ShowSidebarButton != null) Helpers.Tip.Set(ShowSidebarButton, loc["Tooltip_ShowSidebar"]);
+            if (AddWatchFolderButton != null) Helpers.Tip.Set(AddWatchFolderButton, loc["Tooltip_AddWatchFolder"]);
+            if (OpenFileHeaderButton != null) Helpers.Tip.Set(OpenFileHeaderButton, loc["Tooltip_OpenFile"] + " (Ctrl+O)");
             BuildHorizontalNav();
             RefreshTabsLocalization();
-            if (RefreshClipsButton != null) ToolTipService.SetToolTip(RefreshClipsButton, loc["Tooltip_RefreshClips"]);
-            if (FeedbackButton != null) ToolTipService.SetToolTip(FeedbackButton, loc["Feedback_Tooltip"]);
-            if (ExplorerHyperlinkButton != null) ToolTipService.SetToolTip(ExplorerHyperlinkButton, loc["Tooltip_OpenInExplorer"]);
+            if (RefreshClipsButton != null) Helpers.Tip.Set(RefreshClipsButton, loc["Tooltip_RefreshClips"]);
+            if (FeedbackButton != null) Helpers.Tip.Set(FeedbackButton, loc["Feedback_Tooltip"]);
+            if (ExplorerHyperlinkButton != null) Helpers.Tip.Set(ExplorerHyperlinkButton, loc["Tooltip_OpenInExplorer"]);
 
             // Search Box Placeholder
             if (ClipsSearchBox != null)
@@ -1429,7 +1430,7 @@ public sealed partial class HomePage : Page
 
         ClipsSearchBox.IsHitTestVisible = open;
         ClipsSearchBox.IsTabStop = open;
-        ToolTipService.SetToolTip(SearchToggleButton, open ? null : App.GetService<Services.ILocalizationService>()["Search_Placeholder"]);
+        Helpers.Tip.Set(SearchToggleButton, open ? null : App.GetService<Services.ILocalizationService>()["Search_Placeholder"]);
 
         if (!animate || IsReduceMotionEnabled())
         {
@@ -1656,7 +1657,7 @@ public sealed partial class HomePage : Page
 
         if (CurrentSortText != null) CurrentSortText.Text = label;
         if (CurrentSortIcon != null) CurrentSortIcon.Glyph = glyph;
-        if (SortOptionsButton != null) ToolTipService.SetToolTip(SortOptionsButton, label);
+        if (SortOptionsButton != null) Helpers.Tip.Set(SortOptionsButton, label);
 
         int active = ViewModel.SortIndex;
         if (SortNewestItem != null) SortNewestItem.IsChecked = active == 0;
@@ -1791,9 +1792,7 @@ public sealed partial class HomePage : Page
     {
         if (sender is MenuFlyoutItem item && item.Tag is string tagStr && int.TryParse(tagStr, out int groupingVal))
         {
-            ViewModel.DateGrouping = (DateGroupingMode)groupingVal;
-            UpdateGridItemsSource();
-            UpdateViewOptionsMenuUI();
+            ChangeGroupingAnimated((DateGroupingMode)groupingVal);
         }
     }
 
@@ -3342,7 +3341,7 @@ public sealed partial class HomePage : Page
         bool show = vm.IsUpdateAvailable;
 
         var loc = App.GetService<Services.ILocalizationService>();
-        ToolTipService.SetToolTip(UpdateAvailableButton, string.Format(loc["Update_Sidebar_Tooltip"], vm.UpdateAvailableVersion));
+        Helpers.Tip.Set(UpdateAvailableButton, string.Format(loc["Update_Sidebar_Tooltip"], vm.UpdateAvailableVersion));
         if (UpdateButtonIcon != null)
         {
             // Download arrow while it's on the server, restart arrow once it's ready
@@ -3761,7 +3760,7 @@ public sealed partial class HomePage : Page
     private static void SetFavoriteTooltip(Button btn, bool isFavorite)
     {
         var loc = App.GetService<Services.ILocalizationService>();
-        ToolTipService.SetToolTip(btn, loc[isFavorite ? "ContextMenu_RemoveFromFavorites" : "ContextMenu_AddToFavorites"]);
+        Helpers.Tip.Set(btn, loc[isFavorite ? "ContextMenu_RemoveFromFavorites" : "ContextMenu_AddToFavorites"]);
     }
 
     private void AnimateFavoriteClick(Button btn, bool isFavorited)

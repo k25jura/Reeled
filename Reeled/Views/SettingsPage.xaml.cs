@@ -29,6 +29,7 @@ public sealed partial class SettingsPage : Page
     {
         ViewModel = App.GetService<SettingsViewModel>();
         InitializeComponent();
+        StageSections();
 
         ViewModel.PropertyChanged += (s, e) =>
         {
@@ -100,6 +101,11 @@ public sealed partial class SettingsPage : Page
             // An update may have been found in the background while this page wasn't shown
             RenderUpdateNotes();
             SetUpdateCardState(ViewModel.IsUpdateAvailable);
+            // The active category is marked in the page's first frame. Waiting for the queue below left the
+            // navigation without its pill until every section had been laid out
+            CategoriesNavRoot.UpdateLayout();
+            SetActiveCategory(_activeSectionTag, animate: false);
+            StartRevealingSections();
             DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
             {
                 _isInitializing = false;
@@ -509,7 +515,7 @@ public sealed partial class SettingsPage : Page
     {
         if (sender is Button btn)
         {
-            ToolTipService.SetToolTip(btn, ViewModel.Loc["Folders_OpenTip"]);
+            Helpers.Tip.Set(btn, ViewModel.Loc["Folders_OpenTip"]);
         }
     }
 
@@ -517,7 +523,7 @@ public sealed partial class SettingsPage : Page
     {
         if (sender is Button btn)
         {
-            ToolTipService.SetToolTip(btn, ViewModel.Loc["Folders_MoreTip"]);
+            Helpers.Tip.Set(btn, ViewModel.Loc["Folders_MoreTip"]);
         }
     }
 
@@ -578,6 +584,7 @@ public sealed partial class SettingsPage : Page
 
     private void ScrollToPendingSection(string sectionName)
     {
+        EnsureAllSections();
         void TryScroll(int attempt)
         {
             if (SettingsScrollViewer == null || SettingsContentRoot == null) return;
@@ -607,6 +614,7 @@ public sealed partial class SettingsPage : Page
 
     private void ScrollToSection(string sectionName, bool disableAnimation = false)
     {
+        EnsureAllSections();
         FrameworkElement? target = sectionName switch
         {
             "FoldersSection" => FoldersSection,
@@ -1054,6 +1062,7 @@ public sealed partial class SettingsPage : Page
         _isProgrammaticScroll = true;
         SetActiveCategory(section, animate: true);
         SetActiveSubHeader(name);
+        EnsureAllSections();
         try
         {
             var pt = header.TransformToVisual(SettingsContentRoot).TransformPoint(new Windows.Foundation.Point(0, 0));
@@ -1596,7 +1605,7 @@ public sealed partial class SettingsPage : Page
 
         // Header
         if (SettingsTitleText != null) SettingsTitleText.Text = loc["Settings_Title"];
-        if (BackToHomeButton != null) ToolTipService.SetToolTip(BackToHomeButton, loc["Settings_Back"]);
+        if (BackToHomeButton != null) Helpers.Tip.Set(BackToHomeButton, loc["Settings_Back"]);
 
         // Categories Navigation Rail
         if (CatFoldersText != null) CatFoldersText.Text = loc["Cat_Folders"];
@@ -1668,9 +1677,11 @@ public sealed partial class SettingsPage : Page
         if (AccentSubtitleText != null) AccentSubtitleText.Text = loc["Appearance_AccentSubtitle"];
         if (ZoomTitleText != null) ZoomTitleText.Text = loc["Appearance_ZoomTitle"];
         if (ZoomSubtitleText != null) ZoomSubtitleText.Text = loc["Appearance_ZoomSubtitle"];
+        if (ZoomInButton != null) Helpers.Tip.Set(ZoomInButton, loc["Zoom_In"]);
+        if (ZoomOutButton != null) Helpers.Tip.Set(ZoomOutButton, loc["Zoom_Out"]);
         if (ZoomResetButton != null)
         {
-            ToolTipService.SetToolTip(ZoomResetButton, loc["Zoom_Reset"]);
+            Helpers.Tip.Set(ZoomResetButton, loc["Zoom_Reset"]);
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(ZoomResetButton, loc["Zoom_Reset"]);
         }
         if (CloseToLibraryTitleText != null) CloseToLibraryTitleText.Text = loc["Playback_CloseToLibraryTitle"];
@@ -1824,7 +1835,7 @@ public sealed partial class SettingsPage : Page
         if (AboutDiagnosticsTitleText != null) AboutDiagnosticsTitleText.Text = loc["About_DiagnosticsTitle"];
         if (AboutDiagnosticsSubtitleText != null) AboutDiagnosticsSubtitleText.Text = loc["About_DiagnosticsSubtitle"];
         if (CopyDiagnosticsButtonText != null) CopyDiagnosticsButtonText.Text = loc["About_DiagnosticsCopy"];
-        if (CopyDiagnosticsButton != null) ToolTipService.SetToolTip(CopyDiagnosticsButton, loc["About_DiagnosticsCopy"]);
+        if (CopyDiagnosticsButton != null) Helpers.Tip.Set(CopyDiagnosticsButton, loc["About_DiagnosticsCopy"]);
         if (DiagOsLabel != null) DiagOsLabel.Text = loc["About_DiagOS"];
         if (DiagnosticsToggleText != null) DiagnosticsToggleText.Text = loc[_isDiagnosticsOpen ? "About_DiagnosticsHide" : "About_DiagnosticsShow"];
         if (DiagDisplayLabel != null) DiagDisplayLabel.Text = loc["About_DiagDisplay"];
@@ -1837,16 +1848,16 @@ public sealed partial class SettingsPage : Page
         if (AboutGithubText != null) AboutGithubText.Text = loc["About_GitHub"];
         if (AboutReleasesText != null) AboutReleasesText.Text = loc["About_Releases"];
         if (AboutIssuesText != null) AboutIssuesText.Text = loc["About_Issues"];
-        if (AboutGithubButton != null) ToolTipService.SetToolTip(AboutGithubButton, loc["About_GitHub"]);
-        if (AboutReleasesButton != null) ToolTipService.SetToolTip(AboutReleasesButton, loc["About_Releases"]);
-        if (AboutIssuesButton != null) ToolTipService.SetToolTip(AboutIssuesButton, loc["About_Issues"]);
+        if (AboutGithubButton != null) Helpers.Tip.Set(AboutGithubButton, loc["About_GitHub"]);
+        if (AboutReleasesButton != null) Helpers.Tip.Set(AboutReleasesButton, loc["About_Releases"]);
+        if (AboutIssuesButton != null) Helpers.Tip.Set(AboutIssuesButton, loc["About_Issues"]);
         if (AboutLicenseText != null) AboutLicenseText.Text = loc["About_License"];
         if (ResetDefaultsHeaderText != null) ResetDefaultsHeaderText.Text = loc["About_ResetDefaults_Button"];
         if (ResetDefaultsCardTitle != null) ResetDefaultsCardTitle.Text = loc["About_ResetDefaults_Title"];
         if (ResetDefaultsCardSubtitle != null) ResetDefaultsCardSubtitle.Text = loc["About_ResetDefaults_Subtitle"];
         if (ResetDefaultsCardButton != null)
         {
-            ToolTipService.SetToolTip(ResetDefaultsCardButton, loc["About_ResetDefaults_Button"]);
+            Helpers.Tip.Set(ResetDefaultsCardButton, loc["About_ResetDefaults_Button"]);
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(ResetDefaultsCardButton, loc["About_ResetDefaults_Button"]);
         }
 

@@ -61,9 +61,9 @@ public sealed partial class SettingsPage
 
         SnapshotFolderTitleText.Text = loc["Playback_SnapshotFolderTitle"];
         SnapshotBrowseButton.Content = loc["Playback_SnapshotBrowse"];
-        ToolTipService.SetToolTip(SnapshotOpenButton, loc["Playback_SnapshotOpen"]);
+        Helpers.Tip.Set(SnapshotOpenButton, loc["Playback_SnapshotOpen"]);
         AutomationProperties.SetName(SnapshotOpenButton, loc["Playback_SnapshotOpen"]);
-        ToolTipService.SetToolTip(SnapshotResetButton, loc["Playback_SnapshotReset"]);
+        Helpers.Tip.Set(SnapshotResetButton, loc["Playback_SnapshotReset"]);
         AutomationProperties.SetName(SnapshotResetButton, loc["Playback_SnapshotReset"]);
 
         // Default library view
@@ -353,7 +353,7 @@ public sealed partial class SettingsPage
         SnapshotFolderPathText.Text = isDefault
             ? string.Format(ViewModel.Loc["Playback_SnapshotDefaultFormat"], path)
             : path;
-        ToolTipService.SetToolTip(SnapshotFolderPathText, path);
+        Helpers.Tip.Set(SnapshotFolderPathText, path);
         SnapshotResetButton.IsEnabled = !isDefault;
         SnapshotResetButton.Opacity = isDefault ? 0.35 : 1.0;
     }

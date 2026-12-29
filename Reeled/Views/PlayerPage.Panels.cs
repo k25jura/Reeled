@@ -71,22 +71,22 @@ public sealed partial class PlayerPage
             ("", loc["Player_Tab_Audio"]), ("", loc["Player_Tab_Subtitles"])
         });
 
-        ToolTipService.SetToolTip(MomentsButton, loc["Player_Tooltip_Moments"]);
-        ToolTipService.SetToolTip(TracksButton, loc["Player_Tooltip_Tracks"]);
-        ToolTipService.SetToolTip(ShuffleButton, loc["Player_Tooltip_Shuffle"]);
-        ToolTipService.SetToolTip(SpeedButton, loc["Player_Tooltip_PlaybackSpeed"]);
-        ToolTipService.SetToolTip(SessionBarButton, loc["Player_Tooltip_Session"]);
-        ToolTipService.SetToolTip(SessionHeaderButton, loc["Player_Tooltip_Session"]);
-        ToolTipService.SetToolTip(SnapshotButton, loc["Player_Tooltip_Snapshot"]);
-        ToolTipService.SetToolTip(ShareBarButton, loc["Player_Share"]);
+        Helpers.Tip.Set(MomentsButton, loc["Player_Tooltip_Moments"]);
+        Helpers.Tip.Set(TracksButton, loc["Player_Tooltip_Tracks"]);
+        Helpers.Tip.Set(ShuffleButton, loc["Player_Tooltip_Shuffle"]);
+        Helpers.Tip.Set(SpeedButton, loc["Player_Tooltip_PlaybackSpeed"]);
+        Helpers.Tip.Set(SessionBarButton, loc["Player_Tooltip_Session"]);
+        Helpers.Tip.Set(SessionHeaderButton, loc["Player_Tooltip_Session"]);
+        Helpers.Tip.Set(SnapshotButton, loc["Player_Tooltip_Snapshot"]);
+        Helpers.Tip.Set(ShareBarButton, loc["Player_Share"]);
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(ShareBarButton, loc["Player_Share"]);
-        ToolTipService.SetToolTip(PipButton, loc["Player_Tooltip_Pip"]);
-        ToolTipService.SetToolTip(FrameBackButton, loc["Player_Tooltip_FrameBack"]);
-        ToolTipService.SetToolTip(FrameForwardButton, loc["Player_Tooltip_FrameForward"]);
-        ToolTipService.SetToolTip(QueueSortButton, loc["Player_Queue_Sort"]);
-        ToolTipService.SetToolTip(QueueShuffleButton, loc["Player_Tooltip_Shuffle"]);
-        ToolTipService.SetToolTip(QueueAddButton, loc["Player_Queue_Add"]);
-        ToolTipService.SetToolTip(CloseSessionButton, loc["Player_Close"]);
+        Helpers.Tip.Set(PipButton, loc["Player_Tooltip_Pip"]);
+        Helpers.Tip.Set(FrameBackButton, loc["Player_Tooltip_FrameBack"]);
+        Helpers.Tip.Set(FrameForwardButton, loc["Player_Tooltip_FrameForward"]);
+        Helpers.Tip.Set(QueueSortButton, loc["Player_Queue_Sort"]);
+        Helpers.Tip.Set(QueueShuffleButton, loc["Player_Tooltip_Shuffle"]);
+        Helpers.Tip.Set(QueueAddButton, loc["Player_Queue_Add"]);
+        Helpers.Tip.Set(CloseSessionButton, loc["Player_Close"]);
         SessionHeaderText.Text = loc["Player_SessionButton"];
         SessionPanelTitle.Text = loc["Player_SessionTitle"];
         TracksMoreButton.Content = loc["Player_MoreSettings"];
@@ -96,7 +96,7 @@ public sealed partial class PlayerPage
         SessionLoopTitle.Text = loc["Player_Session_Loop"];
         LoopSetAButton.Content = loc["Player_Session_LoopA"];
         LoopSetBButton.Content = loc["Player_Session_LoopB"];
-        ToolTipService.SetToolTip(LoopClearButton, loc["Player_Session_LoopClear"]);
+        Helpers.Tip.Set(LoopClearButton, loc["Player_Session_LoopClear"]);
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(LoopClearButton, loc["Player_Session_LoopClear"]);
         SessionAdjustTitle.Text = loc["Player_Session_Picture"];
         VideoBrightnessLabel.Text = loc["Player_Session_Brightness"];
@@ -105,7 +105,7 @@ public sealed partial class PlayerPage
         VideoGammaLabel.Text = loc["Player_Session_Gamma"];
         VideoHueLabel.Text = loc["Player_Session_Hue"];
         SessionAspectTitle.Text = loc["Player_Session_Aspect"];
-        ToolTipService.SetToolTip(VideoResetButton, loc["Player_Session_ResetPicture"]);
+        Helpers.Tip.Set(VideoResetButton, loc["Player_Session_ResetPicture"]);
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(VideoResetButton, loc["Player_Session_ResetPicture"]);
         VideoRememberLabel.Text = loc["Player_Session_Remember"];
         EqualizerTitle.Text = loc["Player_Session_Equalizer"];
@@ -590,7 +590,7 @@ public sealed partial class PlayerPage
                         Padding = new Thickness(7),
                         Margin = new Thickness(0, 4, 0, 0)
                     };
-                    ToolTipService.SetToolTip(refresh, loc["Player_Tracks_RefreshDevices"]);
+                    Helpers.Tip.Set(refresh, loc["Player_Tracks_RefreshDevices"]);
                     refresh.Click += (s, e) => BuildTracksPanel(TracksTabAudio);
                     header.Children.Add(refresh);
                     TracksAudioPanel.Children.Add(header);

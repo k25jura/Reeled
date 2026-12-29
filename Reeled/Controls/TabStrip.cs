@@ -180,7 +180,7 @@ public sealed class TabStrip : Grid
         {
             bool showLabel = !_compact || i == _selectedIndex;
             _tabs[i].Label.Visibility = showLabel ? Visibility.Visible : Visibility.Collapsed;
-            ToolTipService.SetToolTip(_tabs[i].Button, showLabel ? null : _tabs[i].Label.Text);
+            Helpers.Tip.Set(_tabs[i].Button, showLabel ? null : _tabs[i].Label.Text);
             if (i < ColumnDefinitions.Count) ColumnDefinitions[i].Width = new GridLength(WeightOf(i), GridUnitType.Star);
         }
     }

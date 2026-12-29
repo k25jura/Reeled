@@ -63,7 +63,7 @@ public sealed partial class SettingsPage
         var loc = App.GetService<ILocalizationService>();
         string label = loc[revealed ? "Appearance_IconHideKey" : "Appearance_IconShowKey"];
         AutomationProperties.SetName(button, label);
-        Microsoft.UI.Xaml.Controls.ToolTipService.SetToolTip(button, label);
+        Helpers.Tip.Set(button, label);
     }
 
     /// <summary>Saves the keys when they changed; the stored ones are encrypted.</summary>

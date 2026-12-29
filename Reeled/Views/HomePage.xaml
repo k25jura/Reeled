@@ -583,7 +583,7 @@
                     <StackPanel Spacing="0">
                         <!-- Home Tab -->
                         <Border Padding="0,0,0,3">
-                        <Button x:Name="HomeNavButton"
+                        <Button AutomationProperties.LabeledBy="{x:Bind HomeNavText}" x:Name="HomeNavButton"
                                 Click="OnHomeTabClick"
                                 Style="{StaticResource NavTabButtonStyle}"
                                 PointerPressed="OnItemPointerPressed">
@@ -620,7 +620,7 @@
 
                         <!-- Favorites Tab -->
                         <Border x:Name="FavoritesNavHost" Padding="0,0,0,3" SizeChanged="OnNavSectionHostSizeChanged">
-                        <Button x:Name="FavoritesNavButton"
+                        <Button AutomationProperties.LabeledBy="{x:Bind FavoritesNavText}" x:Name="FavoritesNavButton"
                                 Click="OnFavoritesTabClick"
                                 Style="{StaticResource NavTabButtonStyle}"
                                 PointerPressed="OnItemPointerPressed">
@@ -657,7 +657,7 @@
 
                         <!-- Saved Moments Tab -->
                         <Border x:Name="SavedMomentsNavHost" Padding="0,0,0,3" SizeChanged="OnNavSectionHostSizeChanged">
-                        <Button x:Name="SavedMomentsNavButton"
+                        <Button AutomationProperties.LabeledBy="{x:Bind SavedMomentsNavText}" x:Name="SavedMomentsNavButton"
                                 Click="OnSavedMomentsTabClick"
                                 Style="{StaticResource NavTabButtonStyle}"
                                 PointerPressed="OnItemPointerPressed">
@@ -694,7 +694,7 @@
 
                         <!-- Clip Editor -->
                         <Border Padding="0,0,0,3">
-                        <Button x:Name="EditorNavButton" Click="OnOpenEditorClick"
+                        <Button AutomationProperties.LabeledBy="{x:Bind EditorNavText}" x:Name="EditorNavButton" Click="OnOpenEditorClick"
                                 Style="{StaticResource NavTabButtonStyle}" PointerPressed="OnItemPointerPressed">
                             <StackPanel Orientation="Horizontal" Height="38" Padding="14,0,12,0" Spacing="12">
                                 <FontIcon x:Name="EditorNavIcon" Glyph="&#xE8B2;" FontSize="16" />
@@ -705,7 +705,7 @@
 
                         <!-- Shared Tab -->
                         <Border x:Name="SharedNavHost" Padding="0,0,0,0" SizeChanged="OnNavSectionHostSizeChanged">
-                        <Button x:Name="SharedNavButton"
+                        <Button AutomationProperties.LabeledBy="{x:Bind SharedNavText}" x:Name="SharedNavButton"
                                 Click="OnSharedTabClick"
                                 Style="{StaticResource NavTabButtonStyle}"
                                 PointerPressed="OnItemPointerPressed">
@@ -760,7 +760,7 @@
                                Foreground="{ThemeResource TextFillColorSecondaryBrush}" 
                                VerticalAlignment="Center" />
 
-                    <Button Grid.Column="1" 
+                    <Button AutomationProperties.LabeledBy="{x:Bind FoldersAddNavText}" Grid.Column="1" 
                             x:Name="AddWatchFolderButton"
                             ToolTipService.ToolTip="Add Watch Folder"
                             Click="OnAddFolderClick"
@@ -877,7 +877,7 @@
                             <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
 
-                        <Button Grid.Column="0" 
+                        <Button AutomationProperties.LabeledBy="{x:Bind SettingsNavText}" Grid.Column="0" 
                                 x:Name="SettingsNavButton"
                                 HorizontalAlignment="Left" 
                                 HorizontalContentAlignment="Left"
@@ -1170,7 +1170,7 @@
 
                         <!-- Tags filter: the user's tags and folder tags (a searchable picker, set in code);
                              the label carries the active filter count -->
-                        <DropDownButton x:Name="TagsFilterButton"
+                        <DropDownButton AutomationProperties.LabeledBy="{x:Bind TagsFilterText}" x:Name="TagsFilterButton"
                                         Padding="10,5,10,5"
                                         CornerRadius="6"
                                         MinHeight="32"
@@ -1182,7 +1182,7 @@
                         </DropDownButton>
 
                         <!-- Sort DropDown Button -->
-                        <DropDownButton x:Name="SortOptionsButton"
+                        <DropDownButton AutomationProperties.LabeledBy="{x:Bind CurrentSortText}" x:Name="SortOptionsButton"
                                         Padding="10,5,10,5"
                                         CornerRadius="6"
                                         MinHeight="32"
@@ -1226,7 +1226,7 @@
                         </DropDownButton>
 
                         <!-- View Options DropDown Button -->
-                        <DropDownButton x:Name="ViewOptionsButton"
+                        <DropDownButton AutomationProperties.LabeledBy="{x:Bind ViewOptionsText}" x:Name="ViewOptionsButton"
                                         Padding="10,5,10,5"
                                         CornerRadius="6"
                                         MinHeight="32"
@@ -1689,26 +1689,26 @@
                             <ColumnDefinition Width="88" />
                             <ColumnDefinition Width="84" />
                         </Grid.ColumnDefinitions>
-                        <Button x:Name="ListSortName" Grid.Column="1" Tag="name" Click="OnListHeaderClick" Style="{ThemeResource SubtleButtonStyle}" Padding="6,3" Margin="-6,0,0,0" HorizontalAlignment="Left">
+                        <Button AutomationProperties.LabeledBy="{x:Bind ListHeaderNameText}" x:Name="ListSortName" Grid.Column="1" Tag="name" Click="OnListHeaderClick" Style="{ThemeResource SubtleButtonStyle}" Padding="6,3" Margin="-6,0,0,0" HorizontalAlignment="Left">
                             <StackPanel Orientation="Horizontal" Spacing="6">
                                 <TextBlock x:Name="ListHeaderNameText" Text="Name" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                                 <FontIcon x:Name="ListSortNameGlyph" Glyph="&#xE70D;" FontSize="9" Opacity="0" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                             </StackPanel>
                         </Button>
                         <TextBlock x:Name="ListHeaderFolderText" Grid.Column="2" Text="Folder" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" />
-                        <Button x:Name="ListSortDate" Grid.Column="3" Tag="date" Click="OnListHeaderClick" Style="{ThemeResource SubtleButtonStyle}" Padding="6,3" Margin="-6,0,0,0" HorizontalAlignment="Left">
+                        <Button AutomationProperties.LabeledBy="{x:Bind ListHeaderDateText}" x:Name="ListSortDate" Grid.Column="3" Tag="date" Click="OnListHeaderClick" Style="{ThemeResource SubtleButtonStyle}" Padding="6,3" Margin="-6,0,0,0" HorizontalAlignment="Left">
                             <StackPanel Orientation="Horizontal" Spacing="6">
                                 <TextBlock x:Name="ListHeaderDateText" Text="Date" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                                 <FontIcon x:Name="ListSortDateGlyph" Glyph="&#xE70D;" FontSize="9" Opacity="0" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                             </StackPanel>
                         </Button>
-                        <Button x:Name="ListSortDuration" Grid.Column="4" Tag="duration" Click="OnListHeaderClick" Style="{ThemeResource SubtleButtonStyle}" Padding="6,3" Margin="0,0,-6,0" HorizontalAlignment="Right">
+                        <Button AutomationProperties.LabeledBy="{x:Bind ListHeaderDurationText}" x:Name="ListSortDuration" Grid.Column="4" Tag="duration" Click="OnListHeaderClick" Style="{ThemeResource SubtleButtonStyle}" Padding="6,3" Margin="0,0,-6,0" HorizontalAlignment="Right">
                             <StackPanel Orientation="Horizontal" Spacing="6">
                                 <FontIcon x:Name="ListSortDurationGlyph" Glyph="&#xE70D;" FontSize="9" Opacity="0" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                                 <TextBlock x:Name="ListHeaderDurationText" Text="Length" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                             </StackPanel>
                         </Button>
-                        <Button x:Name="ListSortSize" Grid.Column="5" Tag="size" Click="OnListHeaderClick" Style="{ThemeResource SubtleButtonStyle}" Padding="6,3" Margin="0,0,2,0" HorizontalAlignment="Right">
+                        <Button AutomationProperties.LabeledBy="{x:Bind ListHeaderSizeText}" x:Name="ListSortSize" Grid.Column="5" Tag="size" Click="OnListHeaderClick" Style="{ThemeResource SubtleButtonStyle}" Padding="6,3" Margin="0,0,2,0" HorizontalAlignment="Right">
                             <StackPanel Orientation="Horizontal" Spacing="6">
                                 <FontIcon x:Name="ListSortSizeGlyph" Glyph="&#xE70D;" FontSize="9" Opacity="0" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                                 <TextBlock x:Name="ListHeaderSizeText" Text="Size" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
@@ -1919,7 +1919,7 @@
                     <TextBlock Text="{x:Bind ViewModel.EmptyStateSubtitle, Mode=OneWay}" 
                                Foreground="{ThemeResource TextFillColorSecondaryBrush}" 
                                HorizontalAlignment="Center" />
-                    <Button x:Name="EmptyStateOpenFileButton"
+                    <Button AutomationProperties.LabeledBy="{x:Bind EmptyStateOpenFileText}" x:Name="EmptyStateOpenFileButton"
                             Click="OnOpenVideoFileClick"
                             HorizontalAlignment="Center"
                             Margin="0,6,0,0"

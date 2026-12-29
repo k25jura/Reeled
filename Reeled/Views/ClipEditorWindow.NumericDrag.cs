@@ -22,7 +22,7 @@ public sealed partial class ClipEditorWindow
         RectInt32 screen = default;
         var hwnd = WindowNative.GetWindowHandle(this);
         CursorHelper.SetElementCursor(surface, InputSystemCursor.Create(InputSystemCursorShape.SizeWestEast));
-        ToolTipService.SetToolTip(surface, L("DragOrTypeNumber"));
+        Helpers.Tip.Set(surface, L("DragOrTypeNumber"));
 
         surface.PointerPressed += (_, e) =>
         {

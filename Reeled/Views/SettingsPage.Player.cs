@@ -21,7 +21,7 @@ public sealed partial class SettingsPage
         if (ToolbarEditorTitleText == null) return;
         ToolbarEditorTitleText.Text = loc["Toolbar_EditorTitle"];
         ToolbarEditorSubtitleText.Text = loc["Toolbar_SettingsSubtitle"];
-        ToolTipService.SetToolTip(ToolbarResetButton, loc["Toolbar_Reset"]);
+        Helpers.Tip.Set(ToolbarResetButton, loc["Toolbar_Reset"]);
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(ToolbarResetButton, loc["Toolbar_Reset"]);
         OsdPositionLabel.Text = loc["Osd_Position"];
         OsdSizeLabel.Text = loc["Osd_Size"];

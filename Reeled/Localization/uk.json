@@ -872,6 +872,8 @@
   "About_DiagnosticsHide": "Сховати подробиці",
 
   "Zoom_Reset": "Скинути",
+  "Zoom_In": "Збільшити інтерфейс",
+  "Zoom_Out": "Зменшити інтерфейс",
   "Appearance_AccentTitle": "Колір акценту",
   "Appearance_AccentSubtitle": "Виділення, кнопки, перемикачі та шкала перемотування",
   "Appearance_AccentSystem": "Акцент Windows",

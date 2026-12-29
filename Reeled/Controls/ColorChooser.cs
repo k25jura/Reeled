@@ -397,7 +397,7 @@ public sealed class ColorChooser : UserControl
             BorderThickness = new Thickness(0),
             Template = s_buttonTemplate
         };
-        ToolTipService.SetToolTip(button, name);
+        Helpers.Tip.Set(button, name);
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(button, name);
         return button;
     }

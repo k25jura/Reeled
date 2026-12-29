@@ -84,7 +84,7 @@ internal static class ShareUi
             TextWrapping = TextWrapping.Wrap,
             VerticalAlignment = VerticalAlignment.Center
         };
-        ToolTipService.SetToolTip(name, subject.DisplayName);
+        Helpers.Tip.Set(name, subject.DisplayName);
 
         Button? editButton = null;
         if (editBeforeSharing != null)
@@ -99,7 +99,7 @@ internal static class ShareUi
                 VerticalAlignment = VerticalAlignment.Top,
                 Content = new FontIcon { Glyph = "\uE8B2", FontSize = 13 }
             };
-            ToolTipService.SetToolTip(editButton, loc["Export_EditBeforeSharing"]);
+            Helpers.Tip.Set(editButton, loc["Export_EditBeforeSharing"]);
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(editButton, loc["Export_EditBeforeSharing"]);
         }
 
@@ -156,7 +156,7 @@ internal static class ShareUi
             VerticalAlignment = VerticalAlignment.Center,
             Margin = new Thickness(0, 0, 0, 8)
         };
-        ToolTipService.SetToolTip(qualityHelpHost, loc["Share_QualityHelpTip"]);
+        Helpers.Tip.Set(qualityHelpHost, loc["Share_QualityHelpTip"]);
         var qualityHeaderRow = new Grid();
         qualityHeaderRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         qualityHeaderRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -458,7 +458,7 @@ internal static class ShareUi
             Padding = new Thickness(10, 7, 10, 7),
             Visibility = Visibility.Collapsed
         };
-        ToolTipService.SetToolTip(copyPlayerLink, loc["Share_PlayerLinkTip"]);
+        Helpers.Tip.Set(copyPlayerLink, loc["Share_PlayerLinkTip"]);
         string? playerLink = null;
         var openLink = new Button
         {
@@ -466,7 +466,7 @@ internal static class ShareUi
             Padding = new Thickness(10, 7, 10, 7),
             CornerRadius = new CornerRadius(6)
         };
-        ToolTipService.SetToolTip(openLink, loc["Share_OpenLink"]);
+        Helpers.Tip.Set(openLink, loc["Share_OpenLink"]);
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(openLink, loc["Share_OpenLink"]);
 
         var linkLine = new Grid { ColumnSpacing = 6 };
@@ -682,7 +682,7 @@ internal static class ShareUi
                     break;
             }
             outputSpecs.Text = outputLine;
-            ToolTipService.SetToolTip(outputInfoHost, outputTip);
+            Helpers.Tip.Set(outputInfoHost, outputTip);
 
             long uploadBytes = quality switch
             {
@@ -736,13 +736,13 @@ internal static class ShareUi
             else if (destination == ShareDestination.FileOnly)
             {
                 providerStateText.Text = $"{hostFacts}  ·  {hostTitle}";
-                ToolTipService.SetToolTip(providerStateInfoHost, hostDetail);
+                Helpers.Tip.Set(providerStateInfoHost, hostDetail);
                 providerStateInfoHost.Visibility = Visibility.Visible;
             }
             else
             {
                 providerStateText.Text = $"{loc["Share_ProviderAnonymous"]}  ·  {hostTitle}";
-                ToolTipService.SetToolTip(providerStateInfoHost, $"{hostFacts}\n{hostDetail}");
+                Helpers.Tip.Set(providerStateInfoHost, $"{hostFacts}\n{hostDetail}");
                 providerStateInfoHost.Visibility = Visibility.Visible;
             }
 
@@ -993,7 +993,7 @@ internal static class ShareUi
             TextWrapping = TextWrapping.Wrap,
             TextTrimming = TextTrimming.CharacterEllipsis
         };
-        ToolTipService.SetToolTip(name, clip.DisplayName);
+        Helpers.Tip.Set(name, clip.DisplayName);
         var facts = new TextBlock
         {
             FontSize = 12,
@@ -1071,7 +1071,7 @@ internal static class ShareUi
                 IsEnabled = enabled,
                 Content = new FontIcon { Glyph = glyph, FontSize = 13 }
             };
-            ToolTipService.SetToolTip(b, tip);
+            Helpers.Tip.Set(b, tip);
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(b, tip);
             b.Click += (s, e) => click();
             return b;
@@ -1501,7 +1501,7 @@ internal static class ShareUi
         var tag = new object();
         button.Tag = tag;
         button.Content = new FontIcon { Glyph = "\uE73E", FontSize = 13, Foreground = accentBrush };
-        ToolTipService.SetToolTip(button, feedbackTip);
+        Helpers.Tip.Set(button, feedbackTip);
         var timer = button.DispatcherQueue.CreateTimer();
         timer.Interval = TimeSpan.FromMilliseconds(2000);
         timer.IsRepeating = false;
@@ -1511,7 +1511,7 @@ internal static class ShareUi
             if (ReferenceEquals(button.Tag, tag))
             {
                 button.Content = new FontIcon { Glyph = originalGlyph, FontSize = 13 };
-                ToolTipService.SetToolTip(button, originalTip);
+                Helpers.Tip.Set(button, originalTip);
             }
         };
         timer.Start();

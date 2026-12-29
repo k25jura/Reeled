@@ -872,6 +872,8 @@
   "About_DiagnosticsHide": "Hide details",
 
   "Zoom_Reset": "Reset",
+  "Zoom_In": "Make the interface larger",
+  "Zoom_Out": "Make the interface smaller",
   "Appearance_AccentTitle": "Accent color",
   "Appearance_AccentSubtitle": "Highlights, buttons, toggles and the seek bar",
   "Appearance_AccentSystem": "Windows accent",

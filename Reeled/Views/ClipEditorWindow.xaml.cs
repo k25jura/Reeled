@@ -101,7 +101,7 @@ public sealed partial class ClipEditorWindow : Window
             DisplayScrubFrame();
         };
         Status.RegisterPropertyChangedCallback(TextBlock.TextProperty, (_, _) =>
-            ToolTipService.SetToolTip(Status, string.IsNullOrEmpty(Status.Text) ? null : Status.Text));
+            Helpers.Tip.Set(Status, string.IsNullOrEmpty(Status.Text) ? null : Status.Text));
         Activated += (_, e) =>
         {
             Root.RequestedTheme = App.CurrentTheme;
@@ -211,7 +211,7 @@ public sealed partial class ClipEditorWindow : Window
         Describe(FullscreenButton, ShortcutTip(previewFullscreen ? "ExitFullscreen" : "Fullscreen", "F"));
         AutomationProperties.SetName(TimelineScroll, L("Timeline"));
         AutomationProperties.SetHelpText(TimelineScroll, L("TimelineWheelTip"));
-        ToolTipService.SetToolTip(ZoomIn, L("ZoomIn") + " · " + L("TimelineWheelTip"));
+        Helpers.Tip.Set(ZoomIn, L("ZoomIn") + " · " + L("TimelineWheelTip"));
     }
 
     private void OnLanguageChanged(object? sender, EventArgs e) => DispatcherQueue.TryEnqueue(() =>
@@ -219,8 +219,8 @@ public sealed partial class ClipEditorWindow : Window
         if (closed) return;
         localize();
         RefreshSettings(force: true);
-        ToolTipService.SetToolTip(Play, null);
-        ToolTipService.SetToolTip(AspectLock, null);
+        Helpers.Tip.Set(Play, null);
+        Helpers.Tip.Set(AspectLock, null);
         RefreshView();
     });
 
@@ -451,7 +451,7 @@ public sealed partial class ClipEditorWindow : Window
         if (PlayIcon.Glyph == glyph && ToolTipService.GetToolTip(Play) != null) return;
         PlayIcon.Glyph = glyph;
         AutomationProperties.SetName(Play, playing ? L("Pause") : L("Play"));
-        ToolTipService.SetToolTip(Play, ShortcutTip(playing ? "Pause" : "Play", "Space"));
+        Helpers.Tip.Set(Play, ShortcutTip(playing ? "Pause" : "Play", "Space"));
     }
 
     private void UpdateTimelinePlayhead()

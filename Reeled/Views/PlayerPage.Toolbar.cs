@@ -252,7 +252,7 @@ public sealed partial class PlayerPage
             Padding = new Thickness(1),
             CanDrag = true
         };
-        ToolTipService.SetToolTip(host, ToolbarEditor.LabelOf(id));
+        Helpers.Tip.Set(host, ToolbarEditor.LabelOf(id));
         AttachLiveDragEvents(host, id, zoneIndex);
         return host;
     }
@@ -276,7 +276,7 @@ public sealed partial class PlayerPage
         var grid = new Grid { MinWidth = 44, Height = 32, HorizontalAlignment = HorizontalAlignment.Stretch, CanDrag = true, Background = new SolidColorBrush(Colors.Transparent) };
         grid.Children.Add(dash);
         grid.Children.Add(new FontIcon { Glyph = "\uE76F", FontSize = 11, Foreground = new SolidColorBrush(Color.FromArgb(150, 255, 255, 255)), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center });
-        ToolTipService.SetToolTip(grid, ToolbarEditor.LabelOf(id));
+        Helpers.Tip.Set(grid, ToolbarEditor.LabelOf(id));
         AttachLiveDragEvents(grid, id, zoneIndex);
         return grid;
     }
@@ -309,7 +309,7 @@ public sealed partial class PlayerPage
         var grid = new Grid { Width = 22, Height = 32, CanDrag = true, Background = new SolidColorBrush(Colors.Transparent) };
         grid.Children.Add(dash);
         grid.Children.Add(line);
-        ToolTipService.SetToolTip(grid, ToolbarEditor.LabelOf(id));
+        Helpers.Tip.Set(grid, ToolbarEditor.LabelOf(id));
         AttachLiveDragEvents(grid, id, zoneIndex);
         return grid;
     }
@@ -417,7 +417,7 @@ public sealed partial class PlayerPage
                 Height = 32,
                 Padding = new Thickness(0)
             };
-            ToolTipService.SetToolTip(reset, loc["Toolbar_Reset"]);
+            Helpers.Tip.Set(reset, loc["Toolbar_Reset"]);
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(reset, loc["Toolbar_Reset"]);
             reset.Click += (s, e) =>
             {

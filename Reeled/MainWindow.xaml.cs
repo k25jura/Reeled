@@ -920,9 +920,9 @@ public sealed partial class MainWindow : Window
         }
 
         ShareCardOpenButton.Visibility = Visibility.Visible;
-        ToolTipService.SetToolTip(ShareCardOpenButton, loc["Share_OpenWindow"]);
+        Helpers.Tip.Set(ShareCardOpenButton, loc["Share_OpenWindow"]);
         ShareCardCancelIcon.Glyph = "\uE711";
-        ToolTipService.SetToolTip(ShareCardCancelButton, loc["Share_CancelJob"]);
+        Helpers.Tip.Set(ShareCardCancelButton, loc["Share_CancelJob"]);
         ShareCardActions.Visibility = Visibility.Collapsed;
         if (swapped) AnimateShareCardStateSwap();
     }
@@ -975,7 +975,7 @@ public sealed partial class MainWindow : Window
             ShareCardPercent.Visibility = Visibility.Collapsed;
             ShareCardOpenButton.Visibility = Visibility.Collapsed;
             ShareCardCancelIcon.Glyph = "\uE711";
-            ToolTipService.SetToolTip(ShareCardCancelButton, loc["Share_Close"]);
+            Helpers.Tip.Set(ShareCardCancelButton, loc["Share_Close"]);
 
             ShareCardCopyLinkButton.Content = BuildShareCardButtonContent("\uE71B", loc["Share_CopyLink"]);
             ShareCardCopyLinkButton.Visibility = !failed && !string.IsNullOrEmpty(job.Link) ? Visibility.Visible : Visibility.Collapsed;
@@ -1602,8 +1602,10 @@ public sealed partial class MainWindow : Window
         ZoomIndicatorText.Text = Helpers.UiZoom.Format(Helpers.UiZoom.Current);
         ZoomInIndicatorButton.IsEnabled = Helpers.UiZoom.CanZoomIn;
         ZoomOutIndicatorButton.IsEnabled = Helpers.UiZoom.CanZoomOut;
+        Helpers.Tip.Set(ZoomInIndicatorButton, App.GetService<ILocalizationService>()["Zoom_In"]);
+        Helpers.Tip.Set(ZoomOutIndicatorButton, App.GetService<ILocalizationService>()["Zoom_Out"]);
         var resetLabel = App.GetService<ILocalizationService>()["Zoom_Reset"];
-        Microsoft.UI.Xaml.Controls.ToolTipService.SetToolTip(ZoomResetIndicatorButton, resetLabel);
+        Helpers.Tip.Set(ZoomResetIndicatorButton, resetLabel);
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(ZoomResetIndicatorButton, resetLabel);
     }
 

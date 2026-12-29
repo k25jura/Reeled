@@ -20,6 +20,7 @@ public static class FfmpegLocator
 
     private static string? _cachedPath;
     private static string? _cachedVersion;
+    private static string? _versionStamp;
 
     /// <summary>Raised on the thread that noticed a change (an install finished, a path was picked).</summary>
     public static event Action? Changed;
@@ -27,9 +28,13 @@ public static class FfmpegLocator
     public static string? Find(bool refresh = false)
     {
         if (!refresh && _cachedPath != null && File.Exists(_cachedPath)) return _cachedPath;
-        _cachedPath = Candidates().FirstOrDefault(File.Exists);
-        _cachedVersion = null;
-        return _cachedPath;
+        string? found = Candidates().FirstOrDefault(File.Exists);
+        // The version is only asked again when the file is another one (moved, updated): asking runs ffmpeg
+        string? stamp = found == null ? null : $"{found}|{File.GetLastWriteTimeUtc(found).Ticks}";
+        if (stamp != _versionStamp) _cachedVersion = null;
+        _versionStamp = stamp;
+        _cachedPath = found;
+        return found;
     }
 
     public static bool IsAvailable => Find() != null;
@@ -102,7 +107,8 @@ public static class FfmpegLocator
                 UseShellExecute = false,
                 CreateNoWindow = true
             };
-            using var process = Process.Start(psi);
+            // Starting a process blocks until Windows has loaded (and scanned) the file: ~0.7 s for ffmpeg
+            using var process = await Task.Run(() => Process.Start(psi));
             if (process == null) return null;
             string first = await process.StandardOutput.ReadLineAsync() ?? string.Empty;
             await process.WaitForExitAsync();

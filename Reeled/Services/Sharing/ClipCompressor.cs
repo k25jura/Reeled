@@ -64,7 +64,8 @@ public static class ClipCompressor
                 CreateNoWindow = true,
                 RedirectStandardError = true
             };
-            using var process = Process.Start(psi);
+            // Off the caller's thread: starting ffmpeg blocks for as long as Windows takes to load it
+            using var process = await Task.Run(() => Process.Start(psi), token);
             if (process == null) return false;
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
             timeout.CancelAfter(TimeSpan.FromSeconds(8));
@@ -179,7 +180,7 @@ public static class ClipCompressor
         IProgress<double> progress, CancellationToken token)
     {
         var ffmpeg = FfmpegLocator.Find() ?? throw new InvalidOperationException("FFmpeg isn't installed.");
-        await FFMpegArguments
+        await Task.Run(() => FFMpegArguments
             .FromFileInput(input, true, o => o.Seek(start))
             .OutputToFile(output, true, o => o
                 .WithDuration(length)
@@ -187,7 +188,7 @@ public static class ClipCompressor
             .NotifyOnProgress(p => progress.Report(Math.Clamp(p / 100, 0, 1)), length)
             .CancellableThrough(token, 3000)
             .Configure(o => o.BinaryFolder = Path.GetDirectoryName(ffmpeg)!)
-            .ProcessAsynchronously();
+            .ProcessAsynchronously());
         token.ThrowIfCancellationRequested();
     }
 
@@ -198,7 +199,7 @@ public static class ClipCompressor
         if (!File.Exists(probe)) return TimeSpan.Zero;
         try
         {
-            var analysis = await FFProbe.AnalyseAsync(input, new FFOptions { BinaryFolder = Path.GetDirectoryName(ffmpeg)! }, token);
+            var analysis = await Task.Run(() => FFProbe.AnalyseAsync(input, new FFOptions { BinaryFolder = Path.GetDirectoryName(ffmpeg)! }, token));
             return analysis.Duration;
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
@@ -215,7 +216,7 @@ public static class ClipCompressor
         if (!File.Exists(probe)) return 1;
         try
         {
-            var analysis = await FFProbe.AnalyseAsync(input, new FFOptions { BinaryFolder = Path.GetDirectoryName(ffmpeg)! }, token);
+            var analysis = await Task.Run(() => FFProbe.AnalyseAsync(input, new FFOptions { BinaryFolder = Path.GetDirectoryName(ffmpeg)! }, token));
             return analysis.AudioStreams.Count;
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
@@ -275,7 +276,7 @@ public static class ClipCompressor
         string args = $"-filter_complex \"{graph}\" -map \"[v]\" {audioMap} -c:v {encoder.Codec} {rate} -pix_fmt yuv420p " +
                       (audioTracks > 0 ? $"-c:a aac -b:a {plan.AudioKbps}k -ac 2 " : string.Empty) + "-movflags +faststart";
 
-        await FFMpegArguments
+        await Task.Run(() => FFMpegArguments
             .FromFileInput(input, true, o =>
             {
                 // D3D11 decoding works on any GPU vendor and halves the time for AV1/HEVC 1440p sources
@@ -290,7 +291,7 @@ public static class ClipCompressor
             .NotifyOnProgress(p => progress(Math.Clamp(p / 100, 0, 1)), duration)
             .CancellableThrough(token, 3000)
             .Configure(o => o.BinaryFolder = Path.GetDirectoryName(ffmpeg)!)
-            .ProcessAsynchronously();
+            .ProcessAsynchronously());
         token.ThrowIfCancellationRequested();
     }
 }

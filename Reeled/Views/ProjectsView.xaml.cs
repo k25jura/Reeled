@@ -80,26 +80,29 @@ public sealed partial class ProjectsView : UserControl
         int version = ++refreshVersion;
         try
         {
-            var reads = EditorProjects.Paths.Select(EditorProjects.ReadAsync).ToArray();
+            var drafts = (await EditorDrafts.ListAsync()).Except(EditorLauncher.OpenDrafts, StringComparer.OrdinalIgnoreCase);
+            var reads = drafts.Select(path => EditorProjects.ReadAsync(path, isDraft: true))
+                .Concat(EditorProjects.Paths.Select(path => EditorProjects.ReadAsync(path))).ToArray();
             var all = Task.WhenAll(reads);
             // Don't let one project on a sleeping drive hold back the others
             if (!loaded && await Task.WhenAny(all, Task.Delay(1200)) != all && version == refreshVersion)
                 Show([.. reads.Where(read => read.IsCompletedSuccessfully).Select(read => read.Result)]);
-            var summaries = await all;
+            // A draft can be saved or discarded between listing and reading it
+            var summaries = (await all).Where(item => item.Exists || !item.IsDraft).ToArray();
             if (version == refreshVersion) Show(summaries);
         }
         catch (Exception ex) { Log.Error("ProjectsView.Refresh", ex); }
     }
 
-    /// <summary>Newest first; cards that stay are updated in place, so the focus and scroll position survive.</summary>
+    /// <summary>Drafts, then projects, newest first; cards that stay are updated in place, so the focus and scroll position survive.</summary>
     private void Show(ProjectSummary[] summaries)
     {
-        var ordered = summaries.OrderByDescending(item => item.ModifiedUtc).ToArray();
+        var ordered = summaries.OrderByDescending(item => item.IsDraft).ThenByDescending(item => item.ModifiedUtc).ToArray();
         for (int i = 0; i < ordered.Length; i++)
         {
             int at = i;
             while (at < Cards.Count && !PathUtil.PathEquals(Cards[at].Path, ordered[i].Path)) at++;
-            if (at == Cards.Count) Cards.Insert(i, new ProjectCard { Path = ordered[i].Path });
+            if (at == Cards.Count) Cards.Insert(i, new ProjectCard { Path = ordered[i].Path, IsDraft = ordered[i].IsDraft });
             else if (at != i) Cards.Move(at, i);
             Update(Cards[i], ordered[i]);
         }
@@ -112,10 +115,12 @@ public sealed partial class ProjectsView : UserControl
 
     private void Update(ProjectCard card, ProjectSummary summary)
     {
-        card.Name = Path.GetFileNameWithoutExtension(summary.Path);
+        card.Name = summary is { IsDraft: true, DraftOf: null } ? loc["Editor_UntitledProject"]
+            : Path.GetFileNameWithoutExtension(summary.DraftOf ?? summary.Path);
         card.IsMissing = !summary.Exists;
         card.Detail = !summary.Exists || !summary.Readable ? string.Empty
             : $"{FormatLength(summary.Length)} · {GameClip.FormatDate(summary.ModifiedUtc)}";
+        if (summary.IsDraft) card.Detail = card.Detail.Length > 0 ? $"{loc["Projects_Draft"]} · {card.Detail}" : loc["Projects_Draft"];
         card.Warning = !summary.Exists ? loc["Projects_FileMissing"]
             : !summary.Readable ? loc["Editor_InvalidProject"]
             : summary.MissingMedia > 0 ? string.Format(loc["Projects_MediaMissing"], summary.MissingMedia)
@@ -142,7 +147,7 @@ public sealed partial class ProjectsView : UserControl
     private void Describe(SelectorItem container, ProjectCard card)
     {
         AutomationProperties.SetName(container, card.ToString());
-        Tip.Set(container, card.Path);
+        Tip.Set(container, card.IsDraft ? loc["Projects_DraftTip"] : card.Path);
         if (card.Thumbnail == null && card.ThumbnailSource is { } source) _ = LoadThumbnailAsync(card, source);
     }
 
@@ -161,14 +166,11 @@ public sealed partial class ProjectsView : UserControl
         if (ProjectsGrid.ItemsPanelRoot is not ItemsWrapGrid panel) return;
         double width = e.NewSize.Width - ProjectsGrid.Padding.Left - ProjectsGrid.Padding.Right;
         if (width <= CardMargin) return;
-        double card = Math.Floor(width / Math.Max(1, Math.Floor(width / CardTarget)));
+        // One less than fits: rounding to whole pixels could otherwise push the last column to the next row
+        double card = Math.Floor(width / Math.Max(1, Math.Floor(width / CardTarget))) - 1;
         panel.ItemWidth = card;
         panel.ItemHeight = Math.Round((card - CardMargin) * 9 / 16) + CardText + CardMargin;
     }
-
-    /// <summary>Puts the keyboard on the first project.</summary>
-    internal bool FocusFirst() =>
-        loaded && Cards.Count > 0 && ProjectsGrid.ContainerFromIndex(0) is GridViewItem item && item.Focus(FocusState.Keyboard);
 
     // ---------------------------------------------------------------------------------------------
     // Actions
@@ -182,6 +184,12 @@ public sealed partial class ProjectsView : UserControl
     private void OpenOrLocate(ProjectCard card)
     {
         if (card.IsMissing) _ = LocateAsync(card);
+        else Open(card);
+    }
+
+    private static void Open(ProjectCard card)
+    {
+        if (card.IsDraft) EditorLauncher.Open(draftPath: card.Path);
         else EditorLauncher.Open(projectPath: card.Path);
     }
 
@@ -209,7 +217,8 @@ public sealed partial class ProjectsView : UserControl
         if (e.Key != VirtualKey.Delete || e.OriginalSource is not GridViewItem || CardOf(e.OriginalSource) is not { } card) return;
         e.Handled = true;
         // Nothing left on the disk to delete: the key takes it off the list
-        if (card.IsMissing) _ = EditorProjects.ForgetAsync(card.Path);
+        if (card.IsDraft) _ = DiscardAsync(card);
+        else if (card.IsMissing) _ = EditorProjects.ForgetAsync(card.Path);
         else if (!EditorLauncher.IsProjectOpen(card.Path)) _ = DeleteAsync(card);
     }
 
@@ -225,10 +234,18 @@ public sealed partial class ProjectsView : UserControl
             item.Click += (_, _) => action();
             menu.Items.Add(item);
         }
+        if (card.IsDraft)
+        {
+            Add(loc["Projects_Open"], "\uE8E5", () => Open(card));
+            menu.Items.Add(new MenuFlyoutSeparator());
+            Add(loc["Projects_DiscardDraft"], "\uE74D", () => _ = DiscardAsync(card), shortcut: "Del");
+            ShowMenu();
+            return;
+        }
         if (card.IsMissing) Add(loc["Projects_Locate"], "\uE721", () => _ = LocateAsync(card));
         else
         {
-            Add(loc["Projects_Open"], "\uE8E5", () => EditorLauncher.Open(projectPath: card.Path));
+            Add(loc["Projects_Open"], "\uE8E5", () => Open(card));
             Add(loc["Tooltip_OpenInExplorer"], "\uE838", () => ShowInFolder(card.Path));
         }
         menu.Items.Add(new MenuFlyoutSeparator());
@@ -237,9 +254,14 @@ public sealed partial class ProjectsView : UserControl
         // Deleting a project that is being edited would only bring it back on the next save
         if (!card.IsMissing)
             Add(loc["ContextMenu_DeleteRecycle"], "\uE74D", () => _ = DeleteAsync(card), !EditorLauncher.IsProjectOpen(card.Path), "Del");
-        MenuCreated?.Invoke(menu);
-        if (e.TryGetPosition(container, out var point)) menu.ShowAt(container, point);
-        else menu.ShowAt(container, new Windows.Foundation.Point(container.ActualWidth / 2, container.ActualHeight / 2));
+        ShowMenu();
+
+        void ShowMenu()
+        {
+            MenuCreated?.Invoke(menu);
+            if (e.TryGetPosition(container, out var point)) menu.ShowAt(container, point);
+            else menu.ShowAt(container, new Windows.Foundation.Point(container.ActualWidth / 2, container.ActualHeight / 2));
+        }
     }
 
     private static void ShowInFolder(string path) => Task.Run(() =>
@@ -255,6 +277,24 @@ public sealed partial class ProjectsView : UserControl
             if (await EditorLauncher.PickProjectAsync() is { } path) await EditorProjects.RelocateAsync(card.Path, path);
         }
         catch (Exception ex) { await ShowErrorAsync(loc["Projects_Locate"], ex.Message); }
+    }
+
+    private async Task DiscardAsync(ProjectCard card)
+    {
+        try
+        {
+            var dialog = new ContentDialog
+            {
+                XamlRoot = XamlRoot, RequestedTheme = ActualTheme,
+                Title = loc["Projects_DiscardTitle"], Content = loc["Projects_DiscardMessage"],
+                PrimaryButtonText = loc["Projects_DiscardDraft"], CloseButtonText = loc["Common_Cancel"],
+                DefaultButton = ContentDialogButton.Close
+            };
+            if (await dialog.ShowSafeAsync() != ContentDialogResult.Primary) return;
+            await EditorDrafts.DeleteAsync(card.Path);
+            EditorProjects.NotifyChanged();
+        }
+        catch (Exception ex) { Log.Error("ProjectsView.Discard", ex); }
     }
 
     private async Task DeleteAsync(ProjectCard card)

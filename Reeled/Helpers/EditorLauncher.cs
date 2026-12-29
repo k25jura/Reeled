@@ -26,9 +26,11 @@ internal static class EditorLauncher
         Path.GetExtension(path).Equals(ProjectExtension, StringComparison.OrdinalIgnoreCase);
 
     public static void Open(GameClip? clip = null, TimeSpan? position = null,
-        (TimeSpan Start, TimeSpan Length)? range = null, ShareDestination? destination = null, string? projectPath = null)
+        (TimeSpan Start, TimeSpan Length)? range = null, ShareDestination? destination = null, string? projectPath = null, string? draftPath = null)
     {
-        if (projectPath != null && WindowOf(projectPath) is { } open)
+        var open = projectPath != null ? WindowOf(projectPath)
+            : draftPath != null ? OpenWindows.FirstOrDefault(item => PathUtil.PathEquals(item.DraftPath, draftPath)) : null;
+        if (open != null)
         {
             open.BringToFront();
             return;
@@ -41,11 +43,12 @@ internal static class EditorLauncher
             main.SetCursorHidden(false);
             main.SetPlayerGlassSuspended(true);
         }
-        var window = new ClipEditorWindow(clip, position, range, destination, projectPath);
+        var window = new ClipEditorWindow(clip, position, range, destination, projectPath, draftPath);
         OpenWindows.Add(window);
         window.Closed += (_, _) =>
         {
             OpenWindows.Remove(window);
+            Services.Editing.EditorProjects.NotifyChanged();
             if (OpenWindows.Count == 0 && App.Window is MainWindow mw)
             {
                 mw.SetPlayerGlassSuspended(false);
@@ -69,6 +72,9 @@ internal static class EditorLauncher
 
     private static ClipEditorWindow? WindowOf(string path) =>
         OpenWindows.FirstOrDefault(window => PathUtil.PathEquals(window.ProjectPath, path));
+
+    /// <summary>Drafts that belong to a window: work in progress, not something left behind.</summary>
+    internal static string[] OpenDrafts => [.. OpenWindows.Select(window => window.DraftPath).OfType<string>()];
 
     internal static bool IsProjectOpen(string path) => WindowOf(path) != null;
 

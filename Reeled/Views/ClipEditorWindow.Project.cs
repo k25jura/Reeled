@@ -369,7 +369,7 @@ public sealed partial class ClipEditorWindow
 
     private void OnEditorClosing(AppWindow sender, AppWindowClosingEventArgs e)
     {
-        if (closeApproved || (!HasUnsavedProject && !exportDialogOpen && !projectDialogOpen && !loading)) return;
+        if (closeApproved || (!HasUnsavedProject && draftPath == null && draftGate.CurrentCount > 0 && !exportDialogOpen && !projectDialogOpen && !loading)) return;
         e.Cancel = true;
         if (exportDialogOpen || projectDialogOpen || loading)
         {
@@ -383,6 +383,7 @@ public sealed partial class ClipEditorWindow
             {
                 ActivateForClose();
                 if (!await ConfirmDiscardAsync()) return;
+                await EndDraftsAsync();
                 closeApproved = true;
                 Close();
             }
@@ -451,10 +452,12 @@ public sealed partial class ClipEditorWindow
             finally { if (File.Exists(temporary)) File.Delete(temporary); }
             projectPath = path;
             cleanSequence = sequence;
+            projectModifiedUtc = await EditorDrafts.ModifiedAsync(path);
             UpdateProjectTitle();
             Status.Text = L("ProjectSaved");
             SettingsMessage.Text = L("ProjectSaved");
             await EditorProjects.RememberAsync(path);
+            await SyncDraftAsync();
             return true;
         }
         catch (Exception ex) { if (!closed) SettingsMessage.Text = Status.Text = ex.Message; return false; }
@@ -465,22 +468,30 @@ public sealed partial class ClipEditorWindow
         projectDialogOpen = true;
         try
         {
+            var modified = await EditorDrafts.ModifiedAsync(path);
             var project = JsonSerializer.Deserialize<ProjectFile>(await File.ReadAllTextAsync(path, lifetime.Token));
             if (project is not { Version: 1, Sequence: { } sequence } || !Enum.IsDefined(sequence.OutputFormat))
                 throw new InvalidDataException(L("InvalidProject"));
-            if (sequence.Duration > TimeSpan.Zero) EditRenderer.ValidateProject(sequence);
-            var frame = sequence.Canvas;
-            if (!frame.CustomResolution && frame.Width * 9 == frame.Height * 16 && PresetHeights.Contains(frame.Height))
-                sequence = sequence with { Canvas = frame with { Width = 0 } };
-            sequence = sequence with { Segments = [.. sequence.Segments.Select(MigrateClipEffects)] };
-            var library = App.GetService<HomeViewModel>();
-            foreach (var part in sequence.Segments)
-                sources[part.Source.Path] = library.ResolveOrCreateClip(new FileInfo(part.Source.Path));
-            LoadProject(sequence, path);
+            LoadProject(PrepareSequence(sequence), path);
+            projectModifiedUtc = modified;
             await EditorProjects.RememberAsync(path);
         }
         catch (Exception ex) { if (!closed) Status.Text = ex.Message; }
         finally { projectDialogOpen = false; openingProject = null; }
+    }
+
+    /// <summary>Checks a sequence read from the disk, brings it up to date and finds its clips in the library.</summary>
+    private EditSequence PrepareSequence(EditSequence sequence)
+    {
+        if (sequence.Duration > TimeSpan.Zero) EditRenderer.ValidateProject(sequence);
+        var frame = sequence.Canvas;
+        if (!frame.CustomResolution && frame.Width * 9 == frame.Height * 16 && PresetHeights.Contains(frame.Height))
+            sequence = sequence with { Canvas = frame with { Width = 0 } };
+        sequence = sequence with { Segments = [.. sequence.Segments.Select(MigrateClipEffects)] };
+        var library = App.GetService<HomeViewModel>();
+        foreach (var part in sequence.Segments)
+            sources[part.Source.Path] = library.ResolveOrCreateClip(new FileInfo(part.Source.Path));
+        return sequence;
     }
 
     private static EditSegment MigrateClipEffects(EditSegment segment)

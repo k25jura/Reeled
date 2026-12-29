@@ -7,9 +7,15 @@ namespace Reeled.Services.Editing;
 
 internal sealed record ProjectFile(int Version, EditSequence Sequence);
 
-/// <summary>What the projects page shows about a project without opening it.</summary>
+/// <summary>What the projects page shows about a project without opening it. For a draft, <paramref name="Path"/> is the draft.</summary>
 internal sealed record ProjectSummary(string Path, bool Exists, bool Readable, DateTime ModifiedUtc, TimeSpan Length,
-    string? ThumbnailSource, int MissingMedia);
+    string? ThumbnailSource, int MissingMedia)
+{
+    public bool IsDraft { get; init; }
+
+    /// <summary>The project a draft was made from, if it had been saved before.</summary>
+    public string? DraftOf { get; init; }
+}
 
 /// <summary>
 /// The projects the editor remembers: the list of paths lives in the settings, everything else is read from
@@ -19,7 +25,7 @@ internal static class EditorProjects
 {
     internal const int MaximumRemembered = 100;
 
-    private sealed record Parsed(DateTime ModifiedUtc, long Size, bool Readable, TimeSpan Length, string[] Media, string[] Videos);
+    private sealed record Parsed(DateTime ModifiedUtc, long Size, bool Readable, TimeSpan Length, string[] Media, string[] Videos, string? DraftOf = null);
     private static readonly ConcurrentDictionary<string, Parsed> Cache = new(StringComparer.OrdinalIgnoreCase);
     private static readonly SemaphoreSlim Readers = new(4);
 
@@ -65,37 +71,42 @@ internal static class EditorProjects
         return Storage.SaveSettingsAsync(Storage.CurrentSettings);
     }
 
-    internal static async Task<ProjectSummary> ReadAsync(string path)
+    internal static async Task<ProjectSummary> ReadAsync(string path, bool isDraft = false)
     {
         // An unplugged network drive can take many seconds to answer; a few at a time keeps the rest moving
         await Readers.WaitAsync().ConfigureAwait(false);
-        try { return await Task.Run(() => Read(path)).ConfigureAwait(false); }
+        try { return await Task.Run(() => Read(path, isDraft)).ConfigureAwait(false); }
         finally { Readers.Release(); }
     }
 
-    private static ProjectSummary Read(string path)
+    private static ProjectSummary Read(string path, bool isDraft)
     {
         try
         {
             var file = new FileInfo(path);
             if (!file.Exists) return new(path, false, true, DateTime.MinValue, TimeSpan.Zero, null, 0);
             if (!Cache.TryGetValue(path, out var parsed) || parsed.ModifiedUtc != file.LastWriteTimeUtc || parsed.Size != file.Length)
-                Cache[path] = parsed = Parse(file);
-            return Summarize(path, parsed);
+                Cache[path] = parsed = Parse(file, isDraft);
+            return Summarize(path, parsed) with { IsDraft = isDraft, DraftOf = parsed.DraftOf };
         }
         catch (Exception ex)
         {
             Log.Error("EditorProjects.Read", ex);
-            return new(path, true, false, DateTime.MinValue, TimeSpan.Zero, null, 0);
+            return new(path, true, false, DateTime.MinValue, TimeSpan.Zero, null, 0) { IsDraft = isDraft };
         }
     }
 
-    private static Parsed Parse(FileInfo file)
+    private static Parsed Parse(FileInfo file, bool isDraft)
     {
         try
         {
             using var stream = file.OpenRead();
-            if (JsonSerializer.Deserialize<ProjectFile>(stream) is { Version: 1, Sequence: { } sequence })
+            if (isDraft)
+            {
+                if (JsonSerializer.Deserialize<DraftFile>(stream) is { Version: 1, Sequence: { } work } draft)
+                    return Describe(work, file.LastWriteTimeUtc, file.Length) with { DraftOf = draft.ProjectPath };
+            }
+            else if (JsonSerializer.Deserialize<ProjectFile>(stream) is { Version: 1, Sequence: { } sequence })
                 return Describe(sequence, file.LastWriteTimeUtc, file.Length);
         }
         catch (Exception ex) when (ex is JsonException or NotSupportedException or InvalidOperationException) { }

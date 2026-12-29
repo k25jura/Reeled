@@ -35,7 +35,7 @@ public sealed partial class ClipEditorWindow : Window
     private readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromMilliseconds(16) };
     private readonly DispatcherTimer scrubTimer = new() { Interval = TimeSpan.FromMilliseconds(24) };
     private readonly GameClip? initialClip;
-    private readonly string? initialProject;
+    private readonly string? initialProject, initialDraft;
     private readonly TimeSpan? initialPosition;
     private readonly (TimeSpan Start, TimeSpan Length)? initialRange;
     private readonly ShareDestination? destination;
@@ -46,14 +46,15 @@ public sealed partial class ClipEditorWindow : Window
     private long nextScrubFrameAt;
 
     public ClipEditorWindow(GameClip? clip = null, TimeSpan? position = null,
-        (TimeSpan Start, TimeSpan Length)? range = null, ShareDestination? destination = null, string? projectFile = null)
+        (TimeSpan Start, TimeSpan Length)? range = null, ShareDestination? destination = null, string? projectFile = null, string? draftFile = null)
     {
         initialClip = clip;
         initialProject = openingProject = projectFile;
+        initialDraft = draftFile;
         initialPosition = position;
         initialRange = range;
         this.destination = destination;
-        projectPanelOpen = projectFile != null;
+        projectPanelOpen = projectFile != null || draftFile != null;
         audioEngine = new EditorAudioEngine(renderer);
         InitializeComponent();
         compositor = new EditorGpuCompositor(renderer, DispatcherQueue,
@@ -231,12 +232,15 @@ public sealed partial class ClipEditorWindow : Window
             Root.Loaded -= OnLoaded;
             ready = true;
             RefreshView();
-            if (initialProject != null)
+            if (initialDraft != null)
+                await ReadDraftAsync(initialDraft);
+            else if (initialProject != null)
                 await ReadProjectAsync(initialProject);
             else if (initialClip != null)
                 await AppendAsync([initialClip], initialRange, initialPosition);
             if (closed) return;
-            if (initialRange == null) cleanSequence = document.Sequence;
+            if (initialRange == null && initialDraft == null) cleanSequence = document.Sequence;
+            StartDrafts();
             if (!Motion.IsReduced)
             {
                 var reveal = new Storyboard();
@@ -653,6 +657,7 @@ public sealed partial class ClipEditorWindow : Window
             audioEngine.PlaybackEnded -= OnAudioPlaybackEnded;
             lifetime.Cancel();
             timer.Stop();
+            draftTimer.Stop();
             scrubTimer.Stop();
             timelineDrawTimer.Stop();
             audioEngine.Dispose();

@@ -1472,7 +1472,7 @@ public sealed partial class MainWindow : Window
     // ---------------------------------------------------------------------------------------------
 
     /// <summary>Space the caption buttons take, in (zoomed) content units.</summary>
-    private static double CaptionInset => 140 / Helpers.UiZoom.Current;
+    internal static double CaptionInset => 140 / Helpers.UiZoom.Current;
 
     private DispatcherTimer? _zoomIndicatorTimer;
     private bool _isZoomIndicatorShown;
@@ -1710,7 +1710,7 @@ public sealed partial class MainWindow : Window
         }
         else if (RootFrame.Content is Views.SettingsPage)
         {
-            AppTitleBar.Margin = new Thickness(Math.Max(AppTitleBar.Margin.Left, 540), 0, CaptionInset, 0);
+            AppTitleBar.Margin = new Thickness(_settingsTitleBarLeft, 0, Math.Max(CaptionInset, _settingsTitleBarRight), 0);
             AppTitleBar.Height = 36;
         }
         else
@@ -1741,11 +1741,17 @@ public sealed partial class MainWindow : Window
         catch { }
     }
 
-    public void UpdateSettingsTitleBarMargin(double leftOffset)
+    private double _settingsTitleBarLeft = 540;
+    private double _settingsTitleBarRight;
+
+    /// <summary>The part of the Settings header that drags the window, as distances from both window edges.</summary>
+    public void UpdateSettingsTitleBarMargin(double left, double right)
     {
-        if (RootFrame.Content is Views.SettingsPage)
+        _settingsTitleBarLeft = left;
+        _settingsTitleBarRight = right;
+        if (RootFrame.Content is Views.SettingsPage && !IsPlayerVisible)
         {
-            AppTitleBar.Margin = new Thickness(Math.Max(leftOffset, 540), 0, CaptionInset, 0);
+            AppTitleBar.Margin = new Thickness(left, 0, Math.Max(CaptionInset, right), 0);
         }
     }
 

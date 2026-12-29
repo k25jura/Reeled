@@ -160,7 +160,7 @@
               BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}"
               BorderThickness="0,0,0,1"
               MinHeight="68"
-              Padding="36,16,36,16"
+              Padding="36,16,0,16"
               Canvas.ZIndex="10">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="Auto" />
@@ -206,6 +206,67 @@
                     </StackPanel>
                 </Button>
             </StackPanel>
+
+            <!-- Search: the library's button that morphs into a field, kept next to the caption buttons -->
+            <Grid x:Name="SettingsSearchHost" Grid.Column="2" Width="34" Height="34" HorizontalAlignment="Right" VerticalAlignment="Center"
+                  SizeChanged="OnSettingsSearchHostSizeChanged">
+                <Border CornerRadius="6"
+                        Background="{ThemeResource ControlFillColorDefaultBrush}"
+                        BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}"
+                        BorderThickness="1" />
+                <AutoSuggestBox x:Name="SettingsSearchBox"
+                                Margin="30,0,2,0"
+                                MinHeight="0"
+                                MinWidth="0"
+                                FontSize="12.5"
+                                VerticalAlignment="Center"
+                                BorderThickness="0"
+                                Background="Transparent"
+                                Opacity="0"
+                                Visibility="Collapsed"
+                                MaxSuggestionListHeight="440"
+                                UpdateTextOnSelect="False"
+                                GotFocus="OnSettingsSearchGotFocus"
+                                LostFocus="OnSettingsSearchLostFocus"
+                                PreviewKeyDown="OnSettingsSearchPreviewKeyDown"
+                                TextChanged="OnSettingsSearchTextChanged"
+                                QuerySubmitted="OnSettingsSearchSubmitted">
+                    <AutoSuggestBox.Resources>
+                        <SolidColorBrush x:Key="TextControlBackground" Color="Transparent" />
+                        <SolidColorBrush x:Key="TextControlBackgroundPointerOver" Color="Transparent" />
+                        <SolidColorBrush x:Key="TextControlBackgroundFocused" Color="Transparent" />
+                        <SolidColorBrush x:Key="TextControlBorderBrush" Color="Transparent" />
+                        <SolidColorBrush x:Key="TextControlBorderBrushFocused" Color="Transparent" />
+                        <SolidColorBrush x:Key="TextControlBorderBrushPointerOver" Color="Transparent" />
+                        <Thickness x:Key="TextControlBorderThemeThickness">0</Thickness>
+                        <!-- The box ignores its own Padding; this centres the smaller text on the icon -->
+                        <Thickness x:Key="TextControlThemePadding">4,8,4,5</Thickness>
+                        <Thickness x:Key="TextControlBorderThemeThicknessFocused">0</Thickness>
+                    </AutoSuggestBox.Resources>
+                    <AutoSuggestBox.ItemTemplate>
+                        <DataTemplate x:DataType="local:SettingsSearchResult">
+                            <StackPanel Padding="0,7,0,8" Spacing="1">
+                                <TextBlock Text="{x:Bind Title}" FontSize="13" TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis" />
+                                <TextBlock Text="{x:Bind Place}" Visibility="{x:Bind PlaceVisibility}" FontSize="12" TextTrimming="CharacterEllipsis"
+                                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                            </StackPanel>
+                        </DataTemplate>
+                    </AutoSuggestBox.ItemTemplate>
+                </AutoSuggestBox>
+                <Button x:Name="SettingsSearchButton"
+                        HorizontalAlignment="Left"
+                        Width="32" Height="32" Margin="1,0,0,0"
+                        Padding="0"
+                        CornerRadius="5"
+                        Style="{ThemeResource SubtleButtonStyle}"
+                        KeyboardAcceleratorPlacementMode="Hidden"
+                        Click="OnSettingsSearchButtonClick">
+                    <Button.KeyboardAccelerators>
+                        <KeyboardAccelerator Key="F" Modifiers="Control" Invoked="OnSettingsSearchShortcut" />
+                    </Button.KeyboardAccelerators>
+                    <FontIcon Glyph="&#xE721;" FontSize="13" />
+                </Button>
+            </Grid>
         </Grid>
 
         <!-- Main Body: Left Category Sidebar & Centered Settings Content -->
@@ -218,39 +279,8 @@
             </Grid.ColumnDefinitions>
 
             <!-- Category Navigation Sidebar Rail (Floating left-center with sliding handle pill) -->
-            <!-- Search stays put at the top: the list below is centered and moves when a section unfolds -->
-            <Grid Grid.Column="0">
-            <Grid.RowDefinitions>
-                <RowDefinition Height="Auto" />
-                <RowDefinition Height="*" />
-            </Grid.RowDefinitions>
-            <AutoSuggestBox x:Name="SettingsSearchBox"
-                            Width="220"
-                            Margin="38,16,16,12"
-                            HorizontalAlignment="Left"
-                            QueryIcon="Find"
-                            MaxSuggestionListHeight="440"
-                            KeyboardAcceleratorPlacementMode="Hidden"
-                            UpdateTextOnSelect="False"
-                            GotFocus="OnSettingsSearchGotFocus"
-                            PreviewKeyDown="OnSettingsSearchPreviewKeyDown"
-                            TextChanged="OnSettingsSearchTextChanged"
-                            QuerySubmitted="OnSettingsSearchSubmitted">
-                <AutoSuggestBox.KeyboardAccelerators>
-                    <KeyboardAccelerator Key="F" Modifiers="Control" Invoked="OnSettingsSearchShortcut" />
-                </AutoSuggestBox.KeyboardAccelerators>
-                <AutoSuggestBox.ItemTemplate>
-                    <DataTemplate x:DataType="local:SettingsSearchResult">
-                        <StackPanel Padding="0,7,0,8" Spacing="1">
-                            <TextBlock Text="{x:Bind Title}" FontSize="13" TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis" />
-                            <TextBlock Text="{x:Bind Place}" Visibility="{x:Bind PlaceVisibility}" FontSize="12" TextTrimming="CharacterEllipsis"
-                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                        </StackPanel>
-                    </DataTemplate>
-                </AutoSuggestBox.ItemTemplate>
-            </AutoSuggestBox>
             <!-- Scrolls only when the window is too low for the whole list -->
-            <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" IsTabStop="False">
+            <ScrollViewer Grid.Column="0" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" IsTabStop="False">
             <Grid x:Name="CategoriesNavRoot"
                   Width="230"
                   Margin="28,0,16,0"
@@ -445,8 +475,6 @@
                 </StackPanel>
             </Grid>
             </ScrollViewer>
-            </Grid>
-
             <!-- Centered Settings Content Scroll Viewer -->
             <ScrollViewer x:Name="SettingsScrollViewer"
                           Grid.Column="1"

@@ -296,12 +296,14 @@ public sealed partial class SettingsPage : Page
         {
             var transform = ResetDefaultsHeaderButton.TransformToVisual(this);
             var bounds = transform.TransformBounds(new Windows.Foundation.Rect(0, 0, ResetDefaultsHeaderButton.ActualWidth, ResetDefaultsHeaderButton.ActualHeight));
-            double leftOffset = Math.Max(bounds.Right + 32, 540);
-            (App.Window as MainWindow)?.UpdateSettingsTitleBarMargin(leftOffset);
+            double titleRight = PlaceSettingsSearch(bounds.Left, bounds.Right);
+            // Dragging works between the title's buttons and the search field
+            double rightOffset = SettingsSearchHost.Margin.Right + SettingsSearchHost.ActualWidth + 8;
+            (App.Window as MainWindow)?.UpdateSettingsTitleBarMargin(titleRight + 16, rightOffset);
         }
         catch
         {
-            (App.Window as MainWindow)?.UpdateSettingsTitleBarMargin(540);
+            (App.Window as MainWindow)?.UpdateSettingsTitleBarMargin(540, 0);
         }
     }
 
@@ -1191,8 +1193,6 @@ public sealed partial class SettingsPage : Page
     // ---------------------------------------------------------------------------------------------
 
     private DispatcherTimer? _toastTimer;
-    private bool _isToastShown;
-
     private Storyboard? _toastStoryboard;
 
     private void UpdateCheckRing()
@@ -1201,6 +1201,8 @@ public sealed partial class SettingsPage : Page
         CheckUpdatesRingHost.Child = checking ? new ProgressRing { IsActive = true, Width = 14, Height = 14, MinWidth = 0, MinHeight = 0 } : null;
         CheckUpdatesRingHost.Visibility = checking ? Visibility.Visible : Visibility.Collapsed;
     }
+
+    private bool _isToastShown;
 
     private AcrylicBrush? _toastAcrylic;
 
@@ -1245,9 +1247,9 @@ public sealed partial class SettingsPage : Page
                 _isToastShown = false;
                 SettingsToast.Visibility = Visibility.Collapsed;
             };
+            _toastStoryboard = sb;
             Helpers.Motion.BeginExact(sb);
         };
-            _toastStoryboard = sb;
         _toastTimer.Start();
     }
 

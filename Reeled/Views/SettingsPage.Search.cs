@@ -13,6 +13,7 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Hosting;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Animation;
 
 namespace Reeled.Views;
 
@@ -232,6 +233,7 @@ public sealed partial class SettingsPage
         var result = args.ChosenSuggestion as SettingsSearchResult ?? SearchSettings(sender.Text).FirstOrDefault();
         if (result?.Target == null) return;
         ClearSettingsSearch();
+        SetSettingsSearchOpen(false);
         _ = JumpToSettingAsync(result);
     }
 
@@ -239,8 +241,116 @@ public sealed partial class SettingsPage
     {
         // Handled even when empty: left alone, the box answers Esc by bringing back the last text typed
         if (e.Key != Windows.System.VirtualKey.Escape) return;
-        ClearSettingsSearch();
         e.Handled = true;
+        if (SettingsSearchBox.Text.Length > 0)
+        {
+            ClearSettingsSearch();
+            return;
+        }
+        SettingsSearchButton.Focus(FocusState.Programmatic);
+        SetSettingsSearchOpen(false);
+    }
+
+    // ---- The button that opens into the field (the library's search works the same way) ----------
+
+    private const double SettingsSearchClosedWidth = 34;
+    private const double SettingsSearchOpenWidth = 280;
+    private bool _isSettingsSearchOpen;
+    private Storyboard? _settingsSearchStoryboard;
+
+    private void SetSettingsSearchOpen(bool open)
+    {
+        if (_isSettingsSearchOpen != open)
+        {
+            _isSettingsSearchOpen = open;
+            double from = SettingsSearchHost.ActualWidth;
+            _settingsSearchStoryboard?.Stop();
+            Helpers.Tip.Set(SettingsSearchButton, open ? null : ViewModel.Loc["Settings_SearchPlaceholder"]);
+            if (open) SettingsSearchBox.Visibility = Visibility.Visible;
+            UpdateTitleBarDragArea(); // makes room when the window is narrow
+
+            double to = open ? _settingsSearchRoom : SettingsSearchClosedWidth;
+            SettingsSearchHost.Width = to;
+            SettingsSearchBox.Opacity = open ? 1 : 0;
+            if (Helpers.Motion.IsReduced)
+            {
+                if (!open) SettingsSearchBox.Visibility = Visibility.Collapsed;
+            }
+            else
+            {
+                var sb = new Storyboard();
+                if (open)
+                {
+                    // Space first, then the text field fades into it
+                    sb.Children.Add(Helpers.Motion.Spline(SettingsSearchHost, "Width", to, Helpers.Motion.Long, from: from, dependent: true));
+                    sb.Children.Add(Helpers.Motion.Spline(SettingsSearchBox, "Opacity", 1, Helpers.Motion.Medium, from: 0, delayMs: 110));
+                }
+                else
+                {
+                    sb.Children.Add(Helpers.Motion.Spline(SettingsSearchBox, "Opacity", 0, 140, from: 1, accelerate: true));
+                    sb.Children.Add(Helpers.Motion.Spline(SettingsSearchHost, "Width", to, Helpers.Motion.Medium, from: from, delayMs: 60, dependent: true));
+                }
+                sb.Completed += (_, _) =>
+                {
+                    if (_settingsSearchStoryboard != sb) return;
+                    _settingsSearchStoryboard = null;
+                    sb.Stop(); // hands the width back, so it can follow the window
+                    if (!_isSettingsSearchOpen) SettingsSearchBox.Visibility = Visibility.Collapsed;
+                    UpdateTitleBarDragArea();
+                };
+                _settingsSearchStoryboard = sb;
+                Helpers.Motion.BeginExact(sb);
+            }
+        }
+        if (!open) return;
+        SettingsSearchBox.UpdateLayout(); // its text field has to exist before it can take focus
+        SettingsSearchBox.Focus(FocusState.Keyboard);
+    }
+
+    private double _settingsSearchRoom = SettingsSearchOpenWidth;
+
+    /// <summary>
+    /// Keeps the field clear of the caption buttons and, in a narrow window, of the title: "Restore defaults"
+    /// steps aside while the field is open if both don't fit. Returns where the title's part ends.
+    /// </summary>
+    private double PlaceSettingsSearch(double resetLeft, double resetRight)
+    {
+        const double gap = 64; // some title bar always stays free for dragging the window
+        double right = MainWindow.CaptionInset + 8;
+        if (SettingsSearchHost.Margin.Right != right) SettingsSearchHost.Margin = new Thickness(0, 0, right, 0);
+
+        double room = ActualWidth - right - gap;
+        bool fits = room - resetRight >= SettingsSearchOpenWidth;
+        bool hide = _isSettingsSearchOpen && !fits;
+        ResetDefaultsHeaderButton.Opacity = hide ? 0 : 1;
+        ResetDefaultsHeaderButton.IsHitTestVisible = !hide;
+        ResetDefaultsHeaderButton.IsTabStop = !hide;
+        double titleRight = hide ? resetLeft : resetRight;
+        _settingsSearchRoom = Math.Clamp(room - titleRight, 140, SettingsSearchOpenWidth);
+        if (_isSettingsSearchOpen && _settingsSearchStoryboard == null) SettingsSearchHost.Width = _settingsSearchRoom;
+        return titleRight;
+    }
+
+    private void OnSettingsSearchHostSizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        if (_settingsSearchStoryboard == null) UpdateTitleBarDragArea();
+    }
+
+    private void OnSettingsSearchButtonClick(object sender, RoutedEventArgs e) =>
+        SetSettingsSearchOpen(!_isSettingsSearchOpen || SettingsSearchBox.Text.Length > 0);
+
+    private void OnSettingsSearchLostFocus(object sender, RoutedEventArgs e)
+    {
+        // An empty field folds back into the button once the user moves on. Pressing the button itself is
+        // left to its click, which would otherwise open the field again.
+        if (SettingsSearchBox.Text.Length > 0) return;
+        var focused = XamlRoot == null ? null : FocusManager.GetFocusedElement(XamlRoot) as DependencyObject;
+        if (focused == SettingsSearchButton && SettingsSearchButton.FocusState == FocusState.Pointer) return;
+        for (var at = focused; at != null; at = VisualTreeHelper.GetParent(at))
+        {
+            if (at == SettingsSearchBox) return;
+        }
+        SetSettingsSearchOpen(false);
     }
 
     private void ClearSettingsSearch()
@@ -253,7 +363,7 @@ public sealed partial class SettingsPage
     private void OnSettingsSearchShortcut(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
     {
         if ((App.Window as MainWindow)?.IsPlayerVisible == true) return;
-        SettingsSearchBox.Focus(FocusState.Keyboard);
+        SetSettingsSearchOpen(true);
         args.Handled = true;
     }
 
@@ -262,6 +372,8 @@ public sealed partial class SettingsPage
         _searchIndex = null;
         SettingsSearchBox.PlaceholderText = loc["Settings_SearchPlaceholder"];
         AutomationProperties.SetName(SettingsSearchBox, loc["Settings_SearchPlaceholder"]);
+        if (!_isSettingsSearchOpen) Helpers.Tip.Set(SettingsSearchButton, loc["Settings_SearchPlaceholder"]);
+        AutomationProperties.SetName(SettingsSearchButton, loc["Settings_SearchPlaceholder"]);
     }
 
     // ---- The jump -------------------------------------------------------------------------------

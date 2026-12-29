@@ -373,13 +373,16 @@ public sealed partial class SettingsPage
         shape.StrokeBrush = compositor.CreateColorBrush(accent);
         shape.StrokeThickness = stroke;
         var visual = compositor.CreateShapeVisual();
-        visual.RelativeSizeAdjustment = Vector2.One;
         visual.Shapes.Add(shape);
         // Follows the card while a fold in it is still opening
-        var size = compositor.CreateExpressionAnimation("host.Size - Vector2(s, s)");
-        size.SetReferenceParameter("host", ElementCompositionPreview.GetElementVisual(card));
-        size.SetScalarParameter("s", stroke);
-        outline.StartAnimation("Size", size);
+        void Fit()
+        {
+            visual.Size = card.ActualSize;
+            outline.Size = card.ActualSize - new Vector2(stroke);
+        }
+        void OnSizeChanged(object sender, SizeChangedEventArgs e) => Fit();
+        Fit();
+        card.SizeChanged += OnSizeChanged;
 
         ElementCompositionPreview.SetElementChildVisual(card, visual);
         var batch = compositor.CreateScopedBatch(CompositionBatchTypes.Animation);
@@ -392,6 +395,7 @@ public sealed partial class SettingsPage
         visual.StartAnimation("Opacity", fade);
         batch.Completed += (_, _) =>
         {
+            card.SizeChanged -= OnSizeChanged;
             if (ElementCompositionPreview.GetElementChildVisual(card) == visual) ElementCompositionPreview.SetElementChildVisual(card, null);
             visual.Dispose();
         };

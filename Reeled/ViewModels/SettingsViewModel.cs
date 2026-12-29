@@ -779,7 +779,7 @@ public partial class SettingsViewModel : ObservableObject
         {
             OsVersionFormatted = "Windows (x64)";
             ArchitectureFormatted = "X64";
-            RuntimeFormatted = ".NET 8.0";
+            RuntimeFormatted = ".NET 10.0";
             MemoryUsageFormatted = "Normal";
             LibraryStatsFormatted = $"{WatchFolders.Count} folders, {_homeViewModel.AllClips.Count} clips";
         }

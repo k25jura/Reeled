@@ -9,14 +9,14 @@ with your version and diagnostics already filled in. You can also use the [issue
 
 ## Building
 
-Requirements: Windows 10 1809+ (x64), Visual Studio 2022 or the .NET 8 SDK, and the Windows App SDK workload.
+Requirements: Windows 10 1809+ (x64), Visual Studio 2026 or the .NET 10 SDK, and the Windows App SDK workload.
 
 ```powershell
 dotnet restore Reeled.sln -r win-x64
 dotnet build Reeled/Reeled.csproj -c Debug -r win-x64
 ```
 
-Run `Reeled/bin/Debug/net8.0-windows10.0.26100.0/win-x64/Reeled.exe`. Passing a video path opens it straight in the player.
+Run `Reeled/bin/Debug/net10.0-windows10.0.26100.0/win-x64/Reeled.exe`. Passing a video path opens it straight in the player.
 
 The full installer is built with `scripts/build-installer.ps1 -Version x.y.z`.
 

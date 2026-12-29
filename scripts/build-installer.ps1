@@ -69,8 +69,8 @@ if (Test-Path $AssetsSource) {
 
 # Ensure all WinUI 3 XBF compiled files and PRI resource indexes are included in publish dir
 $PossibleBinDirs = @(
-    (Join-Path $RootDir "Reeled\bin\$Configuration\net8.0-windows10.0.26100.0\win-x64"),
-    (Join-Path $RootDir "Reeled\bin\x64\$Configuration\net8.0-windows10.0.26100.0\win-x64")
+    (Join-Path $RootDir "Reeled\bin\$Configuration\net10.0-windows10.0.26100.0\win-x64"),
+    (Join-Path $RootDir "Reeled\bin\x64\$Configuration\net10.0-windows10.0.26100.0\win-x64")
 )
 foreach ($bd in $PossibleBinDirs) {
     if (Test-Path $bd) {

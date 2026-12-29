@@ -91,7 +91,7 @@ See [docs/shortcuts.md](docs/shortcuts.md) for the full list of keyboard and mou
 ## Tech Stack
 
 - **UI Framework**: WinUI 3 (Windows App SDK) unpackaged
-- **Runtime**: .NET 8 (`net8.0-windows10.0.26100.0`)
+- **Runtime**: .NET 10 (`net10.0-windows10.0.26100.0`)
 - **Architecture**: MVVM via `CommunityToolkit.Mvvm` with dependency injection
 - **Video Player**: `LibVLCSharp.WinUI` and native VideoLAN LibVLC 3.0 (Direct3D11 SwapChainPanel)
 - **Clip Editor**: Win2D (`Microsoft.Graphics.Win2D`) GPU compositor, Windows `AudioGraph` audio engine, and FFmpeg (`FFMpegCore`) for encoding and export
@@ -102,7 +102,7 @@ See [docs/shortcuts.md](docs/shortcuts.md) for the full list of keyboard and mou
 
 ### Prerequisites
 - Windows 10 (version 1809 or newer) or Windows 11
-- [.NET 8 SDK](https://dotnet.microsoft.com/download/dotnet/8.0) (or newer)
+- [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0) (or newer)
 
 ### Build and Run
 

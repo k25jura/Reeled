@@ -2955,7 +2955,7 @@
                                     <!-- Centered Version & Framework Details -->
                                     <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Center" Margin="0,2,0,0">
                                         <TextBlock x:Name="AboutVersionText"
-                                                   Text="Version 1.0.0 (.NET 8 Windows App SDK x64)" 
+                                                   Text="Version 1.0.0 (.NET 10 Windows App SDK x64)" 
                                                    Style="{ThemeResource CaptionTextBlockStyle}" 
                                                    Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
                                         <TextBlock Text="•" Foreground="{ThemeResource TextFillColorTertiaryBrush}" FontSize="11" VerticalAlignment="Center" />

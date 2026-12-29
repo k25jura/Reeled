@@ -232,6 +232,7 @@ internal static class ShareUi
         // ---- Destination + dynamic provider state row ----
         var destinations = new[] { ShareDestination.Litterbox, ShareDestination.Catbox, ShareDestination.GoFile, ShareDestination.PixelDrain, ShareDestination.FileOnly };
         var destinationBox = new ComboBox { HorizontalAlignment = HorizontalAlignment.Stretch, MinWidth = 0 };
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(destinationBox, loc["Share_Destination"]);
         foreach (var d in destinations)
         {
             var itemRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };

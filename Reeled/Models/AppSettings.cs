@@ -79,7 +79,15 @@ public class AppSettings
     public int BackdropBlurLevel { get; set; } = 1;
     public Dictionary<string, string> CustomClipTitles { get; set; } = new();
     public DateGroupingMode DateGrouping { get; set; } = DateGroupingMode.None;
+    public const double MinCardWidth = 180, MaxCardWidth = 460, DefaultCardWidth = 280;
+    /// <summary>The three card sizes from before 2.3; only read to carry the choice over to <see cref="CardWidth"/>.</summary>
     public ViewDensityMode ViewDensity { get; set; } = ViewDensityMode.Comfortable;
+    /// <summary>Card width to aim for in the library grid; 0 = never set (see <see cref="EffectiveCardWidth"/>).</summary>
+    public double CardWidth { get; set; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    public double EffectiveCardWidth => CardWidth > 0
+        ? System.Math.Clamp(CardWidth, MinCardWidth, MaxCardWidth)
+        : ViewDensity switch { ViewDensityMode.Compact => 210, ViewDensityMode.Large => 360, _ => DefaultCardWidth };
     public bool MetadataHoverOnly { get; set; } = false;
     /// <summary>0 newest, 1 oldest, 2 A-Z, 3 Z-A, 4 longest, 5 largest, 6 shortest, 7 smallest.</summary>
     public int SortIndex { get; set; } = 0;

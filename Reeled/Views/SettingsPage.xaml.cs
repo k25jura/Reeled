@@ -1876,7 +1876,7 @@ public sealed partial class SettingsPage : Page
             AutoHideTimeoutComboBox, AudioOutputComboBox, OsdPositionCombo, OsdDurationCombo,
             SettingsSubBackCombo, ThemeComboBox, BlurStrengthComboBox, LanguageComboBox,
             NavFavoritesComboBox, NavMomentsComboBox, NavSharedComboBox,
-            LibViewModeCombo, LibDensityCombo, LibGroupingCombo,
+            LibViewModeCombo, LibGroupingCombo,
             EditorPreviewDivisorCombo, EditorExportFormatCombo, EditorAudioBitrateCombo,
             ShareQualityCombo, ShareSizeCombo, ShareDestinationCombo, ShareExpiryCombo
         };

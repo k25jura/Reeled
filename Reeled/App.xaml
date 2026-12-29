@@ -4,6 +4,7 @@
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:converters="using:Reeled.Converters"
+    xmlns:controls="using:Reeled.Controls"
     xmlns:helpers="using:Reeled.Helpers"
     xmlns:vlc="using:LibVLCSharp.Platforms.Windows"
     xmlns:local="using:Reeled">
@@ -287,6 +288,28 @@
                 <Setter Property="FontSize" Value="13" />
                 <Setter Property="Padding" Value="11,8,11,9" />
                 <Setter Property="CornerRadius" Value="4" />
+            </Style>
+            <!-- Reeled.Controls.SliderMenuItem: a slider as a menu row. The row is the tab stop, not the slider in it. -->
+            <Style x:Key="SliderMenuItemStyle" TargetType="controls:SliderMenuItem">
+                <Setter Property="FontFamily" Value="{StaticResource AppFontFamily}" />
+                <Setter Property="FontSize" Value="13" />
+                <Setter Property="Padding" Value="11,6,11,2" />
+                <Setter Property="CornerRadius" Value="4" />
+                <Setter Property="UseSystemFocusVisuals" Value="True" />
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="controls:SliderMenuItem">
+                            <Grid Margin="4,2" Padding="{TemplateBinding Padding}" CornerRadius="{TemplateBinding CornerRadius}" Background="Transparent">
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                </Grid.RowDefinitions>
+                                <TextBlock Text="{TemplateBinding Text}" Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
+                                <Slider x:Name="PART_Slider" Grid.Row="1" MinWidth="160" IsTabStop="False" IsThumbToolTipEnabled="False" />
+                            </Grid>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
             </Style>
             <Style TargetType="ToggleMenuFlyoutItem" BasedOn="{StaticResource DefaultToggleMenuFlyoutItemStyle}">
                 <Setter Property="FontFamily" Value="{StaticResource AppFontFamily}" />

@@ -190,7 +190,7 @@ public sealed partial class HomePage
     private IReadOnlyList<GameClip> ActionClips()
     {
         if (IsSelecting) return _selection.ToList();
-        return _hoveredClip != null ? new[] { _hoveredClip } : Array.Empty<GameClip>();
+        return (KeyboardClip() ?? _hoveredClip) is { } clip ? new[] { clip } : Array.Empty<GameClip>();
     }
 
     /// <summary>The right-clicked clip, or all selected clips when it is one of them.</summary>

@@ -1580,7 +1580,7 @@ public partial class SettingsViewModel : ObservableObject
         settings.ReopenTabs = true;
         settings.EnableBackdropBlur = true;
         settings.BackdropBlurLevel = 1;
-        settings.ViewDensity = ViewDensityMode.Comfortable;
+        settings.CardWidth = AppSettings.DefaultCardWidth;
         settings.DateGrouping = DateGroupingMode.None;
         settings.MetadataHoverOnly = false;
         settings.SortIndex = 0;
@@ -1611,7 +1611,7 @@ public partial class SettingsViewModel : ObservableObject
         await _storageService.SaveSettingsAsync(settings);
 
         // Propagate reset live across services and HomeViewModel
-        _homeViewModel.ViewDensity = ViewDensityMode.Comfortable;
+        _homeViewModel.CardWidth = AppSettings.DefaultCardWidth;
         _homeViewModel.DateGrouping = DateGroupingMode.None;
         _homeViewModel.MetadataHoverOnly = false;
         _homeViewModel.SortIndex = 0;

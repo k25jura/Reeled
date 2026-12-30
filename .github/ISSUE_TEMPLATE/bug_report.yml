@@ -13,8 +13,8 @@ body:
     id: version
     attributes:
       label: Reeled version
-      description: Settings › About shows it (e.g. 2.2.0).
-      placeholder: "2.2.0"
+      description: Settings › About shows it (e.g. 2.3.0).
+      placeholder: "2.3.0"
     validations:
       required: true
 

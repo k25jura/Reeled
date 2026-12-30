@@ -63,6 +63,33 @@ public sealed partial class HomePage
         await Task.Yield();
     }
 
+    /// <summary>
+    /// Runs a folder command that shows a dialog or picker. The dropdown it was chosen from has to step aside
+    /// meanwhile, and comes back where it was (same search, same scroll position) when the command is done.
+    /// </summary>
+    private async Task RunFolderCommandAsync(Func<Task> command)
+    {
+        var picker = _folderDropdown != null ? _subfolderPicker : null;
+        var root = _subfolderRoot;
+        var state = picker?.ViewState ?? default;
+        int rootIndex = root == null ? -1 : ViewModel.Directories.IndexOf(root);
+        int rootCount = ViewModel.Directories.Count;
+        await CloseFolderMenusAsync();
+        await command();
+        if (picker == null || root == null || !IsHorizontalNav || !IsLoaded) return;
+
+        // Folders are re-read after a change, so the root may be a new object (or gone)
+        var current = ViewModel.Directories.Contains(root)
+            ? root
+            : Reeled.ViewModels.HomeViewModel.FindNodeByPath(ViewModel.Directories, root.FullPath);
+        // The watch folder itself was renamed: it is still in the same place
+        if (current == null && rootIndex >= 0 && rootCount == ViewModel.Directories.Count) current = ViewModel.Directories[rootIndex];
+        if (current == null) return;
+        // The bar may just have been rebuilt; the new chip needs a layout pass to be an anchor
+        HorizontalNavItems.UpdateLayout();
+        if (_subfolderAnchors.TryGetValue(current.FullPath, out var reopen)) reopen(state);
+    }
+
     /// <summary>A rounded game icon for chips and menus.</summary>
     private static FrameworkElement CreateGameIconElement(ImageSource source, double size) => new Grid
     {
@@ -87,14 +114,12 @@ public sealed partial class HomePage
         var find = new MenuFlyoutItem { Text = loc["GameIcon_Find"], Icon = new FontIcon { Glyph = "" } };
         find.Click += async (s, e) =>
         {
-            await CloseFolderMenusAsync();
-            await ShowIconDialogAsync(node);
+            await RunFolderCommandAsync(() => ShowIconDialogAsync(node));
         };
         var choose = new MenuFlyoutItem { Text = loc["GameIcon_Choose"], Icon = new FontIcon { Glyph = "" } };
         choose.Click += async (s, e) =>
         {
-            await CloseFolderMenusAsync();
-            await ChooseCustomIconAsync(node);
+            await RunFolderCommandAsync(() => ChooseCustomIconAsync(node));
         };
         var remove = new MenuFlyoutItem { Text = loc["GameIcon_Remove"], Icon = new FontIcon { Glyph = "" }, IsEnabled = node.HasGameIcon };
         remove.Click += (s, e) => ViewModel.RemoveIcon(node);
@@ -159,7 +184,7 @@ public sealed partial class HomePage
             if (!provider.IsConfigured)
             {
                 item.IsEnabled = false;
-                ToolTipService.SetToolTip(item, loc["GameIcon_ProviderNotSet"]);
+                Helpers.Tip.Set(item, loc["GameIcon_ProviderNotSet"]);
             }
             filter.Items.Add(item);
         }

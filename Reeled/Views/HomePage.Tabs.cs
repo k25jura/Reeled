@@ -97,6 +97,7 @@ public sealed partial class HomePage
         AttachMiddleClickToOpen(HomeNavButton, () => OpenSectionInNewTab(NavigationSection.Home));
         AttachMiddleClickToOpen(FavoritesNavButton, () => OpenSectionInNewTab(NavigationSection.Favorites));
         AttachMiddleClickToOpen(SavedMomentsNavButton, () => OpenSectionInNewTab(NavigationSection.SavedMoments));
+        AttachMiddleClickToOpen(EditorNavButton, () => OpenSectionInNewTab(NavigationSection.Projects));
         AttachMiddleClickToOpen(SharedNavButton, () => OpenSectionInNewTab(NavigationSection.Shared));
         DirectoriesTreeView.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler(OnFolderTreePointerPressed), handledEventsToo: true);
 
@@ -116,7 +117,7 @@ public sealed partial class HomePage
     private void UpdateTabStripTooltips()
     {
         var add = FindVisualChildByName<Button>(_tabView, "AddButton");
-        if (add != null) ToolTipService.SetToolTip(add, LayoutLoc["Tabs_NewTab"] + " (Ctrl+T)");
+        if (add != null) Helpers.Tip.Set(add, LayoutLoc["Tabs_NewTab"] + " (Ctrl+T)");
     }
 
     /// <summary>Language changes and new game icons: titles, menus and tooltips are rebuilt.</summary>
@@ -129,6 +130,7 @@ public sealed partial class HomePage
         HomeNavButton.ContextFlyout = CreateSectionVisibilityMenu(NavigationSection.Home);
         FavoritesNavButton.ContextFlyout = CreateSectionVisibilityMenu(NavigationSection.Favorites);
         SavedMomentsNavButton.ContextFlyout = CreateSectionVisibilityMenu(NavigationSection.SavedMoments);
+        EditorNavButton.ContextFlyout = CreateSectionVisibilityMenu(NavigationSection.Projects);
         SharedNavButton.ContextFlyout = CreateSectionVisibilityMenu(NavigationSection.Shared);
     }
 
@@ -144,6 +146,7 @@ public sealed partial class HomePage
             case NavigationSection.Favorites: return (loc["Nav_Favorites"], "", null, null);
             case NavigationSection.SavedMoments: return (loc["Nav_SavedMoments"], "", null, null);
             case NavigationSection.Shared: return (loc["Nav_Shared"], "", null, null);
+            case NavigationSection.Projects: return (loc["Nav_ClipEditor"], "\uE8B2", null, null);
             case NavigationSection.Folder:
                 var node = tab.FolderPath != null ? HomeViewModel.FindNodeByPath(ViewModel.Directories, tab.FolderPath) : null;
                 string name = node?.DisplayName ?? System.IO.Path.GetFileName((tab.FolderPath ?? string.Empty).TrimEnd('\\', '/'));
@@ -184,7 +187,7 @@ public sealed partial class HomePage
         header.Children.Add(text);
 
         item.Header = header;
-        ToolTipService.SetToolTip(item, tip ?? title);
+        Helpers.Tip.Set(item, tip ?? title);
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(item, title);
         item.ContextFlyout = CreateTabMenu(tab);
     }

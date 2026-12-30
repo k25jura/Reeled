@@ -7,6 +7,7 @@
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
     xmlns:viewmodels="using:Reeled.ViewModels"
     xmlns:controls="using:Reeled.Controls"
+    xmlns:local="using:Reeled.Views"
     mc:Ignorable="d"
     NavigationCacheMode="Required">
 
@@ -154,12 +155,12 @@
         </Grid.RowDefinitions>
 
         <!-- Sticky Header Bar (Increased size, spacious, prominent) -->
-        <Grid Grid.Row="0"
+        <Grid x:Name="SettingsHeader" Grid.Row="0"
               Background="{ThemeResource ApplicationPageBackgroundThemeBrush}"
               BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}"
               BorderThickness="0,0,0,1"
               MinHeight="68"
-              Padding="36,16,36,16"
+              Padding="36,16,0,16"
               Canvas.ZIndex="10">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="Auto" />
@@ -176,7 +177,8 @@
                     Height="34"
                     Padding="0"
                     ToolTipService.ToolTip="Back to Library"
-                    Margin="0,0,16,0">
+                    VerticalAlignment="Center"
+                    Margin="0,2,16,0">
                 <FontIcon Glyph="&#xE72B;" FontSize="16" />
             </Button>
 
@@ -190,11 +192,12 @@
                                FontSize="24" 
                                FontWeight="SemiBold" 
                                TextLineBounds="Tight"
+                               Margin="0,0,0,2"
                                VerticalAlignment="Center" />
                 </StackPanel>
 
                 <!-- Restore Defaults Header Button (Positioned left next to Settings title, away from window caption controls) -->
-                <Button x:Name="ResetDefaultsHeaderButton"
+                <Button AutomationProperties.Name="{x:Bind ResetDefaultsHeaderText.Text, Mode=OneWay}" x:Name="ResetDefaultsHeaderButton"
                         Click="OnResetSettingsClick"
                         Style="{ThemeResource SubtleButtonStyle}"
                         Padding="10,6"
@@ -205,6 +208,56 @@
                     </StackPanel>
                 </Button>
             </StackPanel>
+
+            <!-- Search: in the middle of the window; PlaceSettingsSearch moves it aside when that is too narrow -->
+            <Grid x:Name="SettingsSearchHost" KeyboardAcceleratorPlacementMode="Hidden" Grid.ColumnSpan="3" Width="320" Height="34" HorizontalAlignment="Left" VerticalAlignment="Center">
+                <Grid.KeyboardAccelerators>
+                    <KeyboardAccelerator Key="F" Modifiers="Control" Invoked="OnSettingsSearchShortcut" />
+                </Grid.KeyboardAccelerators>
+                <Border CornerRadius="6"
+                        Background="{ThemeResource ControlFillColorDefaultBrush}"
+                        BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}"
+                        BorderThickness="1" />
+                <AutoSuggestBox x:Name="SettingsSearchBox"
+                                Margin="1,0,2,0"
+                                MinHeight="0"
+                                MinWidth="0"
+                                FontSize="12.5"
+                                VerticalAlignment="Center"
+                                BorderThickness="0"
+                                Background="Transparent"
+                                KeyboardAcceleratorPlacementMode="Hidden"
+                                MaxSuggestionListHeight="440"
+                                UpdateTextOnSelect="False"
+                                GotFocus="OnSettingsSearchGotFocus"
+                                PreviewKeyDown="OnSettingsSearchPreviewKeyDown"
+                                TextChanged="OnSettingsSearchTextChanged"
+                                QuerySubmitted="OnSettingsSearchSubmitted">
+                    <AutoSuggestBox.Resources>
+                        <SolidColorBrush x:Key="TextControlBackground" Color="Transparent" />
+                        <SolidColorBrush x:Key="TextControlBackgroundPointerOver" Color="Transparent" />
+                        <SolidColorBrush x:Key="TextControlBackgroundFocused" Color="Transparent" />
+                        <SolidColorBrush x:Key="TextControlBorderBrush" Color="Transparent" />
+                        <SolidColorBrush x:Key="TextControlBorderBrushFocused" Color="Transparent" />
+                        <SolidColorBrush x:Key="TextControlBorderBrushPointerOver" Color="Transparent" />
+                        <Thickness x:Key="TextControlBorderThemeThickness">0</Thickness>
+                        <!-- The box ignores its own Padding; this centres the smaller text on the icon -->
+                        <Thickness x:Key="TextControlThemePadding">33,8,4,5</Thickness>
+                        <Thickness x:Key="TextControlBorderThemeThicknessFocused">0</Thickness>
+                    </AutoSuggestBox.Resources>
+                    <AutoSuggestBox.ItemTemplate>
+                        <DataTemplate x:DataType="local:SettingsSearchResult">
+                            <StackPanel Padding="0,7,0,8" Spacing="1">
+                                <TextBlock Text="{x:Bind Title}" FontSize="13" TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis" />
+                                <TextBlock Text="{x:Bind Place}" Visibility="{x:Bind PlaceVisibility}" FontSize="12" TextTrimming="CharacterEllipsis"
+                                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                            </StackPanel>
+                        </DataTemplate>
+                    </AutoSuggestBox.ItemTemplate>
+                </AutoSuggestBox>
+                <FontIcon Glyph="&#xE721;" FontSize="13" Margin="11,0,0,0" HorizontalAlignment="Left" VerticalAlignment="Center" IsHitTestVisible="False"
+                          Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+            </Grid>
         </Grid>
 
         <!-- Main Body: Left Category Sidebar & Centered Settings Content -->
@@ -217,8 +270,9 @@
             </Grid.ColumnDefinitions>
 
             <!-- Category Navigation Sidebar Rail (Floating left-center with sliding handle pill) -->
+            <!-- Scrolls only when the window is too low for the whole list -->
+            <ScrollViewer Grid.Column="0" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" IsTabStop="False">
             <Grid x:Name="CategoriesNavRoot"
-                  Grid.Column="0"
                   Width="230"
                   Margin="28,0,16,0"
                   VerticalAlignment="Center">
@@ -247,7 +301,7 @@
                 <!-- Category Buttons Stack -->
                 <StackPanel x:Name="CategoriesStackPanel" Spacing="3" Margin="10,0,0,0">
                     <!-- 1. Folders -->
-                    <Button x:Name="CatFoldersBtn"
+                    <Button AutomationProperties.Name="{x:Bind CatFoldersText.Text, Mode=OneWay}" x:Name="CatFoldersBtn"
                             Click="OnCategoryButtonClick"
                             PointerPressed="OnCategoryPointerPressed"
                             PointerReleased="OnCategoryPointerReleased"
@@ -265,7 +319,7 @@
                     </Button>
 
                     <!-- 2. Playback -->
-                    <Button x:Name="CatPlaybackBtn"
+                    <Button AutomationProperties.Name="{x:Bind CatPlaybackText.Text, Mode=OneWay}" x:Name="CatPlaybackBtn"
                             Click="OnCategoryButtonClick"
                             PointerPressed="OnCategoryPointerPressed"
                             PointerReleased="OnCategoryPointerReleased"
@@ -283,7 +337,7 @@
                     </Button>
 
                     <!-- 3. Appearance -->
-                    <Button x:Name="CatAppearanceBtn"
+                    <Button AutomationProperties.Name="{x:Bind CatAppearanceText.Text, Mode=OneWay}" x:Name="CatAppearanceBtn"
                             Click="OnCategoryButtonClick"
                             PointerPressed="OnCategoryPointerPressed"
                             PointerReleased="OnCategoryPointerReleased"
@@ -301,7 +355,7 @@
                     </Button>
 
                     <!-- Clip editor -->
-                    <Button x:Name="CatEditorBtn"
+                    <Button AutomationProperties.Name="{x:Bind CatEditorText.Text, Mode=OneWay}" x:Name="CatEditorBtn"
                             Click="OnCategoryButtonClick"
                             PointerPressed="OnCategoryPointerPressed"
                             PointerReleased="OnCategoryPointerReleased"
@@ -319,7 +373,7 @@
                     </Button>
 
                     <!-- Sharing -->
-                    <Button x:Name="CatSharingBtn"
+                    <Button AutomationProperties.Name="{x:Bind CatSharingText.Text, Mode=OneWay}" x:Name="CatSharingBtn"
                             Click="OnCategoryButtonClick"
                             PointerPressed="OnCategoryPointerPressed"
                             PointerReleased="OnCategoryPointerReleased"
@@ -336,8 +390,26 @@
                         </Grid>
                     </Button>
 
+                    <!-- AI agents -->
+                    <Button AutomationProperties.Name="{x:Bind CatAgentsText.Text, Mode=OneWay}" x:Name="CatAgentsBtn"
+                            Click="OnCategoryButtonClick"
+                            PointerPressed="OnCategoryPointerPressed"
+                            PointerReleased="OnCategoryPointerReleased"
+                            PointerCanceled="OnCategoryPointerReleased"
+                            Tag="AgentsSection"
+                            Style="{StaticResource SettingsCategoryButtonStyle}">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <FontIcon x:Name="CatAgentsIcon" Grid.Column="0" Glyph="&#xE99A;" FontSize="16" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Margin="0,0,12,0" VerticalAlignment="Center" />
+                            <TextBlock x:Name="CatAgentsText" Grid.Column="1" Text="AI agents" FontSize="13" VerticalAlignment="Center" />
+                        </Grid>
+                    </Button>
+
                     <!-- 4. Language & Region -->
-                    <Button x:Name="CatLanguageBtn"
+                    <Button AutomationProperties.Name="{x:Bind CatLanguageText.Text, Mode=OneWay}" x:Name="CatLanguageBtn"
                             Click="OnCategoryButtonClick"
                             PointerPressed="OnCategoryPointerPressed"
                             PointerReleased="OnCategoryPointerReleased"
@@ -355,7 +427,7 @@
                     </Button>
 
                     <!-- 5. Performance & Storage -->
-                    <Button x:Name="CatStorageBtn"
+                    <Button AutomationProperties.Name="{x:Bind CatStorageText.Text, Mode=OneWay}" x:Name="CatStorageBtn"
                             Click="OnCategoryButtonClick"
                             PointerPressed="OnCategoryPointerPressed"
                             PointerReleased="OnCategoryPointerReleased"
@@ -373,7 +445,7 @@
                     </Button>
 
                     <!-- 6. Updates -->
-                    <Button x:Name="CatUpdatesBtn"
+                    <Button AutomationProperties.Name="{x:Bind CatUpdatesText.Text, Mode=OneWay}" x:Name="CatUpdatesBtn"
                             Click="OnCategoryButtonClick"
                             PointerPressed="OnCategoryPointerPressed"
                             PointerReleased="OnCategoryPointerReleased"
@@ -393,7 +465,7 @@
                     <Border Height="1" Background="{ThemeResource DividerStrokeColorDefaultBrush}" Margin="6,6,6,6" />
 
                     <!-- 7. About -->
-                    <Button x:Name="CatAboutBtn"
+                    <Button AutomationProperties.Name="{x:Bind CatAboutText.Text, Mode=OneWay}" x:Name="CatAboutBtn"
                             Click="OnCategoryButtonClick"
                             PointerPressed="OnCategoryPointerPressed"
                             PointerReleased="OnCategoryPointerReleased"
@@ -411,7 +483,7 @@
                     </Button>
                 </StackPanel>
             </Grid>
-
+            </ScrollViewer>
             <!-- Centered Settings Content Scroll Viewer -->
             <ScrollViewer x:Name="SettingsScrollViewer"
                           Grid.Column="1"
@@ -462,7 +534,7 @@
                                 </StackPanel>
 
                                 <!-- Add Folder Action Button -->
-                                <Button Grid.Column="2" 
+                                <Button AutomationProperties.Name="{x:Bind AddFolderButtonText.Text, Mode=OneWay}" Grid.Column="2" 
                                         Click="OnAddFolderClick" 
                                         VerticalAlignment="Center"
                                         Style="{ThemeResource AccentButtonStyle}">
@@ -628,7 +700,7 @@
                                                Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                                 </StackPanel>
 
-                                <ComboBox Grid.Column="2" 
+                                <ComboBox AutomationProperties.Name="{x:Bind DefaultSpeedTitleText.Text, Mode=OneWay}" Grid.Column="2" 
                                           x:Name="DefaultSpeedComboBox"
                                           SelectionChanged="OnDefaultSpeedSelectionChanged"
                                           MinWidth="140"
@@ -666,7 +738,7 @@
                                                Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                                 </StackPanel>
 
-                                <ToggleSwitch Grid.Column="2" 
+                                <ToggleSwitch AutomationProperties.Name="{x:Bind RememberSpeedTitleText.Text, Mode=OneWay}" Grid.Column="2" 
                                               IsOn="{x:Bind ViewModel.RememberPlaybackSpeed, Mode=TwoWay}" 
                                               OnContent="" 
                                               OffContent="" 
@@ -699,7 +771,7 @@
                                 </StackPanel>
 
                                 <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
-                                    <Slider x:Name="DefaultVolumeSlider"
+                                    <Slider AutomationProperties.Name="{x:Bind DefaultVolumeTitleText.Text, Mode=OneWay}" x:Name="DefaultVolumeSlider"
                                             Minimum="0"
                                             Maximum="100"
                                             SmallChange="5"
@@ -744,7 +816,7 @@
                                 </StackPanel>
 
                                 <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
-                                    <Slider x:Name="MaxVolumeSlider"
+                                    <Slider AutomationProperties.Name="{x:Bind MaxVolumeTitleText.Text, Mode=OneWay}" x:Name="MaxVolumeSlider"
                                             Minimum="100"
                                             Maximum="300"
                                             SmallChange="10"
@@ -788,7 +860,7 @@
                                                Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                                 </StackPanel>
 
-                                <ToggleSwitch Grid.Column="2"
+                                <ToggleSwitch AutomationProperties.Name="{x:Bind StartMutedTitleText.Text, Mode=OneWay}" Grid.Column="2"
                                               IsOn="{x:Bind ViewModel.StartMuted, Mode=TwoWay}"
                                               OnContent=""
                                               OffContent=""
@@ -821,7 +893,7 @@
                                                Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                                 </StackPanel>
 
-                                <ComboBox x:Name="AudioOutputComboBox"
+                                <ComboBox AutomationProperties.Name="{x:Bind AudioOutputTitleText.Text, Mode=OneWay}" x:Name="AudioOutputComboBox"
                                           Grid.Column="2"
                                           SelectionChanged="OnAudioOutputDeviceChanged"
                                           MinWidth="200"
@@ -853,7 +925,7 @@
                                                Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                                 </StackPanel>
 
-                                <ToggleSwitch Grid.Column="2"
+                                <ToggleSwitch AutomationProperties.Name="{x:Bind ResumePlaybackTitleText.Text, Mode=OneWay}" Grid.Column="2"
                                               IsOn="{x:Bind ViewModel.ResumePlayback, Mode=TwoWay}"
                                               OnContent=""
                                               OffContent=""
@@ -884,7 +956,7 @@
                                                    TextWrapping="Wrap"
                                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                                     </StackPanel>
-                                    <ToggleSwitch x:Name="PauseMediaToggle" Grid.Column="2" OnContent="" OffContent="" MinWidth="0" HorizontalAlignment="Right" VerticalAlignment="Center" Toggled="OnBackgroundMediaToggled" />
+                                    <ToggleSwitch AutomationProperties.Name="{x:Bind PauseMediaTitleText.Text, Mode=OneWay}" x:Name="PauseMediaToggle" Grid.Column="2" OnContent="" OffContent="" MinWidth="0" HorizontalAlignment="Right" VerticalAlignment="Center" Toggled="OnBackgroundMediaToggled" />
                                 </Grid>
                                 <Border x:Name="ResumeMediaHost" Padding="40,10,0,0" SizeChanged="OnRevealClipSizeChanged" Visibility="Collapsed" Opacity="0">
                                     <Grid x:Name="ResumeMediaRow" ColumnSpacing="12" MinHeight="36">
@@ -897,7 +969,7 @@
                                             <TextBlock x:Name="ResumeMediaHint" Text="Only what Reeled paused, when you leave the player or the clip ends"
                                                        FontSize="12" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
                                         </StackPanel>
-                                        <ToggleSwitch x:Name="ResumeMediaToggle" Grid.Column="1" OnContent="" OffContent="" MinWidth="0" VerticalAlignment="Center" Toggled="OnBackgroundMediaToggled" />
+                                        <ToggleSwitch AutomationProperties.Name="{x:Bind ResumeMediaLabel.Text, Mode=OneWay}" x:Name="ResumeMediaToggle" Grid.Column="1" OnContent="" OffContent="" MinWidth="0" VerticalAlignment="Center" Toggled="OnBackgroundMediaToggled" />
                                     </Grid>
                                 </Border>
                             </StackPanel>
@@ -925,7 +997,7 @@
                                                Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                                 </StackPanel>
 
-                                <ComboBox Grid.Column="2" 
+                                <ComboBox AutomationProperties.Name="{x:Bind DefaultRepeatTitleText.Text, Mode=OneWay}" Grid.Column="2" 
                                           x:Name="DefaultRepeatComboBox"
                                           SelectionChanged="OnDefaultRepeatSelectionChanged"
                                           MinWidth="180"
@@ -956,7 +1028,7 @@
                                                Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                                 </StackPanel>
 
-                                <ComboBox Grid.Column="2"
+                                <ComboBox AutomationProperties.Name="{x:Bind SkipIntervalTitleText.Text, Mode=OneWay}" Grid.Column="2"
                                           x:Name="SkipIntervalComboBox"
                                           SelectionChanged="OnSkipIntervalSelectionChanged"
                                           MinWidth="180"
@@ -987,7 +1059,7 @@
                                                Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                                 </StackPanel>
 
-                                <ComboBox Grid.Column="2"
+                                <ComboBox AutomationProperties.Name="{x:Bind WheelActionTitleText.Text, Mode=OneWay}" Grid.Column="2"
                                           x:Name="WheelActionComboBox"
                                           SelectionChanged="OnWheelActionSelectionChanged"
                                           MinWidth="180"
@@ -1019,7 +1091,7 @@
                                                Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                                 </StackPanel>
 
-                                <ComboBox Grid.Column="2" 
+                                <ComboBox AutomationProperties.Name="{x:Bind AutoHideTitleText.Text, Mode=OneWay}" Grid.Column="2" 
                                           x:Name="AutoHideTimeoutComboBox"
                                           SelectionChanged="OnAutoHideSelectionChanged"
                                           MinWidth="180"
@@ -1049,7 +1121,7 @@
                                                Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                                 </StackPanel>
 
-                                <ToggleSwitch Grid.Column="2" 
+                                <ToggleSwitch AutomationProperties.Name="{x:Bind AutoHideCursorTitleText.Text, Mode=OneWay}" Grid.Column="2" 
                                               IsOn="{x:Bind ViewModel.AutoHideCursor, Mode=TwoWay}" 
                                               OnContent="" 
                                               OffContent="" 
@@ -1081,7 +1153,7 @@
                                                Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                                 </StackPanel>
 
-                                <ToggleSwitch Grid.Column="2"
+                                <ToggleSwitch AutomationProperties.Name="{x:Bind CloseToLibraryTitleText.Text, Mode=OneWay}" Grid.Column="2"
                                               IsOn="{x:Bind ViewModel.CloseButtonReturnsToLibrary, Mode=TwoWay}"
                                               OnContent=""
                                               OffContent=""
@@ -1139,7 +1211,7 @@
                                         <TextBlock x:Name="OsdTitleText" Text="On-screen display (OSD)" Style="{ThemeResource BodyStrongTextBlockStyle}" FontSize="14" />
                                         <TextBlock x:Name="OsdSubtitleText" Text="Show visual indicator toasts for volume, speed, and bookmark actions" Style="{ThemeResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                                     </StackPanel>
-                                    <ToggleSwitch x:Name="OsdEnabledToggle"
+                                    <ToggleSwitch AutomationProperties.Name="{x:Bind OsdTitleText.Text, Mode=OneWay}" x:Name="OsdEnabledToggle"
                                                   Grid.Column="2"
                                                   IsOn="{x:Bind ViewModel.EnableOsdNotifications, Mode=TwoWay}"
                                                   Toggled="OnOsdMasterToggled"
@@ -1157,7 +1229,7 @@
                                                 <ColumnDefinition Width="Auto" />
                                             </Grid.ColumnDefinitions>
                                             <TextBlock x:Name="OsdPositionLabel" Text="Position" FontSize="13" VerticalAlignment="Center" />
-                                            <ComboBox x:Name="OsdPositionCombo" Grid.Column="1" MinWidth="180" SelectionChanged="OnOsdSettingChanged" />
+                                            <ComboBox AutomationProperties.Name="{x:Bind OsdPositionLabel.Text, Mode=OneWay}" x:Name="OsdPositionCombo" Grid.Column="1" MinWidth="180" SelectionChanged="OnOsdSettingChanged" />
                                         </Grid>
                                         <Grid ColumnSpacing="12" MinHeight="36">
                                             <Grid.ColumnDefinitions>
@@ -1165,7 +1237,7 @@
                                                 <ColumnDefinition Width="Auto" />
                                             </Grid.ColumnDefinitions>
                                             <TextBlock x:Name="OsdSizeLabel" Text="Text size" FontSize="13" VerticalAlignment="Center" />
-                                            <Slider x:Name="OsdSizeSlider" Grid.Column="1" Width="200" Minimum="28" Maximum="88" StepFrequency="2" Value="52" ValueChanged="OnOsdSizeChanged" VerticalAlignment="Center" />
+                                            <Slider AutomationProperties.Name="{x:Bind OsdSizeLabel.Text, Mode=OneWay}" x:Name="OsdSizeSlider" Grid.Column="1" Width="200" Minimum="28" Maximum="88" StepFrequency="2" Value="52" ValueChanged="OnOsdSizeChanged" VerticalAlignment="Center" />
                                         </Grid>
                                         <Grid ColumnSpacing="12" MinHeight="36">
                                             <Grid.ColumnDefinitions>
@@ -1173,7 +1245,7 @@
                                                 <ColumnDefinition Width="Auto" />
                                             </Grid.ColumnDefinitions>
                                             <TextBlock x:Name="OsdDurationLabel" Text="Stays on screen" FontSize="13" VerticalAlignment="Center" />
-                                            <ComboBox x:Name="OsdDurationCombo" Grid.Column="1" MinWidth="180" SelectionChanged="OnOsdSettingChanged" />
+                                            <ComboBox AutomationProperties.Name="{x:Bind OsdDurationLabel.Text, Mode=OneWay}" x:Name="OsdDurationCombo" Grid.Column="1" MinWidth="180" SelectionChanged="OnOsdSettingChanged" />
                                         </Grid>
                                         <Grid ColumnSpacing="12" MinHeight="36">
                                             <Grid.ColumnDefinitions>
@@ -1181,7 +1253,7 @@
                                                 <ColumnDefinition Width="Auto" />
                                             </Grid.ColumnDefinitions>
                                             <TextBlock x:Name="OsdBackdropLabel" Text="Gradient backdrop" FontSize="13" VerticalAlignment="Center" />
-                                            <ToggleSwitch x:Name="OsdBackdropToggle" Grid.Column="1" MinWidth="0" OnContent="" OffContent="" Toggled="OnOsdToggleChanged" />
+                                            <ToggleSwitch AutomationProperties.Name="{x:Bind OsdBackdropLabel.Text, Mode=OneWay}" x:Name="OsdBackdropToggle" Grid.Column="1" MinWidth="0" OnContent="" OffContent="" Toggled="OnOsdToggleChanged" />
                                         </Grid>
                                         <Grid ColumnSpacing="12" MinHeight="36">
                                             <Grid.ColumnDefinitions>
@@ -1189,7 +1261,7 @@
                                                 <ColumnDefinition Width="Auto" />
                                             </Grid.ColumnDefinitions>
                                             <TextBlock x:Name="OsdDetailsLabel" Text="Details line (e.g. 01:20 / 01:25 after a skip)" FontSize="13" VerticalAlignment="Center" />
-                                            <ToggleSwitch x:Name="OsdDetailsToggle" Grid.Column="1" MinWidth="0" OnContent="" OffContent="" Toggled="OnOsdToggleChanged" />
+                                            <ToggleSwitch AutomationProperties.Name="{x:Bind OsdDetailsLabel.Text, Mode=OneWay}" x:Name="OsdDetailsToggle" Grid.Column="1" MinWidth="0" OnContent="" OffContent="" Toggled="OnOsdToggleChanged" />
                                         </Grid>
                                     </StackPanel>
                                 </Border>
@@ -1227,7 +1299,7 @@
                                         </Grid.ColumnDefinitions>
                                         <TextBlock x:Name="SettingsSubSizeLabel" Text="Text size" FontSize="13" VerticalAlignment="Center" />
                                         <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                                            <Slider x:Name="SettingsSubSizeSlider" Width="150" Minimum="75" Maximum="200" StepFrequency="5" Value="100" ValueChanged="OnSettingsSubtitleSizeChanged" VerticalAlignment="Center" />
+                                            <Slider AutomationProperties.Name="{x:Bind SettingsSubSizeLabel.Text, Mode=OneWay}" x:Name="SettingsSubSizeSlider" Width="150" Minimum="75" Maximum="200" StepFrequency="5" Value="100" ValueChanged="OnSettingsSubtitleSizeChanged" VerticalAlignment="Center" />
                                             <TextBlock x:Name="SettingsSubSizeValueText" Text="100%" FontSize="12.5" FontWeight="SemiBold" Width="40" TextAlignment="Right" VerticalAlignment="Center" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                                         </StackPanel>
                                     </Grid>
@@ -1245,7 +1317,7 @@
                                             <ColumnDefinition Width="Auto" />
                                         </Grid.ColumnDefinitions>
                                         <TextBlock x:Name="SettingsSubBackLabel" Text="Background" FontSize="13" VerticalAlignment="Center" />
-                                        <ComboBox x:Name="SettingsSubBackCombo" Grid.Column="1" SelectionChanged="OnSettingsSubtitleStyleChanged" VerticalAlignment="Center" />
+                                        <ComboBox AutomationProperties.Name="{x:Bind SettingsSubBackLabel.Text, Mode=OneWay}" x:Name="SettingsSubBackCombo" Grid.Column="1" SelectionChanged="OnSettingsSubtitleStyleChanged" VerticalAlignment="Center" />
                                     </Grid>
                                     <Grid ColumnSpacing="12" MinHeight="36">
                                         <Grid.ColumnDefinitions>
@@ -1253,7 +1325,7 @@
                                             <ColumnDefinition Width="Auto" />
                                         </Grid.ColumnDefinitions>
                                         <TextBlock x:Name="SettingsSubBoldLabel" Text="Bold text" FontSize="13" VerticalAlignment="Center" />
-                                        <ToggleSwitch x:Name="SettingsSubBoldToggle" Grid.Column="1" OnContent="" OffContent="" MinWidth="0" Toggled="OnSettingsSubtitleBoldToggled" VerticalAlignment="Center" />
+                                        <ToggleSwitch AutomationProperties.Name="{x:Bind SettingsSubBoldLabel.Text, Mode=OneWay}" x:Name="SettingsSubBoldToggle" Grid.Column="1" OnContent="" OffContent="" MinWidth="0" Toggled="OnSettingsSubtitleBoldToggled" VerticalAlignment="Center" />
                                     </Grid>
                                 </StackPanel>
                             </StackPanel>
@@ -1316,7 +1388,7 @@
                                                Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                                 </StackPanel>
 
-                                <ToggleSwitch Grid.Column="2"
+                                <ToggleSwitch AutomationProperties.Name="{x:Bind HardwareDecodingTitleText.Text, Mode=OneWay}" Grid.Column="2"
                                               IsOn="{x:Bind ViewModel.HardwareDecoding, Mode=TwoWay}"
                                               OnContent=""
                                               OffContent=""
@@ -1364,7 +1436,7 @@
                                                Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                                 </StackPanel>
 
-                                <ComboBox Grid.Column="2" 
+                                <ComboBox AutomationProperties.Name="{x:Bind AppThemeTitleText.Text, Mode=OneWay}" Grid.Column="2" 
                                           x:Name="ThemeComboBox"
                                           SelectionChanged="OnThemeSelectionChanged"
                                           MinWidth="160"
@@ -1503,17 +1575,17 @@
                                         <FontIcon Glyph="&#xEB52;" FontSize="14" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                                         <TextBlock x:Name="NavFavoritesLabel" Text="Favorites" FontSize="13" VerticalAlignment="Center" />
                                     </StackPanel>
-                                    <ComboBox x:Name="NavFavoritesComboBox" Grid.Column="1" MinWidth="200" SelectionChanged="OnNavSectionVisibilityChanged" />
+                                    <ComboBox AutomationProperties.Name="{x:Bind NavFavoritesLabel.Text, Mode=OneWay}" x:Name="NavFavoritesComboBox" Grid.Column="1" MinWidth="200" SelectionChanged="OnNavSectionVisibilityChanged" />
                                     <StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
                                         <FontIcon Glyph="&#xE8A4;" FontSize="14" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                                         <TextBlock x:Name="NavMomentsLabel" Text="Saved Moments" FontSize="13" VerticalAlignment="Center" />
                                     </StackPanel>
-                                    <ComboBox x:Name="NavMomentsComboBox" Grid.Row="1" Grid.Column="1" MinWidth="200" SelectionChanged="OnNavSectionVisibilityChanged" />
+                                    <ComboBox AutomationProperties.Name="{x:Bind NavMomentsLabel.Text, Mode=OneWay}" x:Name="NavMomentsComboBox" Grid.Row="1" Grid.Column="1" MinWidth="200" SelectionChanged="OnNavSectionVisibilityChanged" />
                                     <StackPanel Grid.Row="2" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
                                         <FontIcon Glyph="&#xE72D;" FontSize="14" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                                         <TextBlock x:Name="NavSharedLabel" Text="Shared" FontSize="13" VerticalAlignment="Center" />
                                     </StackPanel>
-                                    <ComboBox x:Name="NavSharedComboBox" Grid.Row="2" Grid.Column="1" MinWidth="200" SelectionChanged="OnNavSectionVisibilityChanged" />
+                                    <ComboBox AutomationProperties.Name="{x:Bind NavSharedLabel.Text, Mode=OneWay}" x:Name="NavSharedComboBox" Grid.Row="2" Grid.Column="1" MinWidth="200" SelectionChanged="OnNavSectionVisibilityChanged" />
                                 </Grid>
                             </StackPanel>
                         </Border>
@@ -1548,7 +1620,7 @@
                                             <ColumnDefinition Width="Auto" />
                                         </Grid.ColumnDefinitions>
                                         <TextBlock x:Name="LibViewModeLabel" Text="Layout" FontSize="13" VerticalAlignment="Center" />
-                                        <ComboBox x:Name="LibViewModeCombo" Grid.Column="1" SelectionChanged="OnLibraryViewSettingChanged" VerticalAlignment="Center" />
+                                        <ComboBox AutomationProperties.Name="{x:Bind LibViewModeLabel.Text, Mode=OneWay}" x:Name="LibViewModeCombo" Grid.Column="1" SelectionChanged="OnLibraryViewSettingChanged" VerticalAlignment="Center" />
                                     </Grid>
                                     <Grid ColumnSpacing="12" MinHeight="36">
                                         <Grid.ColumnDefinitions>
@@ -1556,7 +1628,7 @@
                                             <ColumnDefinition Width="Auto" />
                                         </Grid.ColumnDefinitions>
                                         <TextBlock x:Name="LibDensityLabel" Text="Card size" FontSize="13" VerticalAlignment="Center" />
-                                        <ComboBox x:Name="LibDensityCombo" Grid.Column="1" SelectionChanged="OnLibraryViewSettingChanged" VerticalAlignment="Center" />
+                                        <Slider AutomationProperties.Name="{x:Bind LibDensityLabel.Text, Mode=OneWay}" x:Name="LibCardSizeSlider" Grid.Column="1" Width="200" Minimum="180" Maximum="460" StepFrequency="2" SmallChange="20" Value="280" IsThumbToolTipEnabled="False" ValueChanged="OnLibraryCardSizeChanged" VerticalAlignment="Center" />
                                     </Grid>
                                     <Grid ColumnSpacing="12" MinHeight="36">
                                         <Grid.ColumnDefinitions>
@@ -1564,7 +1636,7 @@
                                             <ColumnDefinition Width="Auto" />
                                         </Grid.ColumnDefinitions>
                                         <TextBlock x:Name="LibGroupingLabel" Text="Group by date" FontSize="13" VerticalAlignment="Center" />
-                                        <ComboBox x:Name="LibGroupingCombo" Grid.Column="1" SelectionChanged="OnLibraryViewSettingChanged" VerticalAlignment="Center" />
+                                        <ComboBox AutomationProperties.Name="{x:Bind LibGroupingLabel.Text, Mode=OneWay}" x:Name="LibGroupingCombo" Grid.Column="1" SelectionChanged="OnLibraryViewSettingChanged" VerticalAlignment="Center" />
                                     </Grid>
                                     <Grid ColumnSpacing="12" MinHeight="36">
                                         <Grid.ColumnDefinitions>
@@ -1572,7 +1644,7 @@
                                             <ColumnDefinition Width="Auto" />
                                         </Grid.ColumnDefinitions>
                                         <TextBlock x:Name="LibHoverDetailsLabel" Text="Show card details only on hover" FontSize="13" VerticalAlignment="Center" />
-                                        <ToggleSwitch x:Name="LibHoverDetailsToggle" Grid.Column="1" OnContent="" OffContent="" MinWidth="0" Toggled="OnLibraryHoverDetailsToggled" VerticalAlignment="Center" />
+                                        <ToggleSwitch AutomationProperties.Name="{x:Bind LibHoverDetailsLabel.Text, Mode=OneWay}" x:Name="LibHoverDetailsToggle" Grid.Column="1" OnContent="" OffContent="" MinWidth="0" Toggled="OnLibraryHoverDetailsToggled" VerticalAlignment="Center" />
                                     </Grid>
                                 </StackPanel>
                             </StackPanel>
@@ -1600,7 +1672,7 @@
                                                Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                                 </StackPanel>
 
-                                <ToggleSwitch Grid.Column="2" 
+                                <ToggleSwitch AutomationProperties.Name="{x:Bind MomentsBadgesTitleText.Text, Mode=OneWay}" Grid.Column="2" 
                                               IsOn="{x:Bind ViewModel.ShowMomentsBadges, Mode=TwoWay}" 
                                               OnContent="" 
                                               OffContent="" 
@@ -1633,7 +1705,7 @@
                                                TextWrapping="Wrap" />
                                 </StackPanel>
 
-                                <ToggleSwitch Grid.Column="2"
+                                <ToggleSwitch AutomationProperties.Name="{x:Bind GameIconsTitleText.Text, Mode=OneWay}" Grid.Column="2"
                                               IsOn="{x:Bind ViewModel.LookUpGameIcons, Mode=TwoWay}"
                                               OnContent=""
                                               OffContent=""
@@ -1776,7 +1848,7 @@
                                                TextWrapping="Wrap" />
                                 </StackPanel>
 
-                                <ToggleSwitch Grid.Column="2"
+                                <ToggleSwitch AutomationProperties.Name="{x:Bind AlwaysShowTabsTitleText.Text, Mode=OneWay}" Grid.Column="2"
                                               IsOn="{x:Bind ViewModel.AlwaysShowTabs, Mode=TwoWay}"
                                               OnContent=""
                                               OffContent=""
@@ -1809,7 +1881,7 @@
                                                TextWrapping="Wrap" />
                                 </StackPanel>
 
-                                <ToggleSwitch Grid.Column="2"
+                                <ToggleSwitch AutomationProperties.Name="{x:Bind ReopenTabsTitleText.Text, Mode=OneWay}" Grid.Column="2"
                                               IsOn="{x:Bind ViewModel.ReopenTabs, Mode=TwoWay}"
                                               OnContent=""
                                               OffContent=""
@@ -1844,7 +1916,7 @@
                                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                                     </StackPanel>
 
-                                    <ToggleSwitch x:Name="BackdropBlurToggle"
+                                    <ToggleSwitch AutomationProperties.Name="{x:Bind BackdropBlurTitleText.Text, Mode=OneWay}" x:Name="BackdropBlurToggle"
                                                   Grid.Column="2"
                                                   IsOn="{x:Bind ViewModel.EnableBackdropBlur, Mode=TwoWay}"
                                                   Toggled="OnBackdropBlurToggled"
@@ -1870,7 +1942,7 @@
                                                        Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
                                         </StackPanel>
 
-                                        <ComboBox Grid.Column="1"
+                                        <ComboBox AutomationProperties.Name="{x:Bind BlurStrengthTitleText.Text, Mode=OneWay}" Grid.Column="1"
                                                   x:Name="BlurStrengthComboBox"
                                                   SelectionChanged="OnBlurStrengthSelectionChanged"
                                                   MinWidth="160"
@@ -1902,7 +1974,7 @@
                                                Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                                 </StackPanel>
 
-                                <ToggleSwitch Grid.Column="2" 
+                                <ToggleSwitch AutomationProperties.Name="{x:Bind ReduceMotionTitleText.Text, Mode=OneWay}" Grid.Column="2" 
                                               IsOn="{x:Bind ViewModel.ReduceMotion, Mode=TwoWay}" 
                                               OnContent="" 
                                               OffContent="" 
@@ -1952,7 +2024,7 @@
                                             <ColumnDefinition Width="Auto" />
                                         </Grid.ColumnDefinitions>
                                         <TextBlock x:Name="EditorPreviewQualityLabel" Text="Preview resolution" FontSize="13" VerticalAlignment="Center" />
-                                        <ComboBox x:Name="EditorPreviewDivisorCombo" Grid.Column="1" SelectionChanged="OnEditorSettingChanged" VerticalAlignment="Center" />
+                                        <ComboBox AutomationProperties.Name="{x:Bind EditorPreviewQualityLabel.Text, Mode=OneWay}" x:Name="EditorPreviewDivisorCombo" Grid.Column="1" SelectionChanged="OnEditorSettingChanged" VerticalAlignment="Center" />
                                     </Grid>
                                     <Grid ColumnSpacing="12" MinHeight="36">
                                         <Grid.ColumnDefinitions>
@@ -1960,7 +2032,7 @@
                                             <ColumnDefinition Width="Auto" />
                                         </Grid.ColumnDefinitions>
                                         <TextBlock x:Name="EditorSnapLabel" Text="Snap clips and playhead to edges" FontSize="13" VerticalAlignment="Center" />
-                                        <ToggleSwitch x:Name="EditorTimelineSnapToggle" Grid.Column="1" OnContent="" OffContent="" MinWidth="0" Toggled="OnEditorToggleChanged" VerticalAlignment="Center" />
+                                        <ToggleSwitch AutomationProperties.Name="{x:Bind EditorSnapLabel.Text, Mode=OneWay}" x:Name="EditorTimelineSnapToggle" Grid.Column="1" OnContent="" OffContent="" MinWidth="0" Toggled="OnEditorToggleChanged" VerticalAlignment="Center" />
                                     </Grid>
                                 </StackPanel>
                             </StackPanel>
@@ -1994,7 +2066,7 @@
                                             <ColumnDefinition Width="Auto" />
                                         </Grid.ColumnDefinitions>
                                         <TextBlock x:Name="EditorExportFormatLabel" Text="Default format" FontSize="13" VerticalAlignment="Center" />
-                                        <ComboBox x:Name="EditorExportFormatCombo" Grid.Column="1" SelectionChanged="OnEditorSettingChanged" VerticalAlignment="Center" />
+                                        <ComboBox AutomationProperties.Name="{x:Bind EditorExportFormatLabel.Text, Mode=OneWay}" x:Name="EditorExportFormatCombo" Grid.Column="1" SelectionChanged="OnEditorSettingChanged" VerticalAlignment="Center" />
                                     </Grid>
                                     <Grid ColumnSpacing="12" MinHeight="36">
                                         <Grid.ColumnDefinitions>
@@ -2002,7 +2074,7 @@
                                             <ColumnDefinition Width="Auto" />
                                         </Grid.ColumnDefinitions>
                                         <TextBlock x:Name="EditorHwEncoderLabel" Text="Prefer hardware encoder" FontSize="13" VerticalAlignment="Center" />
-                                        <ToggleSwitch x:Name="EditorHwEncoderToggle" Grid.Column="1" OnContent="" OffContent="" MinWidth="0" Toggled="OnEditorToggleChanged" VerticalAlignment="Center" />
+                                        <ToggleSwitch AutomationProperties.Name="{x:Bind EditorHwEncoderLabel.Text, Mode=OneWay}" x:Name="EditorHwEncoderToggle" Grid.Column="1" OnContent="" OffContent="" MinWidth="0" Toggled="OnEditorToggleChanged" VerticalAlignment="Center" />
                                     </Grid>
                                     <Grid ColumnSpacing="12" MinHeight="36">
                                         <Grid.ColumnDefinitions>
@@ -2010,7 +2082,7 @@
                                             <ColumnDefinition Width="Auto" />
                                         </Grid.ColumnDefinitions>
                                         <TextBlock x:Name="EditorAudioBitrateLabel" Text="Default audio bitrate" FontSize="13" VerticalAlignment="Center" />
-                                        <ComboBox x:Name="EditorAudioBitrateCombo" Grid.Column="1" SelectionChanged="OnEditorSettingChanged" VerticalAlignment="Center" />
+                                        <ComboBox AutomationProperties.Name="{x:Bind EditorAudioBitrateLabel.Text, Mode=OneWay}" x:Name="EditorAudioBitrateCombo" Grid.Column="1" SelectionChanged="OnEditorSettingChanged" VerticalAlignment="Center" />
                                     </Grid>
                                     <Grid ColumnSpacing="12" MinHeight="36">
                                         <Grid.ColumnDefinitions>
@@ -2018,7 +2090,7 @@
                                             <ColumnDefinition Width="Auto" />
                                         </Grid.ColumnDefinitions>
                                         <TextBlock x:Name="EditorBesideSourceLabel" Text="Save beside source clip by default" FontSize="13" VerticalAlignment="Center" />
-                                        <ToggleSwitch x:Name="EditorBesideSourceToggle" Grid.Column="1" OnContent="" OffContent="" MinWidth="0" Toggled="OnEditorToggleChanged" VerticalAlignment="Center" />
+                                        <ToggleSwitch AutomationProperties.Name="{x:Bind EditorBesideSourceLabel.Text, Mode=OneWay}" x:Name="EditorBesideSourceToggle" Grid.Column="1" OnContent="" OffContent="" MinWidth="0" Toggled="OnEditorToggleChanged" VerticalAlignment="Center" />
                                     </Grid>
                                 </StackPanel>
                             </StackPanel>
@@ -2111,7 +2183,7 @@
                                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                                    TextWrapping="Wrap" />
                                     </StackPanel>
-                                    <ComboBox x:Name="ShareQualityCombo" Grid.Column="2" VerticalAlignment="Center" SelectionChanged="OnShareSettingChanged" />
+                                    <ComboBox AutomationProperties.Name="{x:Bind ShareQualityTitleText.Text, Mode=OneWay}" x:Name="ShareQualityCombo" Grid.Column="2" VerticalAlignment="Center" SelectionChanged="OnShareSettingChanged" />
                                 </Grid>
                                 <!-- Size limit: shown only while Compressed is selected -->
                                 <Border x:Name="ShareSizeHost" Padding="40,10,0,0" SizeChanged="OnRevealClipSizeChanged" Visibility="Collapsed" Opacity="0">
@@ -2124,7 +2196,7 @@
                                             <TextBlock x:Name="ShareSizeLabel" Text="Size limit for compressed clips" FontSize="13" />
                                             <TextBlock x:Name="ShareSizeHint" FontSize="12" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
                                         </StackPanel>
-                                        <ComboBox x:Name="ShareSizeCombo" Grid.Column="1" VerticalAlignment="Center" SelectionChanged="OnShareSettingChanged" />
+                                        <ComboBox AutomationProperties.Name="{x:Bind ShareSizeLabel.Text, Mode=OneWay}" x:Name="ShareSizeCombo" Grid.Column="1" VerticalAlignment="Center" SelectionChanged="OnShareSettingChanged" />
                                     </Grid>
                                 </Border>
                                 <!-- Custom quality: shown only while Custom is selected -->
@@ -2169,7 +2241,7 @@
                                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                                TextWrapping="Wrap" />
                                 </StackPanel>
-                                <ToggleSwitch x:Name="ShareGpuToggle" Grid.Column="2" OnContent="" OffContent="" MinWidth="0" HorizontalAlignment="Right" VerticalAlignment="Center" Toggled="OnShareToggleChanged" />
+                                <ToggleSwitch AutomationProperties.Name="{x:Bind ShareGpuTitleText.Text, Mode=OneWay}" x:Name="ShareGpuToggle" Grid.Column="2" OnContent="" OffContent="" MinWidth="0" HorizontalAlignment="Right" VerticalAlignment="Center" Toggled="OnShareToggleChanged" />
                             </Grid>
                         </Border>
 
@@ -2197,7 +2269,7 @@
                                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                                        TextWrapping="Wrap" />
                                         </StackPanel>
-                                        <ComboBox x:Name="ShareDestinationCombo" Grid.Column="2" VerticalAlignment="Center" SelectionChanged="OnShareSettingChanged" />
+                                        <ComboBox AutomationProperties.Name="{x:Bind ShareDestinationTitleText.Text, Mode=OneWay}" x:Name="ShareDestinationCombo" Grid.Column="2" VerticalAlignment="Center" SelectionChanged="OnShareSettingChanged" />
                                     </Grid>
                                     <!-- Litterbox expiry: shown only while Litterbox is selected -->
                                     <Border x:Name="ShareExpiryHost" Padding="40,10,0,0" SizeChanged="OnRevealClipSizeChanged" Visibility="Collapsed" Opacity="0">
@@ -2207,7 +2279,7 @@
                                                 <ColumnDefinition Width="Auto" />
                                             </Grid.ColumnDefinitions>
                                             <TextBlock x:Name="ShareExpiryLabel" Text="Litterbox keeps files for" FontSize="13" VerticalAlignment="Center" />
-                                            <ComboBox x:Name="ShareExpiryCombo" Grid.Column="1" VerticalAlignment="Center" SelectionChanged="OnShareSettingChanged" />
+                                            <ComboBox AutomationProperties.Name="{x:Bind ShareExpiryLabel.Text, Mode=OneWay}" x:Name="ShareExpiryCombo" Grid.Column="1" VerticalAlignment="Center" SelectionChanged="OnShareSettingChanged" />
                                         </Grid>
                                     </Border>
                                     <!-- Copy link: shown only when uploading to a host (not FileOnly) -->
@@ -2218,7 +2290,7 @@
                                                 <ColumnDefinition Width="Auto" />
                                             </Grid.ColumnDefinitions>
                                             <TextBlock x:Name="ShareCopyLinkLabel" Text="Copy the link when the upload finishes" FontSize="13" VerticalAlignment="Center" />
-                                            <ToggleSwitch x:Name="ShareCopyLinkToggle" Grid.Column="1" OnContent="" OffContent="" MinWidth="0" Toggled="OnShareToggleChanged" />
+                                            <ToggleSwitch AutomationProperties.Name="{x:Bind ShareCopyLinkLabel.Text, Mode=OneWay}" x:Name="ShareCopyLinkToggle" Grid.Column="1" OnContent="" OffContent="" MinWidth="0" Toggled="OnShareToggleChanged" />
                                         </Grid>
                                     </Border>
                                 </StackPanel>
@@ -2295,6 +2367,165 @@
                     </StackPanel>
 
                     <!-- ========================================== -->
+                    <!-- AI agents Section (SettingsPage.Agents.cs) -->
+                    <!-- ========================================== -->
+                    <StackPanel x:Name="AgentsSection" Spacing="8">
+                        <TextBlock x:Name="AgentsSectionTitle"
+                                   Text="AI agents"
+                                   FontSize="15"
+                                   FontWeight="SemiBold"
+                                   Foreground="{ThemeResource TextFillColorPrimaryBrush}"
+                                   Margin="2,0,0,2" />
+
+                        <!-- Card: main switch, and what agents may do while it is on -->
+                        <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                                BorderThickness="1"
+                                CornerRadius="8"
+                                Padding="16,14">
+                            <StackPanel>
+                                <Grid ColumnSpacing="16">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <FontIcon Grid.Column="0" Glyph="&#xE99A;" FontSize="18" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" VerticalAlignment="Center" HorizontalAlignment="Center" Width="24" Height="24" />
+                                    <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                                        <TextBlock x:Name="AgentsEnabledTitleText" Style="{ThemeResource BodyStrongTextBlockStyle}" FontSize="14" />
+                                        <TextBlock x:Name="AgentsEnabledSubtitleText"
+                                                   Style="{ThemeResource CaptionTextBlockStyle}"
+                                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                   TextWrapping="Wrap" />
+                                    </StackPanel>
+                                    <ToggleSwitch AutomationProperties.Name="{x:Bind AgentsEnabledTitleText.Text, Mode=OneWay}" x:Name="AgentsEnabledToggle" Grid.Column="2" OnContent="" OffContent="" MinWidth="0" Toggled="OnAgentsToggled" VerticalAlignment="Center" />
+                                </Grid>
+                                <Border x:Name="AgentsPermissionsHost" Padding="40,10,0,0" SizeChanged="OnRevealClipSizeChanged" Visibility="Collapsed" Opacity="0">
+                                    <StackPanel Spacing="4">
+                                        <Grid ColumnSpacing="12" MinHeight="44">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <StackPanel VerticalAlignment="Center">
+                                                <TextBlock x:Name="AgentsReadLabel" FontSize="13" TextWrapping="Wrap" />
+                                                <TextBlock x:Name="AgentsReadHint" Style="{ThemeResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
+                                            </StackPanel>
+                                            <ToggleSwitch AutomationProperties.Name="{x:Bind AgentsReadLabel.Text, Mode=OneWay}" AutomationProperties.HelpText="{x:Bind AgentsReadHint.Text, Mode=OneWay}" x:Name="AgentsReadToggle" Grid.Column="1" OnContent="" OffContent="" MinWidth="0" Toggled="OnAgentsToggled" VerticalAlignment="Center" />
+                                        </Grid>
+                                        <Grid ColumnSpacing="12" MinHeight="44">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <StackPanel VerticalAlignment="Center">
+                                                <TextBlock x:Name="AgentsOrganizeLabel" FontSize="13" TextWrapping="Wrap" />
+                                                <TextBlock x:Name="AgentsOrganizeHint" Style="{ThemeResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
+                                            </StackPanel>
+                                            <ToggleSwitch AutomationProperties.Name="{x:Bind AgentsOrganizeLabel.Text, Mode=OneWay}" AutomationProperties.HelpText="{x:Bind AgentsOrganizeHint.Text, Mode=OneWay}" x:Name="AgentsOrganizeToggle" Grid.Column="1" OnContent="" OffContent="" MinWidth="0" Toggled="OnAgentsToggled" VerticalAlignment="Center" />
+                                        </Grid>
+                                        <Grid ColumnSpacing="12" MinHeight="44">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <StackPanel VerticalAlignment="Center">
+                                                <TextBlock x:Name="AgentsCreateLabel" FontSize="13" TextWrapping="Wrap" />
+                                                <TextBlock x:Name="AgentsCreateHint" Style="{ThemeResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
+                                            </StackPanel>
+                                            <ToggleSwitch AutomationProperties.Name="{x:Bind AgentsCreateLabel.Text, Mode=OneWay}" AutomationProperties.HelpText="{x:Bind AgentsCreateHint.Text, Mode=OneWay}" x:Name="AgentsCreateToggle" Grid.Column="1" OnContent="" OffContent="" MinWidth="0" Toggled="OnAgentsToggled" VerticalAlignment="Center" />
+                                        </Grid>
+                                        <Grid ColumnSpacing="12" MinHeight="44">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <StackPanel VerticalAlignment="Center">
+                                                <TextBlock x:Name="AgentsShareLabel" FontSize="13" TextWrapping="Wrap" />
+                                                <TextBlock x:Name="AgentsShareHint" Style="{ThemeResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
+                                            </StackPanel>
+                                            <ToggleSwitch AutomationProperties.Name="{x:Bind AgentsShareLabel.Text, Mode=OneWay}" AutomationProperties.HelpText="{x:Bind AgentsShareHint.Text, Mode=OneWay}" x:Name="AgentsShareToggle" Grid.Column="1" OnContent="" OffContent="" MinWidth="0" Toggled="OnAgentsToggled" VerticalAlignment="Center" />
+                                        </Grid>
+                                        <Border x:Name="AgentsAskHost" Padding="24,0,0,0" SizeChanged="OnRevealClipSizeChanged" Visibility="Collapsed" Opacity="0">
+                                            <StackPanel>
+                                                <Grid ColumnSpacing="12" MinHeight="40">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="Auto" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <StackPanel VerticalAlignment="Center">
+                                                        <TextBlock x:Name="AgentsAskShareLabel" FontSize="13" TextWrapping="Wrap" />
+                                                    </StackPanel>
+                                                    <ToggleSwitch AutomationProperties.Name="{x:Bind AgentsAskShareLabel.Text, Mode=OneWay}" x:Name="AgentsAskShareToggle" Grid.Column="1" OnContent="" OffContent="" MinWidth="0" Toggled="OnAgentsToggled" VerticalAlignment="Center" />
+                                                </Grid>
+                                                <Grid ColumnSpacing="12" MinHeight="40">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="Auto" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <StackPanel VerticalAlignment="Center">
+                                                        <TextBlock x:Name="AgentsAskDeleteLabel" FontSize="13" TextWrapping="Wrap" />
+                                                        <TextBlock x:Name="AgentsAskDeleteHint" Style="{ThemeResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
+                                                    </StackPanel>
+                                                    <ToggleSwitch AutomationProperties.Name="{x:Bind AgentsAskDeleteLabel.Text, Mode=OneWay}" AutomationProperties.HelpText="{x:Bind AgentsAskDeleteHint.Text, Mode=OneWay}" x:Name="AgentsAskDeleteToggle" Grid.Column="1" OnContent="" OffContent="" MinWidth="0" Toggled="OnAgentsToggled" VerticalAlignment="Center" />
+                                                </Grid>
+                                            </StackPanel>
+                                        </Border>
+                                    </StackPanel>
+                                </Border>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- Card: connect -->
+                        <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                                BorderThickness="1"
+                                CornerRadius="8"
+                                Padding="16,14">
+                            <Grid ColumnSpacing="16">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <FontIcon Grid.Column="0" Glyph="&#xE71B;" FontSize="18" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" VerticalAlignment="Center" HorizontalAlignment="Center" Width="24" Height="24" />
+                                <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                                    <TextBlock x:Name="AgentsConnectTitleText" Style="{ThemeResource BodyStrongTextBlockStyle}" FontSize="14" />
+                                    <TextBlock x:Name="AgentsConnectSubtitleText"
+                                               Style="{ThemeResource CaptionTextBlockStyle}"
+                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                               TextWrapping="Wrap" />
+                                </StackPanel>
+                                <Button x:Name="AgentsCopyPromptButton" Grid.Column="2" Click="OnAgentsCopyPromptClick" VerticalAlignment="Center" />
+                            </Grid>
+                        </Border>
+
+                        <!-- Card: details -->
+                        <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                                BorderThickness="1"
+                                CornerRadius="8"
+                                Padding="16,14">
+                            <Grid ColumnSpacing="16">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <FontIcon Grid.Column="0" Glyph="&#xE946;" FontSize="18" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" VerticalAlignment="Center" HorizontalAlignment="Center" Width="24" Height="24" />
+                                <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                                    <TextBlock x:Name="AgentsDetailsTitleText" Style="{ThemeResource BodyStrongTextBlockStyle}" FontSize="14" />
+                                    <TextBlock x:Name="AgentsDetailsSubtitleText"
+                                               Style="{ThemeResource CaptionTextBlockStyle}"
+                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                               TextWrapping="Wrap" />
+                                </StackPanel>
+                                <Button x:Name="AgentsDetailsButton" Grid.Column="2" Click="OnAgentsDetailsClick" VerticalAlignment="Center" />
+                            </Grid>
+                        </Border>
+                    </StackPanel>
+
+                    <!-- ========================================== -->
                     <!-- 4. Language & Region Section               -->
                     <!-- ========================================== -->
                     <StackPanel x:Name="LocalizationSection" Spacing="8">
@@ -2327,7 +2558,7 @@
                                                Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                                 </StackPanel>
 
-                                <ComboBox Grid.Column="2" 
+                                <ComboBox AutomationProperties.Name="{x:Bind AppLanguageTitleText.Text, Mode=OneWay}" Grid.Column="2" 
                                           x:Name="LanguageComboBox"
                                           SelectionChanged="OnLanguageSelectionChanged"
                                           MinWidth="210"
@@ -2407,7 +2638,7 @@
                                                Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                                 </StackPanel>
 
-                                <ToggleSwitch Grid.Column="2" 
+                                <ToggleSwitch AutomationProperties.Name="{x:Bind SkeletonLoadingTitleText.Text, Mode=OneWay}" Grid.Column="2" 
                                               IsOn="{x:Bind ViewModel.EnableSkeletonLoading, Mode=TwoWay}" 
                                               OnContent="" 
                                               OffContent="" 
@@ -2439,7 +2670,7 @@
                                                Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                                 </StackPanel>
 
-                                <ToggleSwitch Grid.Column="2" 
+                                <ToggleSwitch AutomationProperties.Name="{x:Bind EnableClipCacheTitleText.Text, Mode=OneWay}" Grid.Column="2" 
                                               IsOn="{x:Bind ViewModel.EnableClipCache, Mode=TwoWay}" 
                                               OnContent="" 
                                               OffContent="" 
@@ -2661,16 +2892,14 @@
                                 </StackPanel>
 
                                 <!-- Check for updates button with loading circle ProgressRing -->
-                                <Button Grid.Column="2" 
+                                <Button AutomationProperties.Name="{x:Bind CheckUpdatesButtonText.Text, Mode=OneWay}" Grid.Column="2" 
                                         x:Name="CheckUpdatesButton"
                                         Command="{x:Bind ViewModel.CheckForUpdatesCommand}" 
-                                        IsEnabled="{x:Bind ViewModel.IsCheckingForUpdates, Mode=OneWay, Converter={StaticResource InverseBoolConverter}}"
                                         VerticalAlignment="Center"
                                         Padding="14,8">
                                     <StackPanel Orientation="Horizontal" Spacing="8">
-                                        <ProgressRing IsActive="{x:Bind ViewModel.IsCheckingForUpdates, Mode=OneWay}" 
-                                                      Visibility="{x:Bind ViewModel.IsCheckingForUpdates, Mode=OneWay, Converter={StaticResource BoolToVisibilityConverter}}"
-                                                      Width="14" Height="14" />
+                                        <!-- Gets a new ring for every check (UpdateCheckRing): one that was hidden doesn't spin again -->
+                                        <Border x:Name="CheckUpdatesRingHost" Visibility="Collapsed" VerticalAlignment="Center" />
                                         <TextBlock x:Name="CheckUpdatesButtonText" Text="Check for updates" VerticalAlignment="Center" />
                                     </StackPanel>
                                 </Button>
@@ -2720,13 +2949,12 @@
                                     </StackPanel>
 
                                     <!-- Patch Notes Link (Redirects to GitHub release page) -->
-                                    <HyperlinkButton Grid.Column="1"
+                                    <HyperlinkButton AutomationProperties.Name="{x:Bind PatchNotesText.Text, Mode=OneWay}" Grid.Column="1"
                                                      x:Name="PatchNotesHyperlink"
                                                      Click="OnPatchNotesClick"
                                                      Padding="8,4"
                                                      CornerRadius="6"
-                                                     VerticalAlignment="Center"
-                                                     ToolTipService.ToolTip="View GitHub release notes">
+                                                     VerticalAlignment="Center">
                                         <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
                                             <FontIcon Glyph="&#xE8A7;" FontSize="13" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" VerticalAlignment="Center" />
                                             <TextBlock x:Name="PatchNotesText" 
@@ -2840,7 +3068,7 @@
                                                Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                                 </StackPanel>
 
-                                <ToggleSwitch Grid.Column="2" 
+                                <ToggleSwitch AutomationProperties.Name="{x:Bind AutoCheckUpdatesTitleText.Text, Mode=OneWay}" Grid.Column="2" 
                                               IsOn="{x:Bind ViewModel.AutoCheckUpdates, Mode=TwoWay}" 
                                               OnContent="" 
                                               OffContent="" 
@@ -2873,7 +3101,7 @@
                                                Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                                 </StackPanel>
 
-                                <ToggleSwitch Grid.Column="2" 
+                                <ToggleSwitch AutomationProperties.Name="{x:Bind AutoDownloadUpdatesTitleText.Text, Mode=OneWay}" Grid.Column="2" 
                                               IsOn="{x:Bind ViewModel.AutoDownloadUpdates, Mode=TwoWay}" 
                                               IsEnabled="{x:Bind ViewModel.AutoCheckUpdates, Mode=OneWay}"
                                               OnContent="" 
@@ -2955,7 +3183,7 @@
                                     <!-- Centered Version & Framework Details -->
                                     <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Center" Margin="0,2,0,0">
                                         <TextBlock x:Name="AboutVersionText"
-                                                   Text="Version 1.0.0 (.NET 8 Windows App SDK x64)" 
+                                                   Text="Version 1.0.0 (.NET 10 Windows App SDK x64)" 
                                                    Style="{ThemeResource CaptionTextBlockStyle}" 
                                                    Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
                                         <TextBlock Text="•" Foreground="{ThemeResource TextFillColorTertiaryBrush}" FontSize="11" VerticalAlignment="Center" />
@@ -3005,7 +3233,7 @@
                                                            Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                                             </StackPanel>
 
-                                            <Button Grid.Column="1"
+                                            <Button AutomationProperties.Name="{x:Bind CopyDiagnosticsButtonText.Text, Mode=OneWay}" Grid.Column="1"
                                                     x:Name="CopyDiagnosticsButton"
                                                     Command="{x:Bind ViewModel.CopyDiagnosticsCommand}"
                                                     Style="{ThemeResource SubtleButtonStyle}"
@@ -3095,7 +3323,7 @@
                                             </StackPanel>
                                         </Grid>
 
-                                        <Button x:Name="DiagnosticsToggleButton"
+                                        <Button AutomationProperties.Name="{x:Bind DiagnosticsToggleText.Text, Mode=OneWay}" x:Name="DiagnosticsToggleButton"
                                                 Click="OnDiagnosticsToggleClick"
                                                 Style="{ThemeResource SubtleButtonStyle}"
                                                 HorizontalAlignment="Left"
@@ -3161,7 +3389,7 @@
 
                                     <!-- Action Links (GitHub, Releases, Issues) -->
                                     <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
-                                        <HyperlinkButton x:Name="AboutGithubButton"
+                                        <HyperlinkButton AutomationProperties.Name="{x:Bind AboutGithubText.Text, Mode=OneWay}" x:Name="AboutGithubButton"
                                                          Click="OnAboutGithubClick"
                                                          Padding="0">
                                             <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
@@ -3172,7 +3400,7 @@
 
                                         <TextBlock Text="•" Foreground="{ThemeResource TextFillColorTertiaryBrush}" VerticalAlignment="Center" />
 
-                                        <HyperlinkButton x:Name="AboutReleasesButton"
+                                        <HyperlinkButton AutomationProperties.Name="{x:Bind AboutReleasesText.Text, Mode=OneWay}" x:Name="AboutReleasesButton"
                                                          Click="OnPatchNotesClick"
                                                          Padding="0">
                                             <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
@@ -3183,7 +3411,7 @@
 
                                         <TextBlock Text="•" Foreground="{ThemeResource TextFillColorTertiaryBrush}" VerticalAlignment="Center" />
 
-                                        <HyperlinkButton x:Name="AboutIssuesButton"
+                                        <HyperlinkButton AutomationProperties.Name="{x:Bind AboutIssuesText.Text, Mode=OneWay}" x:Name="AboutIssuesButton"
                                                          Click="OnAboutIssuesClick"
                                                          Padding="0">
                                             <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">

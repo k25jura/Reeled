@@ -150,19 +150,25 @@ public sealed partial class HomePage
     private void OnListHeaderClick(object sender, RoutedEventArgs e)
     {
         if (sender is not FrameworkElement el || el.Tag is not string column) return;
-        int current = ViewModel.SortIndex;
-        int next = column switch
-        {
-            "name" => current == 2 ? 3 : 2,
-            "date" => current == 0 ? 1 : 0,
-            // Longest / largest first, then the other way round
-            "duration" => current == 4 ? 6 : 4,
-            "size" => current == 5 ? 7 : 5,
-            _ => current
-        };
+        int next = NextSort(column);
         UpdateListSortIndicators(next);
         ChangeSortAnimated(next);
     }
+
+    /// <summary>The sort to use when a column is chosen; choosing the active one again reverses it.</summary>
+    private int NextSort(string column) => (column, ViewModel.SortIndex) switch
+    {
+        ("name", 2) => 3,
+        ("name", _) => 2,
+        ("date", 0) => 1,
+        ("date", _) => 0,
+        // Longest / largest first, then the other way round
+        ("duration", 4) => 6,
+        ("duration", _) => 4,
+        ("size", 5) => 7,
+        ("size", _) => 5,
+        (_, int current) => current
+    };
 
     private void UpdateListSortIndicators(int? sortIndex = null)
     {
@@ -231,12 +237,10 @@ public sealed partial class HomePage
         _viewModeGridItem.IsChecked = !IsListMode;
         _viewModeListItem.IsChecked = IsListMode;
         // Card size only applies to the grid
-        ViewDensityHeader.Visibility = IsListMode ? Visibility.Collapsed : Visibility.Visible;
-        ViewDensityComfortableItem.Visibility = ViewDensityHeader.Visibility;
-        ViewDensityCompactItem.Visibility = ViewDensityHeader.Visibility;
-        ViewDensityLargeItem.Visibility = ViewDensityHeader.Visibility;
-        ViewMetadataHoverItem.Visibility = ViewDensityHeader.Visibility;
-        ViewDensitySeparator.Visibility = ViewDensityHeader.Visibility;
-        ViewMetadataSeparator.Visibility = ViewDensityHeader.Visibility;
+        var gridOnly = IsListMode ? Visibility.Collapsed : Visibility.Visible;
+        CardSizeItem.Visibility = gridOnly;
+        ViewMetadataHoverItem.Visibility = gridOnly;
+        ViewDensitySeparator.Visibility = gridOnly;
+        ViewMetadataSeparator.Visibility = gridOnly;
     }
 }

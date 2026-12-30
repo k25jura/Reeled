@@ -85,7 +85,7 @@ internal sealed unsafe class VideoFrameMirror : IDisposable
             // libvlc renders on its own thread with this same context: make every call atomic, and
             // Enter/Leave around our short sequence
             Guid mtIid = IID_ID3D10Multithread;
-            if (Marshal.QueryInterface(context, ref mtIid, out multithread) == 0 && multithread != IntPtr.Zero)
+            if (Marshal.QueryInterface(context, in mtIid, out multithread) == 0 && multithread != IntPtr.Zero)
             {
                 // ID3D10Multithread::SetMultithreadProtected (5)
                 ((delegate* unmanaged[Stdcall]<IntPtr, int, int>)Slot(multithread, 5))(multithread, 1);
@@ -109,7 +109,7 @@ internal sealed unsafe class VideoFrameMirror : IDisposable
     {
         IntPtr compositorPtr = ((WinRT.IWinRTObject)compositor).NativeObject.ThisPtr;
         Guid iid = IID_ICompositorInterop;
-        Marshal.ThrowExceptionForHR(Marshal.QueryInterface(compositorPtr, ref iid, out IntPtr interop));
+        Marshal.ThrowExceptionForHR(Marshal.QueryInterface(compositorPtr, in iid, out IntPtr interop));
         try
         {
             IntPtr graphicsDevicePtr;
@@ -247,7 +247,7 @@ internal sealed unsafe class VideoFrameMirror : IDisposable
         if (Surface == null) return false;
         IntPtr surfacePtr = ((WinRT.IWinRTObject)Surface).NativeObject.ThisPtr;
         Guid iid = IID_ICompositionDrawingSurfaceInterop;
-        if (Marshal.QueryInterface(surfacePtr, ref iid, out IntPtr interop) != 0) return false;
+        if (Marshal.QueryInterface(surfacePtr, in iid, out IntPtr interop) != 0) return false;
 
         IntPtr target = IntPtr.Zero;
         try

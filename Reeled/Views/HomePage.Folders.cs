@@ -54,9 +54,9 @@ public sealed partial class HomePage
 
         if (items.Count > 0 && items[^1] is not MenuFlyoutSeparator) items.Add(new MenuFlyoutSeparator());
         Item("FolderMenu_Paste", "", () => _ = PasteAsync(node.FullPath), ClipboardHasFiles());
-        Item("FolderMenu_NewFolder", "", () => _ = NewFolderInAsync(node.FullPath), accelerator: "Ctrl+Shift+N");
-        Item("FolderMenu_Rename", "", () => _ = RenameFolderAsync(node), accelerator: "F2");
-        Item("FolderMenu_Delete", "", () => _ = DeleteFolderAsync(node), accelerator: "Del");
+        Item("FolderMenu_NewFolder", "", () => _ = RunFolderCommandAsync(() => NewFolderInAsync(node.FullPath)), accelerator: "Ctrl+Shift+N");
+        Item("FolderMenu_Rename", "", () => _ = RunFolderCommandAsync(() => RenameFolderAsync(node)), accelerator: "F2");
+        Item("FolderMenu_Delete", "", () => _ = RunFolderCommandAsync(() => DeleteFolderAsync(node)), accelerator: "Del");
     }
 
     /// <summary>The context menu of a folder in the bar's dropdowns: open in a new tab, plus the file commands.</summary>

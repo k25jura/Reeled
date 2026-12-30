@@ -292,6 +292,17 @@ public sealed partial class HomePage
     private void BuildHorizontalNav(bool snapIndicator = true)
     {
         if (!IsHorizontalNav || HorizontalNavItems == null) return;
+        if (_openSubfolderMenu?.IsOpen == true && _subfolderPicker != null && _subfolderRoot != null &&
+            ViewModel.Directories.Contains(_subfolderRoot))
+        {
+            // Rebuilding would remove the chip the open dropdown hangs from and close it (an icon arriving or
+            // a pasted clip was enough): refresh the dropdown in place and rebuild the bar once it closes
+            _navRebuildPending = true;
+            _subfolderPicker.RefreshEntries(SubfolderEntries(_subfolderRoot));
+            return;
+        }
+        _navRebuildPending = false;
+        _subfolderAnchors.Clear();
         var loc = LayoutLoc;
         HorizontalNavItems.Children.Clear();
         _hNavEntries.Clear();
@@ -314,10 +325,8 @@ public sealed partial class HomePage
             () => OnSavedMomentsTabClick(this, new RoutedEventArgs()), out _hMomentsCount, NavigationSection.SavedMoments,
             initiallyVisible: IsNavSectionShown(NavigationSection.SavedMoments));
 
-        var editor = CreateHorizontalItemButton("\uE8B2", loc["Nav_ClipEditor"], 0, out var editorLabel, out var editorIcon, out _);
-        _hNavEntries.Add((editor, () => false, editorLabel, editorIcon));
-        editor.Click += OnOpenEditorClick;
-        HorizontalNavItems.Children.Add(WrapHorizontalHost(editor, visible: true));
+        AddHorizontalTab("\uE8B2", loc["Nav_ClipEditor"], 0, () => ViewModel.IsProjectsSelected,
+            () => OnProjectsTabClick(this, new RoutedEventArgs()), out _, NavigationSection.Projects);
 
         _hSharedHost = AddHorizontalTab("", loc["Nav_Shared"], ViewModel.SharedCount, () => ViewModel.IsSharedSelected,
             () => OnSharedTabClick(this, new RoutedEventArgs()), out _hSharedCount, NavigationSection.Shared,
@@ -344,7 +353,7 @@ public sealed partial class HomePage
             VerticalAlignment = VerticalAlignment.Center,
             Content = new FontIcon { Glyph = "\uE8F4", FontSize = 12 }
         };
-        ToolTipService.SetToolTip(add, loc["Tooltip_AddWatchFolder"]);
+        Helpers.Tip.Set(add, loc["Tooltip_AddWatchFolder"]);
         add.Click += OnAddFolderClick;
         HorizontalNavItems.Children.Add(add);
 
@@ -370,13 +379,15 @@ public sealed partial class HomePage
         panel.Children.Add(gameIcon != null ? CreateGameIconElement(gameIcon, 18) : icon);
         panel.Children.Add(labelText);
         panel.Children.Add(countText);
-        return new Button
+        var button = new Button
         {
             Style = (Style)Application.Current.Resources["SubtleButtonStyle"],
             Padding = new Thickness(12, 7, 12, 8),
             VerticalAlignment = VerticalAlignment.Center,
             Content = panel
         };
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetLabeledBy(button, labelText);
+        return button;
     }
 
     private Border WrapHorizontalHost(UIElement child, bool visible)
@@ -428,6 +439,13 @@ public sealed partial class HomePage
         QueueHorizontalIndicator(animate: false);
     }
 
+    /// <summary>The open subfolder dropdown and the watch folder it lists.</summary>
+    private Controls.SearchPicker? _subfolderPicker;
+    private DirectoryNode? _subfolderRoot;
+    private bool _navRebuildPending;
+    /// <summary>Opens the dropdown of a folder chip again, by folder path.</summary>
+    private readonly Dictionary<string, Action<(string Query, double Offset)>> _subfolderAnchors = new(StringComparer.OrdinalIgnoreCase);
+
     private void AddHorizontalFolder(DirectoryNode root)
     {
         bool InThisRoot() => ViewModel.CurrentSection == NavigationSection.Folder && ViewModel.SelectedDirectory != null &&
@@ -460,7 +478,7 @@ public sealed partial class HomePage
         group.Children.Add(button);
         bool hasSubfolders = root.HasSubDirectories || root.SubDirectories.Count > 0;
 
-        void ShowSubfolderMenu()
+        void ShowSubfolderMenu((string Query, double Offset)? restore = null)
         {
             if (_openSubfolderMenu?.IsOpen == true) return;
             var picker = new Controls.SearchPicker();
@@ -469,18 +487,28 @@ public sealed partial class HomePage
             picker.SetEntries(SubfolderEntries(root));
             var menu = picker.Flyout;
             _openSubfolderMenu = menu;
+            _subfolderPicker = picker;
+            _subfolderRoot = root;
+            if (restore != null) picker.RestoreOnOpen(restore.Value);
             TrackFolderDropdown(menu);
             menu.Closed += (s, e) =>
             {
-                if (ReferenceEquals(_openSubfolderMenu, menu)) _openSubfolderMenu = null;
+                if (!ReferenceEquals(_openSubfolderMenu, menu)) return;
+                _openSubfolderMenu = null;
+                _subfolderPicker = null;
+                _subfolderRoot = null;
+                if (!_navRebuildPending) return;
+                BuildHorizontalNav(snapIndicator: false);
+                QueueHorizontalIndicator(animate: true);
             };
             picker.ShowAt(button);
         }
 
         // Clips can be dropped on a folder chip; resting on one opens its subfolders to drop into
-        WireFolderDropTarget(button, () => root, hasSubfolders ? () => ArmDwell(button, ShowSubfolderMenu) : null);
+        WireFolderDropTarget(button, () => root, hasSubfolders ? () => ArmDwell(button, () => ShowSubfolderMenu()) : null);
         if (hasSubfolders)
         {
+            _subfolderAnchors[root.FullPath] = state => ShowSubfolderMenu(state);
             var chevron = new Button
             {
                 Style = (Style)Application.Current.Resources["SubtleButtonStyle"],
@@ -489,9 +517,9 @@ public sealed partial class HomePage
                 VerticalAlignment = VerticalAlignment.Center,
                 Content = new FontIcon { Glyph = "", FontSize = 9, Foreground = Helpers.ThemeBrushes.Get("TextFillColorSecondaryBrush", this) }
             };
-            ToolTipService.SetToolTip(chevron, LayoutLoc["Nav_Subfolders"]);
+            Helpers.Tip.Set(chevron, LayoutLoc["Nav_Subfolders"]);
             chevron.Click += (s, e) => ShowSubfolderMenu();
-            WireFolderDropTarget(chevron, () => root, () => ArmDwell(button, ShowSubfolderMenu));
+            WireFolderDropTarget(chevron, () => root, () => ArmDwell(button, () => ShowSubfolderMenu()));
             group.Children.Add(chevron);
         }
         _hNavEntries.Add((button, InThisRoot, text, icon));
@@ -875,8 +903,8 @@ public sealed partial class HomePage
         menu.Opening += OnFlyoutOpening;
         menu.Opened += OnFlyoutOpened;
         menu.Items.Add(CreateOpenInNewTabItem(() => OpenSectionInNewTab(section)));
-        // Home can't be hidden, so it has nothing but the tab entry
-        if (section == NavigationSection.Home) return menu;
+        // Home and the editor can't be hidden, so they have nothing but the tab entry
+        if (section is NavigationSection.Home or NavigationSection.Projects) return menu;
         menu.Items.Add(new MenuFlyoutSeparator());
         var options = new[]
         {

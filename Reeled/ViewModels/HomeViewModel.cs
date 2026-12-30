@@ -23,7 +23,8 @@ public enum NavigationSection
     Favorites,
     SavedMoments,
     Folder,
-    Shared
+    Shared,
+    Projects
 }
 
 public partial class HomeViewModel : ObservableObject
@@ -46,6 +47,7 @@ public partial class HomeViewModel : ObservableObject
     [NotifyPropertyChangedFor(nameof(IsFavoritesSelected))]
     [NotifyPropertyChangedFor(nameof(IsSavedMomentsSelected))]
     [NotifyPropertyChangedFor(nameof(IsSharedSelected))]
+    [NotifyPropertyChangedFor(nameof(IsProjectsSelected))]
     [NotifyPropertyChangedFor(nameof(IsFolderSelected))]
     [NotifyPropertyChangedFor(nameof(CurrentDirectoryTitle))]
     [NotifyPropertyChangedFor(nameof(CurrentDirectoryPath))]
@@ -58,6 +60,7 @@ public partial class HomeViewModel : ObservableObject
     public bool IsHomeSelected => CurrentSection == NavigationSection.Home;
     public bool IsFavoritesSelected => CurrentSection == NavigationSection.Favorites;
     public bool IsSavedMomentsSelected => CurrentSection == NavigationSection.SavedMoments;
+    public bool IsProjectsSelected => CurrentSection == NavigationSection.Projects;
     public bool IsFolderSelected => CurrentSection == NavigationSection.Folder;
 
     public int AllClipsCount => AllClips.Count;
@@ -96,13 +99,23 @@ public partial class HomeViewModel : ObservableObject
     }
 
     [ObservableProperty]
-    private ViewDensityMode _viewDensity = ViewDensityMode.Comfortable;
+    private double _cardWidth = AppSettings.DefaultCardWidth;
 
-    partial void OnViewDensityChanged(ViewDensityMode value)
+    private DispatcherQueueTimer? _cardWidthSaveTimer;
+
+    partial void OnCardWidthChanged(double value)
     {
-        var settings = _storageService.CurrentSettings;
-        settings.ViewDensity = value;
-        _ = _storageService.SaveSettingsAsync(settings);
+        _storageService.CurrentSettings.CardWidth = value;
+        // Dragging the slider changes this many times a second; write the file once it settles
+        if (_cardWidthSaveTimer == null)
+        {
+            _cardWidthSaveTimer = _dispatcherQueue.CreateTimer();
+            _cardWidthSaveTimer.Interval = TimeSpan.FromMilliseconds(400);
+            _cardWidthSaveTimer.IsRepeating = false;
+            _cardWidthSaveTimer.Tick += (_, _) => _ = _storageService.SaveSettingsAsync(_storageService.CurrentSettings);
+        }
+        _cardWidthSaveTimer.Stop();
+        _cardWidthSaveTimer.Start();
     }
 
     [ObservableProperty]
@@ -182,6 +195,7 @@ public partial class HomeViewModel : ObservableObject
         NavigationSection.Favorites => _localizationService["Nav_Favorites"],
         NavigationSection.SavedMoments => _localizationService["Nav_SavedMoments"],
         NavigationSection.Shared => _localizationService["Nav_Shared"],
+        NavigationSection.Projects => _localizationService["Nav_ClipEditor"],
         NavigationSection.Folder => SelectedDirectory != null
             ? (!string.IsNullOrEmpty(SelectedDirectory.Name) ? SelectedDirectory.Name : _localizationService["Breadcrumb_Library"])
             : _localizationService["Breadcrumb_GameplayLibrary"],
@@ -389,7 +403,7 @@ public partial class HomeViewModel : ObservableObject
         _enableSkeletonLoading = settings.EnableSkeletonLoading;
         _showMomentsBadges = settings.ShowMomentsBadges;
         _dateGrouping = settings.DateGrouping;
-        _viewDensity = settings.ViewDensity;
+        _cardWidth = settings.EffectiveCardWidth;
         _metadataHoverOnly = settings.MetadataHoverOnly;
         _sortIndex = settings.SortIndex;
         if (settings.SidebarWidth > 0)
@@ -426,7 +440,7 @@ public partial class HomeViewModel : ObservableObject
         EnableSkeletonLoading = _storageService.CurrentSettings.EnableSkeletonLoading;
         ShowMomentsBadges = _storageService.CurrentSettings.ShowMomentsBadges;
         DateGrouping = _storageService.CurrentSettings.DateGrouping;
-        ViewDensity = _storageService.CurrentSettings.ViewDensity;
+        CardWidth = _storageService.CurrentSettings.EffectiveCardWidth;
         MetadataHoverOnly = _storageService.CurrentSettings.MetadataHoverOnly;
         SortIndex = _storageService.CurrentSettings.SortIndex;
         await SyncDirectoriesAsync();
@@ -454,6 +468,16 @@ public partial class HomeViewModel : ObservableObject
     public Task SelectSavedMomentsAsync()
     {
         CurrentSection = NavigationSection.SavedMoments;
+        SelectedDirectory = null;
+        RefreshCurrentViewClips();
+        return Task.CompletedTask;
+    }
+
+    /// <summary>The clip editor's projects: a section with no clips of its own (see ProjectsView).</summary>
+    [RelayCommand]
+    public Task SelectProjectsAsync()
+    {
+        CurrentSection = NavigationSection.Projects;
         SelectedDirectory = null;
         RefreshCurrentViewClips();
         return Task.CompletedTask;
@@ -542,7 +566,7 @@ public partial class HomeViewModel : ObservableObject
         EnableSkeletonLoading = settings.EnableSkeletonLoading;
         ShowMomentsBadges = settings.ShowMomentsBadges;
         DateGrouping = settings.DateGrouping;
-        ViewDensity = settings.ViewDensity;
+        CardWidth = settings.EffectiveCardWidth;
         MetadataHoverOnly = settings.MetadataHoverOnly;
         SortIndex = settings.SortIndex;
         if (settings.SidebarWidth >= 200 && settings.SidebarWidth <= 600)
@@ -697,6 +721,10 @@ public partial class HomeViewModel : ObservableObject
         else if (CurrentSection == NavigationSection.Shared)
         {
             await SelectSharedAsync();
+        }
+        else if (CurrentSection == NavigationSection.Projects)
+        {
+            await SelectProjectsAsync();
         }
         else
         {

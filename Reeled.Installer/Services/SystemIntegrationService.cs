@@ -157,6 +157,8 @@ public class SystemIntegrationService
                 open.SetValue("", $"\"{exePath}\" \"%1\"");
             }
 
+            using (var extension = UserHive.CreateSubKey($@"Software\Classes\{ProjectExtension}"))
+                extension.SetValue("", ProjectProgId);
             using (var projectOpenWith = UserHive.CreateSubKey($@"Software\Classes\{ProjectExtension}\OpenWithProgids"))
                 projectOpenWith.SetValue(ProjectProgId, "");
 
@@ -278,6 +280,8 @@ public class SystemIntegrationService
         {
             using var project = UserHive.OpenSubKey($@"Software\Classes\{ProjectExtension}\OpenWithProgids", writable: true);
             project?.DeleteValue(ProjectProgId, throwOnMissingValue: false);
+            using var extension = UserHive.OpenSubKey($@"Software\Classes\{ProjectExtension}", writable: true);
+            if (extension?.GetValue("") as string == ProjectProgId) extension.DeleteValue("", throwOnMissingValue: false);
         });
         Step("Applications", () => UserHive.DeleteSubKeyTree(@"Software\Classes\Applications\Reeled.exe", throwOnMissingSubKey: false));
         Step("SystemFileAssociations", () => UserHive.DeleteSubKeyTree(@"Software\Classes\SystemFileAssociations\video\OpenWithList\Reeled.exe", throwOnMissingSubKey: false));

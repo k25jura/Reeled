@@ -7,6 +7,7 @@
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
     xmlns:models="using:Reeled.Models"
     xmlns:viewmodels="using:Reeled.ViewModels"
+    xmlns:views="using:Reeled.Views"
     xmlns:controls="using:Reeled.Controls"
     mc:Ignorable="d"
     NavigationCacheMode="Required">
@@ -405,7 +406,8 @@
                                 CornerRadius="4"
                                 VerticalAlignment="Center"
                                 Click="OnShareBadgeClick"
-                                ToolTipService.ToolTip="Shared"
+                                ToolTipService.ToolTip="{x:Bind ShareTip, Mode=OneWay}"
+                                AutomationProperties.Name="{x:Bind ShareTip, Mode=OneWay}"
                                 Visibility="{x:Bind IsShared, Mode=OneWay, Converter={StaticResource BoolToVisibilityConverter}}">
                             <StackPanel Orientation="Horizontal" Spacing="4">
                                 <FontIcon Glyph="&#xE72D;" FontSize="10" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
@@ -583,7 +585,7 @@
                     <StackPanel Spacing="0">
                         <!-- Home Tab -->
                         <Border Padding="0,0,0,3">
-                        <Button x:Name="HomeNavButton"
+                        <Button AutomationProperties.Name="{x:Bind HomeNavText.Text, Mode=OneWay}" x:Name="HomeNavButton"
                                 Click="OnHomeTabClick"
                                 Style="{StaticResource NavTabButtonStyle}"
                                 PointerPressed="OnItemPointerPressed">
@@ -620,7 +622,7 @@
 
                         <!-- Favorites Tab -->
                         <Border x:Name="FavoritesNavHost" Padding="0,0,0,3" SizeChanged="OnNavSectionHostSizeChanged">
-                        <Button x:Name="FavoritesNavButton"
+                        <Button AutomationProperties.Name="{x:Bind FavoritesNavText.Text, Mode=OneWay}" x:Name="FavoritesNavButton"
                                 Click="OnFavoritesTabClick"
                                 Style="{StaticResource NavTabButtonStyle}"
                                 PointerPressed="OnItemPointerPressed">
@@ -657,7 +659,7 @@
 
                         <!-- Saved Moments Tab -->
                         <Border x:Name="SavedMomentsNavHost" Padding="0,0,0,3" SizeChanged="OnNavSectionHostSizeChanged">
-                        <Button x:Name="SavedMomentsNavButton"
+                        <Button AutomationProperties.Name="{x:Bind SavedMomentsNavText.Text, Mode=OneWay}" x:Name="SavedMomentsNavButton"
                                 Click="OnSavedMomentsTabClick"
                                 Style="{StaticResource NavTabButtonStyle}"
                                 PointerPressed="OnItemPointerPressed">
@@ -694,18 +696,25 @@
 
                         <!-- Clip Editor -->
                         <Border Padding="0,0,0,3">
-                        <Button x:Name="EditorNavButton" Click="OnOpenEditorClick"
+                        <Button AutomationProperties.Name="{x:Bind EditorNavText.Text, Mode=OneWay}" x:Name="EditorNavButton" Click="OnProjectsTabClick"
                                 Style="{StaticResource NavTabButtonStyle}" PointerPressed="OnItemPointerPressed">
-                            <StackPanel Orientation="Horizontal" Height="38" Padding="14,0,12,0" Spacing="12">
-                                <FontIcon x:Name="EditorNavIcon" Glyph="&#xE8B2;" FontSize="16" />
-                                <TextBlock x:Name="EditorNavText" FontSize="13" VerticalAlignment="Center" />
-                            </StackPanel>
+                            <Grid Height="38">
+                                <Border x:Name="EditorSelectedBg"
+                                        Background="{ThemeResource SubtleFillColorSecondaryBrush}"
+                                        CornerRadius="6"
+                                        Opacity="0"
+                                        IsHitTestVisible="False" />
+                                <StackPanel Orientation="Horizontal" Padding="14,0,12,0" Spacing="12">
+                                    <FontIcon x:Name="EditorNavIcon" Glyph="&#xE8B2;" FontSize="16" />
+                                    <TextBlock x:Name="EditorNavText" FontSize="13" VerticalAlignment="Center" />
+                                </StackPanel>
+                            </Grid>
                         </Button>
                         </Border>
 
                         <!-- Shared Tab -->
                         <Border x:Name="SharedNavHost" Padding="0,0,0,0" SizeChanged="OnNavSectionHostSizeChanged">
-                        <Button x:Name="SharedNavButton"
+                        <Button AutomationProperties.Name="{x:Bind SharedNavText.Text, Mode=OneWay}" x:Name="SharedNavButton"
                                 Click="OnSharedTabClick"
                                 Style="{StaticResource NavTabButtonStyle}"
                                 PointerPressed="OnItemPointerPressed">
@@ -760,7 +769,7 @@
                                Foreground="{ThemeResource TextFillColorSecondaryBrush}" 
                                VerticalAlignment="Center" />
 
-                    <Button Grid.Column="1" 
+                    <Button AutomationProperties.Name="{x:Bind FoldersAddNavText.Text, Mode=OneWay}" Grid.Column="1" 
                             x:Name="AddWatchFolderButton"
                             ToolTipService.ToolTip="Add Watch Folder"
                             Click="OnAddFolderClick"
@@ -877,7 +886,7 @@
                             <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
 
-                        <Button Grid.Column="0" 
+                        <Button AutomationProperties.Name="{x:Bind SettingsNavText.Text, Mode=OneWay}" Grid.Column="0" 
                                 x:Name="SettingsNavButton"
                                 HorizontalAlignment="Left" 
                                 HorizontalContentAlignment="Left"
@@ -1046,7 +1055,8 @@
 
                         <!-- Every piece sits in the same 17px centred slot the rolling counters use, so numbers and
                              words share one baseline -->
-                        <StackPanel Orientation="Horizontal" Spacing="7" VerticalAlignment="Center">
+                        <StackPanel Orientation="Horizontal" Spacing="7" VerticalAlignment="Center"
+                                    Visibility="{x:Bind ViewModel.IsProjectsSelected, Mode=OneWay, Converter={StaticResource InverseBoolToVisibilityConverter}}">
                             <StackPanel Orientation="Horizontal" Spacing="4">
                                 <controls:RollingCounter Value="{x:Bind ViewModel.TotalClipsCount, Mode=OneWay}"
                                                          FontSize="12.5"
@@ -1099,10 +1109,13 @@
                                            VerticalAlignment="Center" />
                             </Grid>
                         </StackPanel>
+                        <Grid Height="17" Visibility="{x:Bind ViewModel.IsProjectsSelected, Mode=OneWay, Converter={StaticResource BoolToVisibilityConverter}}">
+                            <TextBlock x:Name="ProjectsCountText" FontSize="12.5" Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" />
+                        </Grid>
                     </StackPanel>
 
                     <!-- Open file & Search (grows leftward inside the * column; never moves Tags/Sort/View) -->
-                    <StackPanel Grid.Column="1" x:Name="HeaderSearchGroup" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                    <StackPanel Grid.Column="1" x:Name="HeaderSearchGroup" Visibility="{x:Bind ViewModel.IsProjectsSelected, Mode=OneWay, Converter={StaticResource InverseBoolToVisibilityConverter}}" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
                         <StackPanel.RenderTransform>
                             <TranslateTransform x:Name="HeaderSearchTranslate" X="0" />
                         </StackPanel.RenderTransform>
@@ -1168,9 +1181,28 @@
                             <TranslateTransform x:Name="HeaderToolbarTranslate" X="0" />
                         </StackPanel.RenderTransform>
 
+                        <!-- Clip editor section: new and open take the place of the clip tools -->
+                        <Button AutomationProperties.Name="{x:Bind NewProjectText.Text, Mode=OneWay}" x:Name="NewProjectButton" Click="OnNewProjectClick"
+                                Style="{ThemeResource AccentButtonStyle}" Padding="10,5,12,5" CornerRadius="6" MinHeight="32"
+                                Visibility="{x:Bind ViewModel.IsProjectsSelected, Mode=OneWay, Converter={StaticResource BoolToVisibilityConverter}}">
+                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                <FontIcon Glyph="&#xE710;" FontSize="13" />
+                                <TextBlock x:Name="NewProjectText" FontSize="12.5" />
+                            </StackPanel>
+                        </Button>
+                        <Button AutomationProperties.Name="{x:Bind OpenProjectText.Text, Mode=OneWay}" x:Name="OpenProjectButton" Click="OnOpenProjectClick"
+                                Padding="10,5,12,5" CornerRadius="6" MinHeight="32"
+                                Visibility="{x:Bind ViewModel.IsProjectsSelected, Mode=OneWay, Converter={StaticResource BoolToVisibilityConverter}}">
+                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                <FontIcon Glyph="&#xE838;" FontSize="13" />
+                                <TextBlock x:Name="OpenProjectText" FontSize="12.5" />
+                            </StackPanel>
+                        </Button>
+
                         <!-- Tags filter: the user's tags and folder tags (a searchable picker, set in code);
                              the label carries the active filter count -->
-                        <DropDownButton x:Name="TagsFilterButton"
+                        <DropDownButton AutomationProperties.Name="{x:Bind TagsFilterText.Text, Mode=OneWay}" x:Name="TagsFilterButton"
+                                        Visibility="{x:Bind ViewModel.IsProjectsSelected, Mode=OneWay, Converter={StaticResource InverseBoolToVisibilityConverter}}"
                                         Padding="10,5,10,5"
                                         CornerRadius="6"
                                         MinHeight="32"
@@ -1182,7 +1214,8 @@
                         </DropDownButton>
 
                         <!-- Sort DropDown Button -->
-                        <DropDownButton x:Name="SortOptionsButton"
+                        <DropDownButton AutomationProperties.Name="{x:Bind CurrentSortText.Text, Mode=OneWay}" x:Name="SortOptionsButton"
+                                        Visibility="{x:Bind ViewModel.IsProjectsSelected, Mode=OneWay, Converter={StaticResource InverseBoolToVisibilityConverter}}"
                                         Padding="10,5,10,5"
                                         CornerRadius="6"
                                         MinHeight="32"
@@ -1194,31 +1227,17 @@
                             </StackPanel>
                             <DropDownButton.Flyout>
                                 <MenuFlyout x:Name="SortMenuFlyout" Placement="BottomEdgeAlignedRight" Opening="OnFlyoutOpening" Opened="OnFlyoutOpened">
-                                    <RadioMenuFlyoutItem x:Name="SortNewestItem" GroupName="SortMode" Click="OnSortMenuItemClick" Tag="0">
+                                    <!-- Choosing the active one again reverses it -->
+                                    <RadioMenuFlyoutItem x:Name="SortDateItem" GroupName="SortMode" Click="OnSortMenuItemClick" Tag="date">
                                         <RadioMenuFlyoutItem.Icon><FontIcon Glyph="&#xE787;" FontSize="14" /></RadioMenuFlyoutItem.Icon>
                                     </RadioMenuFlyoutItem>
-                                    <RadioMenuFlyoutItem x:Name="SortOldestItem" GroupName="SortMode" Click="OnSortMenuItemClick" Tag="1">
-                                        <RadioMenuFlyoutItem.Icon><FontIcon Glyph="&#xE787;" FontSize="14" /></RadioMenuFlyoutItem.Icon>
-                                    </RadioMenuFlyoutItem>
-                                    <MenuFlyoutSeparator />
-                                    <RadioMenuFlyoutItem x:Name="SortNameAZItem" GroupName="SortMode" Click="OnSortMenuItemClick" Tag="2">
+                                    <RadioMenuFlyoutItem x:Name="SortNameItem" GroupName="SortMode" Click="OnSortMenuItemClick" Tag="name">
                                         <RadioMenuFlyoutItem.Icon><FontIcon Glyph="&#xE8D2;" FontSize="14" /></RadioMenuFlyoutItem.Icon>
                                     </RadioMenuFlyoutItem>
-                                    <RadioMenuFlyoutItem x:Name="SortNameZAItem" GroupName="SortMode" Click="OnSortMenuItemClick" Tag="3">
-                                        <RadioMenuFlyoutItem.Icon><FontIcon Glyph="&#xE8D2;" FontSize="14" /></RadioMenuFlyoutItem.Icon>
-                                    </RadioMenuFlyoutItem>
-                                    <MenuFlyoutSeparator />
-                                    <RadioMenuFlyoutItem x:Name="SortDurationItem" GroupName="SortMode" Click="OnSortMenuItemClick" Tag="4">
+                                    <RadioMenuFlyoutItem x:Name="SortDurationItem" GroupName="SortMode" Click="OnSortMenuItemClick" Tag="duration">
                                         <RadioMenuFlyoutItem.Icon><FontIcon Glyph="&#xE916;" FontSize="14" /></RadioMenuFlyoutItem.Icon>
                                     </RadioMenuFlyoutItem>
-                                    <RadioMenuFlyoutItem x:Name="SortDurationShortestItem" GroupName="SortMode" Click="OnSortMenuItemClick" Tag="6">
-                                        <RadioMenuFlyoutItem.Icon><FontIcon Glyph="&#xE916;" FontSize="14" /></RadioMenuFlyoutItem.Icon>
-                                    </RadioMenuFlyoutItem>
-                                    <MenuFlyoutSeparator />
-                                    <RadioMenuFlyoutItem x:Name="SortFileSizeItem" GroupName="SortMode" Click="OnSortMenuItemClick" Tag="5">
-                                        <RadioMenuFlyoutItem.Icon><FontIcon Glyph="&#xEDA2;" FontSize="14" /></RadioMenuFlyoutItem.Icon>
-                                    </RadioMenuFlyoutItem>
-                                    <RadioMenuFlyoutItem x:Name="SortFileSizeSmallestItem" GroupName="SortMode" Click="OnSortMenuItemClick" Tag="7">
+                                    <RadioMenuFlyoutItem x:Name="SortSizeItem" GroupName="SortMode" Click="OnSortMenuItemClick" Tag="size">
                                         <RadioMenuFlyoutItem.Icon><FontIcon Glyph="&#xEDA2;" FontSize="14" /></RadioMenuFlyoutItem.Icon>
                                     </RadioMenuFlyoutItem>
                                 </MenuFlyout>
@@ -1226,7 +1245,8 @@
                         </DropDownButton>
 
                         <!-- View Options DropDown Button -->
-                        <DropDownButton x:Name="ViewOptionsButton"
+                        <DropDownButton AutomationProperties.Name="{x:Bind ViewOptionsText.Text, Mode=OneWay}" x:Name="ViewOptionsButton"
+                                        Visibility="{x:Bind ViewModel.IsProjectsSelected, Mode=OneWay, Converter={StaticResource InverseBoolToVisibilityConverter}}"
                                         Padding="10,5,10,5"
                                         CornerRadius="6"
                                         MinHeight="32"
@@ -1237,16 +1257,7 @@
                             </StackPanel>
                             <DropDownButton.Flyout>
                                 <MenuFlyout x:Name="ViewMenuFlyout" Placement="BottomEdgeAlignedRight" Opening="OnFlyoutOpening" Opened="OnFlyoutOpened">
-                                    <MenuFlyoutItem x:Name="ViewDensityHeader" Text="Card Size" IsEnabled="False" />
-                                    <RadioMenuFlyoutItem x:Name="ViewDensityCompactItem" GroupName="ViewDensity" Click="OnViewDensityItemClick" Tag="1">
-                                        <RadioMenuFlyoutItem.Icon><FontIcon Glyph="&#xE74C;" FontSize="14" /></RadioMenuFlyoutItem.Icon>
-                                    </RadioMenuFlyoutItem>
-                                    <RadioMenuFlyoutItem x:Name="ViewDensityComfortableItem" GroupName="ViewDensity" Click="OnViewDensityItemClick" Tag="0">
-                                        <RadioMenuFlyoutItem.Icon><FontIcon Glyph="&#xE790;" FontSize="14" /></RadioMenuFlyoutItem.Icon>
-                                    </RadioMenuFlyoutItem>
-                                    <RadioMenuFlyoutItem x:Name="ViewDensityLargeItem" GroupName="ViewDensity" Click="OnViewDensityItemClick" Tag="2">
-                                        <RadioMenuFlyoutItem.Icon><FontIcon Glyph="&#xE8B9;" FontSize="14" /></RadioMenuFlyoutItem.Icon>
-                                    </RadioMenuFlyoutItem>
+                                    <controls:SliderMenuItem x:Name="CardSizeItem" Style="{StaticResource SliderMenuItemStyle}" Step="2" KeyStep="20" ValueChangedByUser="OnCardSizeChanged" />
                                     <MenuFlyoutSeparator x:Name="ViewDensitySeparator" />
                                     <MenuFlyoutItem x:Name="ViewGroupingHeader" Text="Group by Date" IsEnabled="False" />
                                     <RadioMenuFlyoutItem x:Name="ViewGroupingNoneItem" GroupName="ViewGrouping" Click="OnViewGroupingItemClick" Tag="0">
@@ -1274,6 +1285,7 @@
 
             <!-- Clip Cards Grid Container (fades/slides in when the sidebar view changes) -->
             <Grid Grid.Row="2" x:Name="ClipsHost"
+                  Visibility="{x:Bind ViewModel.IsProjectsSelected, Mode=OneWay, Converter={StaticResource InverseBoolToVisibilityConverter}}"
                   Background="Transparent"
                   AllowDrop="True"
                   DragOver="OnClipsAreaDragOver"
@@ -1372,12 +1384,8 @@
 
                     <GridView.ItemContainerStyle>
                         <Style TargetType="GridViewItem">
-                            <Setter Property="UseSystemFocusVisuals" Value="False" />
-                            <Setter Property="IsTabStop" Value="False" />
-                            <Setter Property="FocusVisualPrimaryBrush" Value="Transparent" />
-                            <Setter Property="FocusVisualSecondaryBrush" Value="Transparent" />
-                            <Setter Property="FocusVisualPrimaryThickness" Value="0" />
-                            <Setter Property="FocusVisualSecondaryThickness" Value="0" />
+                            <Setter Property="UseSystemFocusVisuals" Value="True" />
+                            <Setter Property="FocusVisualMargin" Value="-3" />
                             <Setter Property="Margin" Value="6" />
                             <Setter Property="Padding" Value="0" />
                             <Setter Property="BorderThickness" Value="0" />
@@ -1481,7 +1489,8 @@
                                                 MinWidth="0"
                                                 MinHeight="0"
                                                 Click="OnShareBadgeClick"
-                                                ToolTipService.ToolTip="Shared"
+                                                ToolTipService.ToolTip="{x:Bind ShareTip, Mode=OneWay}"
+                                                AutomationProperties.Name="{x:Bind ShareTip, Mode=OneWay}"
                                                 Visibility="{x:Bind IsShared, Mode=OneWay, Converter={StaticResource BoolToVisibilityConverter}}">
                                             <Button.Resources>
                                                 <SolidColorBrush x:Key="ButtonBackgroundPointerOver" Color="#D91E242E" />
@@ -1689,26 +1698,26 @@
                             <ColumnDefinition Width="88" />
                             <ColumnDefinition Width="84" />
                         </Grid.ColumnDefinitions>
-                        <Button x:Name="ListSortName" Grid.Column="1" Tag="name" Click="OnListHeaderClick" Style="{ThemeResource SubtleButtonStyle}" Padding="6,3" Margin="-6,0,0,0" HorizontalAlignment="Left">
+                        <Button AutomationProperties.Name="{x:Bind ListHeaderNameText.Text, Mode=OneWay}" x:Name="ListSortName" Grid.Column="1" Tag="name" Click="OnListHeaderClick" Style="{ThemeResource SubtleButtonStyle}" Padding="6,3" Margin="-6,0,0,0" HorizontalAlignment="Left">
                             <StackPanel Orientation="Horizontal" Spacing="6">
                                 <TextBlock x:Name="ListHeaderNameText" Text="Name" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                                 <FontIcon x:Name="ListSortNameGlyph" Glyph="&#xE70D;" FontSize="9" Opacity="0" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                             </StackPanel>
                         </Button>
                         <TextBlock x:Name="ListHeaderFolderText" Grid.Column="2" Text="Folder" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" />
-                        <Button x:Name="ListSortDate" Grid.Column="3" Tag="date" Click="OnListHeaderClick" Style="{ThemeResource SubtleButtonStyle}" Padding="6,3" Margin="-6,0,0,0" HorizontalAlignment="Left">
+                        <Button AutomationProperties.Name="{x:Bind ListHeaderDateText.Text, Mode=OneWay}" x:Name="ListSortDate" Grid.Column="3" Tag="date" Click="OnListHeaderClick" Style="{ThemeResource SubtleButtonStyle}" Padding="6,3" Margin="-6,0,0,0" HorizontalAlignment="Left">
                             <StackPanel Orientation="Horizontal" Spacing="6">
                                 <TextBlock x:Name="ListHeaderDateText" Text="Date" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                                 <FontIcon x:Name="ListSortDateGlyph" Glyph="&#xE70D;" FontSize="9" Opacity="0" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                             </StackPanel>
                         </Button>
-                        <Button x:Name="ListSortDuration" Grid.Column="4" Tag="duration" Click="OnListHeaderClick" Style="{ThemeResource SubtleButtonStyle}" Padding="6,3" Margin="0,0,-6,0" HorizontalAlignment="Right">
+                        <Button AutomationProperties.Name="{x:Bind ListHeaderDurationText.Text, Mode=OneWay}" x:Name="ListSortDuration" Grid.Column="4" Tag="duration" Click="OnListHeaderClick" Style="{ThemeResource SubtleButtonStyle}" Padding="6,3" Margin="0,0,-6,0" HorizontalAlignment="Right">
                             <StackPanel Orientation="Horizontal" Spacing="6">
                                 <FontIcon x:Name="ListSortDurationGlyph" Glyph="&#xE70D;" FontSize="9" Opacity="0" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                                 <TextBlock x:Name="ListHeaderDurationText" Text="Length" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                             </StackPanel>
                         </Button>
-                        <Button x:Name="ListSortSize" Grid.Column="5" Tag="size" Click="OnListHeaderClick" Style="{ThemeResource SubtleButtonStyle}" Padding="6,3" Margin="0,0,2,0" HorizontalAlignment="Right">
+                        <Button AutomationProperties.Name="{x:Bind ListHeaderSizeText.Text, Mode=OneWay}" x:Name="ListSortSize" Grid.Column="5" Tag="size" Click="OnListHeaderClick" Style="{ThemeResource SubtleButtonStyle}" Padding="6,3" Margin="0,0,2,0" HorizontalAlignment="Right">
                             <StackPanel Orientation="Horizontal" Spacing="6">
                                 <FontIcon x:Name="ListSortSizeGlyph" Glyph="&#xE70D;" FontSize="9" Opacity="0" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                                 <TextBlock x:Name="ListHeaderSizeText" Text="Size" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
@@ -1919,7 +1928,7 @@
                     <TextBlock Text="{x:Bind ViewModel.EmptyStateSubtitle, Mode=OneWay}" 
                                Foreground="{ThemeResource TextFillColorSecondaryBrush}" 
                                HorizontalAlignment="Center" />
-                    <Button x:Name="EmptyStateOpenFileButton"
+                    <Button AutomationProperties.Name="{x:Bind EmptyStateOpenFileText.Text, Mode=OneWay}" x:Name="EmptyStateOpenFileButton"
                             Click="OnOpenVideoFileClick"
                             HorizontalAlignment="Center"
                             Margin="0,6,0,0"
@@ -1943,6 +1952,13 @@
                     <Border CornerRadius="10" BorderBrush="{ThemeResource AccentFillColorDefaultBrush}" BorderThickness="2" />
                 </Grid>
             </Grid>
+
+            <!-- The clip editor's projects -->
+            <views:ProjectsView Grid.Row="2" x:Name="ProjectsPanel" Visibility="{x:Bind ViewModel.IsProjectsSelected, Mode=OneWay, Converter={StaticResource BoolToVisibilityConverter}}">
+                <views:ProjectsView.RenderTransform>
+                    <TranslateTransform x:Name="ProjectsTranslate" />
+                </views:ProjectsView.RenderTransform>
+            </views:ProjectsView>
 
             <!-- The tab strip sits in the title-bar row at the top of the content (built in HomePage.Tabs.cs) -->
             <Grid x:Name="TabStripOverlayMain" Grid.RowSpan="3" Height="40" VerticalAlignment="Top" />

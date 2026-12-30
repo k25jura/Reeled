@@ -236,7 +236,7 @@ public sealed partial class ClipEditorWindow
             HorizontalContentAlignment = HorizontalAlignment.Stretch, VerticalContentAlignment = VerticalAlignment.Center,
             ItemTemplate = settingsChoiceItemTemplate };
         choice.ItemsSource = items;
-        choice.SelectionChanged += (_, _) => ToolTipService.SetToolTip(choice, choice.SelectedItem?.ToString());
+        choice.SelectionChanged += (_, _) => Helpers.Tip.Set(choice, choice.SelectedItem?.ToString());
         if (items.Length > 0) choice.SelectedIndex = 0;
         return choice;
     }
@@ -510,7 +510,7 @@ public sealed partial class ClipEditorWindow
         {
             status.Text = message;
             status.Visibility = string.IsNullOrEmpty(message) ? Visibility.Collapsed : Visibility.Visible;
-            ToolTipService.SetToolTip(status, message);
+            Helpers.Tip.Set(status, message);
         }
     }
 }

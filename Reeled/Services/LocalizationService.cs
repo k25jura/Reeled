@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.Linq;
 using System.Text.Json;
 
 namespace Reeled.Services;
@@ -25,6 +26,10 @@ public class LocalizationService : ILocalizationService
     public LocalizationService()
     {
         LoadJsonDictionaries();
+        AvailableLanguages = _loadedDictionaries
+            .Select(l => new LanguageInfo(l.Key, l.Value.GetValueOrDefault("__language_native_name", l.Key)))
+            .OrderBy(l => l.Code != "en").ThenBy(l => l.NativeName, StringComparer.InvariantCultureIgnoreCase)
+            .ToList();
         ApplyLanguage("System");
     }
 
@@ -37,13 +42,8 @@ public class LocalizationService : ILocalizationService
         LanguageChanged?.Invoke(this, EventArgs.Empty);
     }
 
-    public IReadOnlyList<string> GetAvailableLanguages()
-    {
-        var list = new List<string>(_loadedDictionaries.Keys);
-        if (!list.Contains("en", StringComparer.OrdinalIgnoreCase)) list.Add("en");
-        if (!list.Contains("uk", StringComparer.OrdinalIgnoreCase)) list.Add("uk");
-        return list;
-    }
+    /// <summary>One entry per file in Localization, named in its own language. English comes first.</summary>
+    public IReadOnlyList<LanguageInfo> AvailableLanguages { get; private set; } = [];
 
     private void LoadJsonDictionaries()
     {
@@ -100,24 +100,13 @@ public class LocalizationService : ILocalizationService
     {
         _currentLanguage = string.IsNullOrWhiteSpace(languageCode) ? "System" : languageCode;
 
-        if (string.Equals(_currentLanguage, "System", StringComparison.OrdinalIgnoreCase))
-        {
-            _effectiveLanguage = DetectSystemLanguage();
-        }
-        else if (string.Equals(_currentLanguage, "uk", StringComparison.OrdinalIgnoreCase))
-        {
-            _effectiveLanguage = "uk";
-        }
-        else
-        {
-            _effectiveLanguage = "en";
-        }
+        // A language whose file is gone counts as the system's
+        _effectiveLanguage = AvailableLanguages.FirstOrDefault(l => string.Equals(l.Code, _currentLanguage, StringComparison.OrdinalIgnoreCase))?.Code
+            ?? DetectSystemLanguage();
 
         try
         {
-            _currentCulture = _effectiveLanguage == "uk" 
-                ? new CultureInfo("uk-UA") 
-                : new CultureInfo("en-US");
+            _currentCulture = new CultureInfo(About("__culture", "en-US"));
         }
         catch
         {
@@ -134,42 +123,26 @@ public class LocalizationService : ILocalizationService
         catch { }
     }
 
-    public static string DetectSystemLanguage()
+    /// <summary>The first language in the user's Windows list that Reeled has, otherwise English.</summary>
+    private string DetectSystemLanguage()
     {
-        try
-        {
-            var userLanguages = Windows.System.UserProfile.GlobalizationPreferences.Languages;
-            if (userLanguages != null && userLanguages.Count > 0)
-            {
-                foreach (var lang in userLanguages)
-                {
-                    if (lang.StartsWith("uk", StringComparison.OrdinalIgnoreCase))
-                        return "uk";
-                    if (lang.StartsWith("en", StringComparison.OrdinalIgnoreCase))
-                        return "en";
-                }
-            }
-        }
-        catch { }
+        var wanted = new List<string>();
+        try { wanted.AddRange(Windows.System.UserProfile.GlobalizationPreferences.Languages); } catch { }
+        if (wanted.Count == 0) wanted.AddRange([CultureInfo.CurrentUICulture.Name, CultureInfo.InstalledUICulture.Name]);
 
-        try
+        foreach (var tag in wanted)
         {
-            var uiCulture = CultureInfo.CurrentUICulture;
-            if (uiCulture.TwoLetterISOLanguageName.Equals("uk", StringComparison.OrdinalIgnoreCase))
-                return "uk";
+            string code = tag.Split('-')[0];
+            if (AvailableLanguages.FirstOrDefault(l => string.Equals(l.Code, code, StringComparison.OrdinalIgnoreCase)) is { } found) return found.Code;
         }
-        catch { }
-
-        try
-        {
-            var installedCulture = CultureInfo.InstalledUICulture;
-            if (installedCulture.TwoLetterISOLanguageName.Equals("uk", StringComparison.OrdinalIgnoreCase))
-                return "uk";
-        }
-        catch { }
-
         return "en";
     }
+
+    /// <summary>A "__" entry of the current language's file: facts about the language itself, never taken from English.</summary>
+    private string About(string key, string fallback) =>
+        _loadedDictionaries.TryGetValue(_effectiveLanguage, out var dict) && dict.TryGetValue(key, out var value) && value.Length > 0 ? value : fallback;
+
+    public string DateTimeFormat => About("__date_time_format", "yyyy-MM-dd HH:mm");
 
     public string GetString(string key)
     {
@@ -188,37 +161,29 @@ public class LocalizationService : ILocalizationService
         }
 
         // 3. In-memory safety net
-        var fallbackDict = _effectiveLanguage == "uk" ? UkrainianFallback : EnglishFallback;
-        if (fallbackDict.TryGetValue(key, out var fbVal))
-            return fbVal;
-
         if (EnglishFallback.TryGetValue(key, out var enFbVal))
             return enFbVal;
 
         return key;
     }
 
-    public string FormatPlural(string keyPrefix, int count)
-    {
-        if (_effectiveLanguage == "uk")
-        {
-            int mod10 = count % 10;
-            int mod100 = count % 100;
+    public string FormatPlural(string keyPrefix, int count) =>
+        GetString($"{keyPrefix}_{PluralForm(About("__plural_rule", "one-many"), count)}");
 
-            if (mod10 == 1 && mod100 != 11)
-            {
-                return GetString($"{keyPrefix}_One");
-            }
-            if (mod10 >= 2 && mod10 <= 4 && (mod100 < 10 || mod100 >= 20))
-            {
-                return GetString($"{keyPrefix}_Few");
-            }
-            return GetString($"{keyPrefix}_Many");
-        }
-        else
+    /// <summary>
+    /// Which form a number takes. Polish and Ukrainian agree on 2 to 4 but not on numbers ending in 1:
+    /// 21 is "21 klipów" in Polish and "21 кліп" in Ukrainian.
+    /// </summary>
+    internal static string PluralForm(string rule, int count)
+    {
+        int mod10 = count % 10, mod100 = count % 100;
+        bool few = mod10 is >= 2 and <= 4 && mod100 is (< 12 or > 14);
+        return rule switch
         {
-            return count == 1 ? GetString($"{keyPrefix}_One") : GetString($"{keyPrefix}_Many");
-        }
+            "east-slavic" => mod10 == 1 && mod100 != 11 ? "One" : few ? "Few" : "Many",
+            "polish" => count == 1 ? "One" : few ? "Few" : "Many",
+            _ => count == 1 ? "One" : "Many"
+        };
     }
 
     private static readonly Dictionary<string, string> EnglishFallback = new(StringComparer.OrdinalIgnoreCase)
@@ -240,28 +205,5 @@ public class LocalizationService : ILocalizationService
         ["Updates_StatusAvailable"] = "Update available",
         ["Updates_StatusReady"] = "Ready to install",
         ["Common_Cancel"] = "Cancel"
-    };
-
-    private static readonly Dictionary<string, string> UkrainianFallback = new(StringComparer.OrdinalIgnoreCase)
-    {
-        ["App_Title"] = "Reeled",
-        ["Nav_Home"] = "Головна",
-        ["Nav_Favorites"] = "Вибране",
-        ["Nav_SavedMoments"] = "Збережені моменти",
-        ["Nav_Folders"] = "Папки",
-        ["Nav_AddFolder"] = "Додати",
-        ["Nav_Settings"] = "Налаштування",
-        ["Date_Today"] = "Сьогодні",
-        ["Date_Yesterday"] = "Вчора",
-        ["Plural_Clip_One"] = "кліп",
-        ["Plural_Clip_Few"] = "кліпи",
-        ["Plural_Clip_Many"] = "кліпів",
-        ["Plural_Moment_One"] = "момент",
-        ["Plural_Moment_Few"] = "моменти",
-        ["Plural_Moment_Many"] = "моментів",
-        ["Updates_StatusTitle"] = "Reeled оновлено до останньої версії",
-        ["Updates_StatusAvailable"] = "Доступне оновлення",
-        ["Updates_StatusReady"] = "Готово до встановлення",
-        ["Common_Cancel"] = "Скасувати"
     };
 }

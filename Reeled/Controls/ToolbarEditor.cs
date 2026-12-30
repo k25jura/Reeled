@@ -413,7 +413,7 @@ public sealed class ToolbarEditor : StackPanel
             Background = new SolidColorBrush(Colors.Transparent)
         };
         Helpers.ThemeBrushes.Bind(pill, Border.BackgroundProperty, "SubtleFillColorSecondaryBrush");
-        ToolTipService.SetToolTip(pill, label);
+        Helpers.Tip.Set(pill, label);
 
         pill.DragStarting += (s, e) =>
         {
@@ -672,7 +672,7 @@ public sealed class ToolbarEditor : StackPanel
         }
 
         visual.CanDrag = true;
-        ToolTipService.SetToolTip(visual, label);
+        Helpers.Tip.Set(visual, label);
         visual.DragStarting += (s, e) =>
         {
             ToolbarDragBus.Begin(id, sourceZone: zoneIndex, isTemplateToken: false);
@@ -718,7 +718,7 @@ public sealed class ToolbarEditor : StackPanel
             };
             Helpers.ThemeBrushes.Bind(chip, Border.BackgroundProperty, "ControlFillColorDefaultBrush");
             Helpers.ThemeBrushes.Bind(chip, Border.BorderBrushProperty, "ControlStrokeColorDefaultBrush");
-            ToolTipService.SetToolTip(chip, label);
+            Helpers.Tip.Set(chip, label);
 
             chip.DragStarting += (s, e) =>
             {

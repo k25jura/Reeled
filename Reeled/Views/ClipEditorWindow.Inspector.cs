@@ -301,12 +301,21 @@ public sealed partial class ClipEditorWindow
         actions.Children.Add(button);
     }
 
+    /// <summary>Shown while nothing is selected. A whole sentence, so it wraps instead of being cut off.</summary>
+    private TextBlock SelectItemHint()
+    {
+        var hint = Label(L("SelectTimelineItem"));
+        hint.TextWrapping = TextWrapping.Wrap;
+        hint.TextTrimming = TextTrimming.None;
+        return hint;
+    }
+
     private void BuildPropertiesPanel()
     {
         if (SelectedElement() is { } item) { BuildElementProperties(item); return; }
         if (document.Selected is not { } segment)
         {
-            ProjectContent.Children.Add(Label(L("SelectTimelineItem")));
+            ProjectContent.Children.Add(SelectItemHint());
             return;
         }
         int selection = document.Selection;
@@ -665,7 +674,7 @@ public sealed partial class ClipEditorWindow
         bool audio = item?.Kind == ElementKind.Audio || track.HasValue;
         if (Current() is not { } stack)
         {
-            ProjectContent.Children.Add(Label(L("SelectTimelineItem")));
+            ProjectContent.Children.Add(SelectItemHint());
             return;
         }
         var add = EditorDropDown(L("AddEffect"));

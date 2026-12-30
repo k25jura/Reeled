@@ -80,7 +80,7 @@ public sealed partial class ClipEditorWindow
     private static void Describe(FrameworkElement element, string text)
     {
         AutomationProperties.SetName(element, text);
-        ToolTipService.SetToolTip(element, text);
+        Helpers.Tip.Set(element, text);
     }
 
     private Button ActionButton(string name, Action action)
@@ -628,7 +628,7 @@ public sealed partial class ClipEditorWindow
                 Background = BookmarkBrush(moment.Bookmark), CornerRadius = new CornerRadius(2),
                 Width = Math.Max(5, Math.Min(end, right) - Math.Max(x, left)), Height = 9
             };
-            ToolTipService.SetToolTip(mark, moment.Bookmark.DisplayLabel + " · " + TimeLabel(moment.Start));
+            Helpers.Tip.Set(mark, moment.Bookmark.DisplayLabel + " · " + TimeLabel(moment.Start));
             mark.Tapped += (_, e) => e.Handled = true;
             if (moment.End > moment.Start)
             {

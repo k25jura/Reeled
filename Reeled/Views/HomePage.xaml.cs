@@ -32,6 +32,8 @@ public sealed partial class HomePage : Page
         WireTabs();
         WireFileOps();
         WireMarquee();
+        WireKeyboardAccess();
+        WireProjects();
 
         Helpers.CursorHelper.SetElementCursor(SidebarResizeHandle, Microsoft.UI.Input.InputSystemCursor.Create(Microsoft.UI.Input.InputSystemCursorShape.SizeWestEast));
 
@@ -160,12 +162,10 @@ public sealed partial class HomePage : Page
                 ScrollClipsToTop();
                 PlayContentEnter();
             }
-            else if (e.PropertyName == nameof(HomeViewModel.ViewDensity))
+            else if (e.PropertyName == nameof(HomeViewModel.CardWidth))
             {
                 UpdateViewOptionsMenuUI();
-                _lastCalculatedWidth = -1;
-                _lastColumnCount = -1;
-                UpdateGridResponsiveLayout();
+                ResizeCardsAnimated();
             }
             else if (e.PropertyName == nameof(HomeViewModel.DateGrouping))
             {
@@ -369,6 +369,7 @@ public sealed partial class HomePage : Page
         if (ClipsHost == null || ClipsHostTranslate == null) return;
 
         _viewSwitchStoryboard?.Stop();
+        PlayProjectsTransition();
         if (IsReduceMotionEnabled())
         {
             ClipsHost.Opacity = 1.0;
@@ -412,6 +413,7 @@ public sealed partial class HomePage : Page
 
     public void OnReturnedFromViewer()
     {
+        RestoreKeyboardFocus();
         _activeGroupWrapGrids.RemoveWhere(wg => wg.XamlRoot == null);
         FindAndRegisterGroupWrapGrids(ClipsGridView);
 
@@ -439,21 +441,22 @@ public sealed partial class HomePage : Page
             if (SavedMomentsNavText != null) SavedMomentsNavText.Text = loc["Nav_SavedMoments"];
             if (SharedNavText != null) SharedNavText.Text = loc["Nav_Shared"];
             EditorNavText.Text = loc["Nav_ClipEditor"];
-            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(EditorNavButton, loc["Nav_ClipEditor"]);
+            LocalizeProjects(loc);
             if (FoldersHeaderNavText != null) FoldersHeaderNavText.Text = loc["Nav_Folders"];
             if (FoldersAddNavText != null) FoldersAddNavText.Text = loc["Nav_AddFolder"];
             if (SettingsNavText != null) SettingsNavText.Text = loc["Nav_Settings"];
 
             // Tooltips
-            if (CollapseSidebarButton != null) ToolTipService.SetToolTip(CollapseSidebarButton, loc["Tooltip_CollapseSidebar"]);
-            if (ShowSidebarButton != null) ToolTipService.SetToolTip(ShowSidebarButton, loc["Tooltip_ShowSidebar"]);
-            if (AddWatchFolderButton != null) ToolTipService.SetToolTip(AddWatchFolderButton, loc["Tooltip_AddWatchFolder"]);
-            if (OpenFileHeaderButton != null) ToolTipService.SetToolTip(OpenFileHeaderButton, loc["Tooltip_OpenFile"] + " (Ctrl+O)");
+            if (SearchToggleButton != null && !_isSearchOpen) Helpers.Tip.Set(SearchToggleButton, loc["Search_Placeholder"]);
+            if (CollapseSidebarButton != null) Helpers.Tip.Set(CollapseSidebarButton, loc["Tooltip_CollapseSidebar"]);
+            if (ShowSidebarButton != null) Helpers.Tip.Set(ShowSidebarButton, loc["Tooltip_ShowSidebar"]);
+            if (AddWatchFolderButton != null) Helpers.Tip.Set(AddWatchFolderButton, loc["Tooltip_AddWatchFolder"]);
+            if (OpenFileHeaderButton != null) Helpers.Tip.Set(OpenFileHeaderButton, loc["Tooltip_OpenFile"] + " (Ctrl+O)");
             BuildHorizontalNav();
             RefreshTabsLocalization();
-            if (RefreshClipsButton != null) ToolTipService.SetToolTip(RefreshClipsButton, loc["Tooltip_RefreshClips"]);
-            if (FeedbackButton != null) ToolTipService.SetToolTip(FeedbackButton, loc["Feedback_Tooltip"]);
-            if (ExplorerHyperlinkButton != null) ToolTipService.SetToolTip(ExplorerHyperlinkButton, loc["Tooltip_OpenInExplorer"]);
+            if (RefreshClipsButton != null) Helpers.Tip.Set(RefreshClipsButton, loc["Tooltip_RefreshClips"]);
+            if (FeedbackButton != null) Helpers.Tip.Set(FeedbackButton, loc["Feedback_Tooltip"]);
+            if (ExplorerHyperlinkButton != null) Helpers.Tip.Set(ExplorerHyperlinkButton, loc["Tooltip_OpenInExplorer"]);
 
             // Search Box Placeholder
             if (ClipsSearchBox != null)
@@ -468,21 +471,14 @@ public sealed partial class HomePage : Page
             }
 
             // Sort Menu Items
-            if (SortNewestItem != null) SortNewestItem.Text = loc["Sort_NewestDate"];
-            if (SortOldestItem != null) SortOldestItem.Text = loc["Sort_OldestDate"];
-            if (SortNameAZItem != null) SortNameAZItem.Text = loc["Sort_TitleAZ"];
-            if (SortNameZAItem != null) SortNameZAItem.Text = loc["Sort_TitleZA"];
-            if (SortDurationItem != null) SortDurationItem.Text = loc["Sort_Duration"];
-            if (SortDurationShortestItem != null) SortDurationShortestItem.Text = loc["Sort_DurationShortest"];
-            if (SortFileSizeItem != null) SortFileSizeItem.Text = loc["Sort_FileSize"];
-            if (SortFileSizeSmallestItem != null) SortFileSizeSmallestItem.Text = loc["Sort_FileSizeSmallest"];
+            if (SortDateItem != null) SortDateItem.Text = loc["List_Date"];
+            if (SortNameItem != null) SortNameItem.Text = loc["List_Name"];
+            if (SortDurationItem != null) SortDurationItem.Text = loc["List_Length"];
+            if (SortSizeItem != null) SortSizeItem.Text = loc["List_Size"];
 
             // View Options Menu Items
             if (ViewOptionsText != null) ViewOptionsText.Text = loc["View_Options"];
-            if (ViewDensityHeader != null) ViewDensityHeader.Text = loc["View_Density"];
-            if (ViewDensityComfortableItem != null) ViewDensityComfortableItem.Text = loc["View_Density_Comfortable"];
-            if (ViewDensityCompactItem != null) ViewDensityCompactItem.Text = loc["View_Density_Compact"];
-            if (ViewDensityLargeItem != null) ViewDensityLargeItem.Text = loc["View_Density_Large"];
+            if (CardSizeItem != null) CardSizeItem.Text = loc["View_Density"];
 
             if (ViewGroupingHeader != null) ViewGroupingHeader.Text = loc["View_Grouping"];
             if (ViewGroupingNoneItem != null) ViewGroupingNoneItem.Text = loc["View_Grouping_None"];
@@ -567,7 +563,7 @@ public sealed partial class HomePage : Page
         UpdateNavButtonState(HomeNavButton, HomeSelectedBg, HomeNavIcon, HomeNavText, ViewModel.IsHomeSelected, animate);
         UpdateNavButtonState(FavoritesNavButton, FavoritesSelectedBg, FavoritesNavIcon, FavoritesNavText, ViewModel.IsFavoritesSelected, animate);
         UpdateNavButtonState(SavedMomentsNavButton, SavedMomentsSelectedBg, SavedMomentsNavIcon, SavedMomentsNavText, ViewModel.IsSavedMomentsSelected, animate);
-        UpdateNavButtonState(EditorNavButton, null, EditorNavIcon, EditorNavText, isSelected: false, animate: false);
+        UpdateNavButtonState(EditorNavButton, EditorSelectedBg, EditorNavIcon, EditorNavText, ViewModel.IsProjectsSelected, animate);
         UpdateNavButtonState(SharedNavButton, SharedSelectedBg, SharedNavIcon, SharedNavText, ViewModel.IsSharedSelected, animate);
     }
 
@@ -640,7 +636,7 @@ public sealed partial class HomePage : Page
             return;
 
         ActiveSectionKind newSection = ActiveSectionKind.None;
-        if (ViewModel.IsHomeSelected || ViewModel.IsFavoritesSelected || ViewModel.IsSavedMomentsSelected || ViewModel.IsSharedSelected)
+        if (ViewModel.IsHomeSelected || ViewModel.IsFavoritesSelected || ViewModel.IsSavedMomentsSelected || ViewModel.IsSharedSelected || ViewModel.IsProjectsSelected)
         {
             newSection = ActiveSectionKind.TopNav;
         }
@@ -678,9 +674,17 @@ public sealed partial class HomePage : Page
             else
                 AnimateIndicatorTo(targetY, animate);
         }
+        else if (ViewModel.IsProjectsSelected)
+        {
+            double targetY = GetTargetIndicatorY(EditorNavButton, 171);
+            if (isCrossSection && animate)
+                AnimateCrossSectionTransition(targetY);
+            else
+                AnimateIndicatorTo(targetY, animate);
+        }
         else if (ViewModel.IsSharedSelected)
         {
-            double targetY = GetTargetIndicatorY(SharedNavButton, 171);
+            double targetY = GetTargetIndicatorY(SharedNavButton, 212);
             if (isCrossSection && animate)
                 AnimateCrossSectionTransition(targetY);
             else
@@ -1429,7 +1433,7 @@ public sealed partial class HomePage : Page
 
         ClipsSearchBox.IsHitTestVisible = open;
         ClipsSearchBox.IsTabStop = open;
-        ToolTipService.SetToolTip(SearchToggleButton, open ? null : App.GetService<Services.ILocalizationService>()["Search_Placeholder"]);
+        Helpers.Tip.Set(SearchToggleButton, open ? null : App.GetService<Services.ILocalizationService>()["Search_Placeholder"]);
 
         if (!animate || IsReduceMotionEnabled())
         {
@@ -1656,25 +1660,28 @@ public sealed partial class HomePage : Page
 
         if (CurrentSortText != null) CurrentSortText.Text = label;
         if (CurrentSortIcon != null) CurrentSortIcon.Glyph = glyph;
-        if (SortOptionsButton != null) ToolTipService.SetToolTip(SortOptionsButton, label);
+        if (SortOptionsButton != null) Helpers.Tip.Set(SortOptionsButton, label);
 
+        // The active row says which way round it is, and that choosing it again turns it over
         int active = ViewModel.SortIndex;
-        if (SortNewestItem != null) SortNewestItem.IsChecked = active == 0;
-        if (SortOldestItem != null) SortOldestItem.IsChecked = active == 1;
-        if (SortNameAZItem != null) SortNameAZItem.IsChecked = active == 2;
-        if (SortNameZAItem != null) SortNameZAItem.IsChecked = active == 3;
-        if (SortDurationItem != null) SortDurationItem.IsChecked = active == 4;
-        if (SortFileSizeItem != null) SortFileSizeItem.IsChecked = active == 5;
-        if (SortDurationShortestItem != null) SortDurationShortestItem.IsChecked = active == 6;
-        if (SortFileSizeSmallestItem != null) SortFileSizeSmallestItem.IsChecked = active == 7;
+        void Mark(RadioMenuFlyoutItem? item, bool isActive, string directionKey)
+        {
+            if (item == null) return;
+            string direction = isActive ? loc?[directionKey] ?? "" : "";
+            item.IsChecked = isActive;
+            item.KeyboardAcceleratorTextOverride = direction;
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(item, isActive ? $"{item.Text}, {direction}" : item.Text);
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetHelpText(item, isActive ? loc?["Sort_ReverseHint"] ?? "" : "");
+        }
+        Mark(SortDateItem, active is 0 or 1, active == 1 ? "Sort_Dir_Oldest" : "Sort_Dir_Newest");
+        Mark(SortNameItem, active is 2 or 3, active == 3 ? "Sort_Dir_ZA" : "Sort_Dir_AZ");
+        Mark(SortDurationItem, active is 4 or 6, active == 6 ? "Sort_Dir_Shortest" : "Sort_Dir_Longest");
+        Mark(SortSizeItem, active is 5 or 7, active == 7 ? "Sort_Dir_Smallest" : "Sort_Dir_Largest");
     }
 
     private void OnSortMenuItemClick(object sender, RoutedEventArgs e)
     {
-        if (sender is MenuFlyoutItem item && item.Tag is string tagStr && int.TryParse(tagStr, out int sortIndex))
-        {
-            ChangeSortAnimated(sortIndex);
-        }
+        if (sender is MenuFlyoutItem { Tag: string column }) ChangeSortAnimated(NextSort(column));
     }
 
     private void OnFlyoutOpening(object? sender, object e)
@@ -1755,12 +1762,12 @@ public sealed partial class HomePage : Page
 
     private void UpdateViewOptionsMenuUI()
     {
-        if (ViewDensityComfortableItem != null)
-            ViewDensityComfortableItem.IsChecked = ViewModel.ViewDensity == ViewDensityMode.Comfortable;
-        if (ViewDensityCompactItem != null)
-            ViewDensityCompactItem.IsChecked = ViewModel.ViewDensity == ViewDensityMode.Compact;
-        if (ViewDensityLargeItem != null)
-            ViewDensityLargeItem.IsChecked = ViewModel.ViewDensity == ViewDensityMode.Large;
+        if (CardSizeItem != null)
+        {
+            CardSizeItem.Minimum = AppSettings.MinCardWidth;
+            CardSizeItem.Maximum = AppSettings.MaxCardWidth;
+            CardSizeItem.Value = ViewModel.CardWidth;
+        }
 
         if (ViewGroupingNoneItem != null)
             ViewGroupingNoneItem.IsChecked = ViewModel.DateGrouping == DateGroupingMode.None;
@@ -1775,25 +1782,13 @@ public sealed partial class HomePage : Page
             ViewMetadataHoverItem.IsChecked = ViewModel.MetadataHoverOnly;
     }
 
-    private void OnViewDensityItemClick(object sender, RoutedEventArgs e)
-    {
-        if (sender is MenuFlyoutItem item && item.Tag is string tagStr && int.TryParse(tagStr, out int densityVal))
-        {
-            ViewModel.ViewDensity = (ViewDensityMode)densityVal;
-            UpdateViewOptionsMenuUI();
-            _lastCalculatedWidth = -1;
-            _lastColumnCount = -1;
-            UpdateGridResponsiveLayout();
-        }
-    }
+    private void OnCardSizeChanged(object? sender, double width) => ViewModel.CardWidth = width;
 
     private void OnViewGroupingItemClick(object sender, RoutedEventArgs e)
     {
         if (sender is MenuFlyoutItem item && item.Tag is string tagStr && int.TryParse(tagStr, out int groupingVal))
         {
-            ViewModel.DateGrouping = (DateGroupingMode)groupingVal;
-            UpdateGridItemsSource();
-            UpdateViewOptionsMenuUI();
+            ChangeGroupingAnimated((DateGroupingMode)groupingVal);
         }
     }
 
@@ -2006,12 +2001,9 @@ public sealed partial class HomePage : Page
 
     private (double targetWidth, double minWidth, double maxWidth) GetDensityBounds()
     {
-        return ViewModel.ViewDensity switch
-        {
-            ViewDensityMode.Compact => (210.0, 168.0, 260.0),
-            ViewDensityMode.Large => (360.0, 288.0, 450.0),
-            _ => (280.0, 224.0, 350.0)
-        };
+        // Cards stretch to fill the row, so the chosen width is a target with some give either way
+        double target = ViewModel.CardWidth;
+        return (target, target * 0.8, target * 1.25);
     }
 
     private int CalculateResponsiveColumns(double availableWidth, int currentColumns)
@@ -2584,8 +2576,8 @@ public sealed partial class HomePage : Page
     }
 
     /// <summary>
-    /// Library shortcuts are keyboard accelerators rather than KeyDown handlers: the card grid can't take
-    /// focus, so KeyDown never reached the page unless the search box happened to be focused.
+    /// Library shortcuts are keyboard accelerators rather than KeyDown handlers: focus is often nowhere
+    /// on the page (nothing clicked yet), where KeyDown never arrives.
     /// Accelerators fire whenever the page is in the live tree, so each one checks it actually owns input.
     /// </summary>
     private void RegisterLibraryShortcuts()
@@ -2603,18 +2595,21 @@ public sealed partial class HomePage : Page
 
         Add(Windows.System.VirtualKey.F, Windows.System.VirtualKeyModifiers.Control, () =>
         {
+            if (ViewModel.IsProjectsSelected) return false;
             SetSearchOpen(true, focus: true);
             return true;
         });
 
         Add(Windows.System.VirtualKey.O, Windows.System.VirtualKeyModifiers.Control, () =>
         {
-            OnOpenVideoFileClick(this, new RoutedEventArgs());
+            if (ViewModel.IsProjectsSelected) OnOpenProjectClick(this, new RoutedEventArgs());
+            else OnOpenVideoFileClick(this, new RoutedEventArgs());
             return true;
         });
 
         Add(Windows.System.VirtualKey.F5, Windows.System.VirtualKeyModifiers.None, () =>
         {
+            if (ViewModel.IsProjectsSelected) ProjectsPanel.Refresh();
             _ = ViewModel.RefreshClipsAsync();
             return true;
         });
@@ -2676,8 +2671,10 @@ public sealed partial class HomePage : Page
             _ => false
         };
 
-    /// <summary>The card under the pointer, falling back to the last right-clicked card.</summary>
-    private GameClip? GetShortcutTargetClip() => _hoveredClip ?? ViewModel.SelectedClip;
+    /// <summary>The card focused with the keyboard, else the one under the pointer or the last right-clicked one.</summary>
+    private GameClip? GetShortcutTargetClip() =>
+        // No clips on screen: a key must not reach the one that was last used in another section
+        ViewModel.IsProjectsSelected ? null : KeyboardClip() ?? _hoveredClip ?? ViewModel.SelectedClip;
 
     private void OnAutoscrollRendering(object? sender, object e)
     {
@@ -3150,9 +3147,14 @@ public sealed partial class HomePage : Page
     private void OnFolderRowRightTapped(object sender, RightTappedRoutedEventArgs e)
     {
         if (sender is not TreeViewItem row) return;
+        ShowFolderMenu(row, e.GetPosition(row));
+        e.Handled = true;
+    }
+
+    private void ShowFolderMenu(TreeViewItem row, Windows.Foundation.Point at)
+    {
         var node = (row.DataContext as DirectoryNode) ?? (row.Content as DirectoryNode);
         if (node == null) return;
-        e.Handled = true;
 
         var loc = App.GetService<Services.ILocalizationService>();
         var flyout = new MenuFlyout();
@@ -3213,7 +3215,7 @@ public sealed partial class HomePage : Page
             Item("FolderMenu_Remove", "\uECC9", () => _ = ViewModel.RemoveDirectoryAsync(node));
         }
 
-        flyout.ShowAt(row, e.GetPosition(row));
+        flyout.ShowAt(row, at);
     }
 
     private async void SelectFolderFromMenu(DirectoryNode node)
@@ -3342,7 +3344,7 @@ public sealed partial class HomePage : Page
         bool show = vm.IsUpdateAvailable;
 
         var loc = App.GetService<Services.ILocalizationService>();
-        ToolTipService.SetToolTip(UpdateAvailableButton, string.Format(loc["Update_Sidebar_Tooltip"], vm.UpdateAvailableVersion));
+        Helpers.Tip.Set(UpdateAvailableButton, string.Format(loc["Update_Sidebar_Tooltip"], vm.UpdateAvailableVersion));
         if (UpdateButtonIcon != null)
         {
             // Download arrow while it's on the server, restart arrow once it's ready
@@ -3688,11 +3690,6 @@ public sealed partial class HomePage : Page
         await ViewModel.AddDirectoryAsync(App.WindowHandle);
     }
 
-    private void OnOpenEditorClick(object sender, RoutedEventArgs e)
-    {
-        if (sender is FrameworkElement anchor) Helpers.EditorLauncher.ShowProjects(anchor);
-    }
-
     private async void OnOpenVideoFileClick(object sender, RoutedEventArgs e)
     {
         try
@@ -3735,6 +3732,7 @@ public sealed partial class HomePage : Page
         {
             // Ctrl/Shift+click and clicks while clips are selected pick clips; otherwise a click plays
             if (HandleSelectionClick(clip)) return;
+            _playedFromKeyboard = KeyboardClip();
             ViewModel.PlayClip(clip);
         }
     }
@@ -3761,7 +3759,7 @@ public sealed partial class HomePage : Page
     private static void SetFavoriteTooltip(Button btn, bool isFavorite)
     {
         var loc = App.GetService<Services.ILocalizationService>();
-        ToolTipService.SetToolTip(btn, loc[isFavorite ? "ContextMenu_RemoveFromFavorites" : "ContextMenu_AddToFavorites"]);
+        Helpers.Tip.Set(btn, loc[isFavorite ? "ContextMenu_RemoveFromFavorites" : "ContextMenu_AddToFavorites"]);
     }
 
     private void AnimateFavoriteClick(Button btn, bool isFavorited)
@@ -3868,149 +3866,151 @@ public sealed partial class HomePage : Page
 
     private void OnClipCardRightTapped(object sender, RightTappedRoutedEventArgs e)
     {
+        if (sender is not FrameworkElement { DataContext: GameClip clip } element) return;
+        ShowClipMenu(element, clip, e.GetPosition(element));
+        e.Handled = true;
+    }
+
+    private void ShowClipMenu(FrameworkElement element, GameClip clip, Windows.Foundation.Point at)
+    {
         if (this.ProtectedCursor != null)
         {
             this.ProtectedCursor = null;
         }
 
-        if (sender is FrameworkElement element && element.DataContext is GameClip clip)
+        var loc = App.GetService<Services.ILocalizationService>();
+        ViewModel.SelectedClip = clip;
+        AnimateCardHover(element, isHovered: true);
+
+        var flyout = new MenuFlyout();
+        if (this.XamlRoot != null)
         {
-            var loc = App.GetService<Services.ILocalizationService>();
-            ViewModel.SelectedClip = clip;
-            AnimateCardHover(element, isHovered: true);
-
-            var flyout = new MenuFlyout();
-            if (this.XamlRoot != null)
-            {
-                flyout.XamlRoot = this.XamlRoot;
-            }
-            flyout.Opening += OnFlyoutOpening;
-            flyout.Opened += OnFlyoutOpened;
-            flyout.Closed += (s, args) =>
-            {
-                AnimateCardHover(element, isHovered: false);
-            };
-
-            var targets = ContextTargets(clip);
-            if (targets.Count > 1)
-            {
-                AddMultiSelectionMenuItems(flyout, targets);
-                flyout.ShowAt(element, e.GetPosition(element));
-                e.Handled = true;
-                return;
-            }
-
-            // Section 1: Playback and selecting
-            var playItem = new MenuFlyoutItem { Text = loc?["ContextMenu_Play"] ?? "Play", Icon = new FontIcon { Glyph = "\uE768" } };
-            playItem.Click += (s, args) => ViewModel.PlayClip(clip);
-            flyout.Items.Add(playItem);
-
-            var shareItem = new MenuFlyoutItem { Text = loc?["ContextMenu_Share"] ?? "Share…", Icon = new FontIcon { Glyph = "" } };
-            var editItem = new MenuFlyoutItem { Text = loc?["Clip_Edit"], Icon = new FontIcon { Glyph = "\uE8B2" } };
-            editItem.Click += (s, args) => Helpers.EditorLauncher.Open(clip);
-            flyout.Items.Add(editItem);
-            shareItem.Click += async (s, args) => await Helpers.ShareUi.ShowAsync(clip, XamlRoot, DialogTheme,
-                editBeforeSharing: (range, destination) => Helpers.EditorLauncher.Open(clip, range: range, destination: destination));
-            flyout.Items.Add(shareItem);
-            if (clip.IsShared)
-            {
-                var sharesItem = new MenuFlyoutItem { Text = loc?["ContextMenu_SharedLinks"] ?? "Shared links…", Icon = new FontIcon { Glyph = "" } };
-                sharesItem.Click += async (s, args) => await ShowSharesAsync(clip);
-                flyout.Items.Add(sharesItem);
-            }
-
-            var selectItem = new MenuFlyoutItem
-            {
-                Text = loc?[clip.IsSelected ? "ContextMenu_Deselect" : "ContextMenu_Select"] ?? "Select",
-                Icon = new FontIcon { Glyph = "\uE73A" }
-            };
-            selectItem.Click += (s, args) => ToggleSelection(clip);
-            flyout.Items.Add(selectItem);
-
-            flyout.Items.Add(new MenuFlyoutSeparator());
-
-            // Section 2: Clip Info & Management
-            var infoItem = new MenuFlyoutItem { Text = loc?["ContextMenu_ClipInfo"] ?? "Clip Information", Icon = new FontIcon { Glyph = "\uE946" } };
-            infoItem.Click += async (s, args) => await ShowClipInfoDialogAsync(clip);
-            flyout.Items.Add(infoItem);
-
-            string favText = clip.IsFavorite 
-                ? (loc?["ContextMenu_RemoveFromFavorites"] ?? "Remove from Favorites") 
-                : (loc?["ContextMenu_AddToFavorites"] ?? "Add to Favorites");
-            var favItem = new MenuFlyoutItem
-            {
-                Text = favText,
-                Icon = new FontIcon { Glyph = clip.IsFavorite ? "\uEB51" : "\uEB52" }
-            };
-            var favBtn = (element.FindName("FavoriteButton") as Button) ?? FindVisualChildByName<Button>(element, "FavoriteButton");
-            favItem.Click += (s, args) =>
-            {
-                bool willBeFavorite = !clip.IsFavorite;
-                _ = ViewModel.ToggleFavoriteAsync(clip);
-                if (favBtn != null)
-                {
-                    AnimateFavoriteClick(favBtn, willBeFavorite);
-                }
-            };
-            flyout.Items.Add(favItem);
-
-            // Rename in App (Non-destructive)
-            var renameInAppItem = new MenuFlyoutItem 
-            { 
-                Text = loc?["ContextMenu_RenameInApp"] ?? "Rename in App", 
-                Icon = new FontIcon { Glyph = "\uE70F" },
-                KeyboardAcceleratorTextOverride = "F2"
-            };
-            renameInAppItem.Click += async (s, args) => await ShowLocalRenameDialogAsync(clip);
-            flyout.Items.Add(renameInAppItem);
-
-            // Rename File on Disk
-            var renameDiskItem = new MenuFlyoutItem 
-            { 
-                Text = loc?["ContextMenu_RenameDisk"] ?? "Rename File on Disk", 
-                Icon = new FontIcon { Glyph = "\uE8AC" } 
-            };
-            renameDiskItem.Click += async (s, args) => await ShowRenameDialogAsync(clip);
-            flyout.Items.Add(renameDiskItem);
-
-            flyout.Items.Add(CreateClipTagsMenu(clip));
-
-            flyout.Items.Add(new MenuFlyoutSeparator());
-
-            // Clipboard: the file itself goes on the clipboard, so it can be pasted into Explorer or a chat
-            var cutItem = new MenuFlyoutItem { Text = loc?["ContextMenu_Cut"] ?? "Cut", Icon = new FontIcon { Glyph = "" }, KeyboardAcceleratorTextOverride = "Ctrl+X" };
-            cutItem.Click += (s, args) => _ = CopyClipsToClipboardAsync(new[] { clip }, cut: true);
-            flyout.Items.Add(cutItem);
-            var copyFileItem = new MenuFlyoutItem { Text = loc?["ContextMenu_Copy"] ?? "Copy", Icon = new FontIcon { Glyph = "" }, KeyboardAcceleratorTextOverride = "Ctrl+C" };
-            copyFileItem.Click += (s, args) => _ = CopyClipsToClipboardAsync(new[] { clip }, cut: false);
-            flyout.Items.Add(copyFileItem);
-
-            flyout.Items.Add(new MenuFlyoutSeparator());
-
-            // Section 3: File Location & System
-            var explorerItem = new MenuFlyoutItem { Text = loc?["ContextMenu_RevealExplorer"] ?? "Reveal in File Explorer", Icon = new FontIcon { Glyph = "\uEC50" } };
-            explorerItem.Click += (s, args) => ViewModel.OpenInExplorer(clip);
-            flyout.Items.Add(explorerItem);
-
-            var copyItem = new MenuFlyoutItem { Text = loc?["ContextMenu_CopyPath"] ?? "Copy File Path", Icon = new FontIcon { Glyph = "\uE8C8" } };
-            copyItem.Click += (s, args) => ViewModel.CopyPath(clip);
-            flyout.Items.Add(copyItem);
-
-            flyout.Items.Add(new MenuFlyoutSeparator());
-
-            // Section 4: Destructive
-            var deleteItem = new MenuFlyoutItem
-            {
-                Text = loc?["ContextMenu_DeleteRecycle"] ?? "Delete to Recycle Bin",
-                Icon = new FontIcon { Glyph = "\uE74D" },
-                KeyboardAcceleratorTextOverride = "Del"
-            };
-            deleteItem.Click += async (s, args) => await ShowDeleteConfirmDialogAsync(clip);
-            flyout.Items.Add(deleteItem);
-
-            flyout.ShowAt(element, e.GetPosition(element));
-            e.Handled = true;
+            flyout.XamlRoot = this.XamlRoot;
         }
+        flyout.Opening += OnFlyoutOpening;
+        flyout.Opened += OnFlyoutOpened;
+        flyout.Closed += (s, args) =>
+        {
+            AnimateCardHover(element, isHovered: false);
+        };
+
+        var targets = ContextTargets(clip);
+        if (targets.Count > 1)
+        {
+            AddMultiSelectionMenuItems(flyout, targets);
+            flyout.ShowAt(element, at);
+            return;
+        }
+
+        // Section 1: Playback and selecting
+        var playItem = new MenuFlyoutItem { Text = loc?["ContextMenu_Play"] ?? "Play", Icon = new FontIcon { Glyph = "\uE768" } };
+        playItem.Click += (s, args) => ViewModel.PlayClip(clip);
+        flyout.Items.Add(playItem);
+
+        var shareItem = new MenuFlyoutItem { Text = loc?["ContextMenu_Share"] ?? "Share…", Icon = new FontIcon { Glyph = "" } };
+        var editItem = new MenuFlyoutItem { Text = loc?["Clip_Edit"], Icon = new FontIcon { Glyph = "\uE8B2" } };
+        editItem.Click += (s, args) => Helpers.EditorLauncher.Open(clip);
+        flyout.Items.Add(editItem);
+        shareItem.Click += async (s, args) => await Helpers.ShareUi.ShowAsync(clip, XamlRoot, DialogTheme,
+            editBeforeSharing: (range, destination) => Helpers.EditorLauncher.Open(clip, range: range, destination: destination));
+        flyout.Items.Add(shareItem);
+        if (clip.IsShared)
+        {
+            var sharesItem = new MenuFlyoutItem { Text = loc?["ContextMenu_SharedLinks"] ?? "Shared links…", Icon = new FontIcon { Glyph = "" } };
+            sharesItem.Click += async (s, args) => await ShowSharesAsync(clip);
+            flyout.Items.Add(sharesItem);
+        }
+
+        var selectItem = new MenuFlyoutItem
+        {
+            Text = loc?[clip.IsSelected ? "ContextMenu_Deselect" : "ContextMenu_Select"] ?? "Select",
+            Icon = new FontIcon { Glyph = "\uE73A" }
+        };
+        selectItem.Click += (s, args) => ToggleSelection(clip);
+        flyout.Items.Add(selectItem);
+
+        flyout.Items.Add(new MenuFlyoutSeparator());
+
+        // Section 2: Clip Info & Management
+        var infoItem = new MenuFlyoutItem { Text = loc?["ContextMenu_ClipInfo"] ?? "Clip Information", Icon = new FontIcon { Glyph = "\uE946" } };
+        infoItem.Click += async (s, args) => await ShowClipInfoDialogAsync(clip);
+        flyout.Items.Add(infoItem);
+
+        string favText = clip.IsFavorite 
+            ? (loc?["ContextMenu_RemoveFromFavorites"] ?? "Remove from Favorites") 
+            : (loc?["ContextMenu_AddToFavorites"] ?? "Add to Favorites");
+        var favItem = new MenuFlyoutItem
+        {
+            Text = favText,
+            Icon = new FontIcon { Glyph = clip.IsFavorite ? "\uEB51" : "\uEB52" }
+        };
+        var favBtn = (element.FindName("FavoriteButton") as Button) ?? FindVisualChildByName<Button>(element, "FavoriteButton");
+        favItem.Click += (s, args) =>
+        {
+            bool willBeFavorite = !clip.IsFavorite;
+            _ = ViewModel.ToggleFavoriteAsync(clip);
+            if (favBtn != null)
+            {
+                AnimateFavoriteClick(favBtn, willBeFavorite);
+            }
+        };
+        flyout.Items.Add(favItem);
+
+        // Rename in App (Non-destructive)
+        var renameInAppItem = new MenuFlyoutItem 
+        { 
+            Text = loc?["ContextMenu_RenameInApp"] ?? "Rename in App", 
+            Icon = new FontIcon { Glyph = "\uE70F" },
+            KeyboardAcceleratorTextOverride = "F2"
+        };
+        renameInAppItem.Click += async (s, args) => await ShowLocalRenameDialogAsync(clip);
+        flyout.Items.Add(renameInAppItem);
+
+        // Rename File on Disk
+        var renameDiskItem = new MenuFlyoutItem 
+        { 
+            Text = loc?["ContextMenu_RenameDisk"] ?? "Rename File on Disk", 
+            Icon = new FontIcon { Glyph = "\uE8AC" } 
+        };
+        renameDiskItem.Click += async (s, args) => await ShowRenameDialogAsync(clip);
+        flyout.Items.Add(renameDiskItem);
+
+        flyout.Items.Add(CreateClipTagsMenu(clip));
+
+        flyout.Items.Add(new MenuFlyoutSeparator());
+
+        // Clipboard: the file itself goes on the clipboard, so it can be pasted into Explorer or a chat
+        var cutItem = new MenuFlyoutItem { Text = loc?["ContextMenu_Cut"] ?? "Cut", Icon = new FontIcon { Glyph = "" }, KeyboardAcceleratorTextOverride = "Ctrl+X" };
+        cutItem.Click += (s, args) => _ = CopyClipsToClipboardAsync(new[] { clip }, cut: true);
+        flyout.Items.Add(cutItem);
+        var copyFileItem = new MenuFlyoutItem { Text = loc?["ContextMenu_Copy"] ?? "Copy", Icon = new FontIcon { Glyph = "" }, KeyboardAcceleratorTextOverride = "Ctrl+C" };
+        copyFileItem.Click += (s, args) => _ = CopyClipsToClipboardAsync(new[] { clip }, cut: false);
+        flyout.Items.Add(copyFileItem);
+
+        flyout.Items.Add(new MenuFlyoutSeparator());
+
+        // Section 3: File Location & System
+        var explorerItem = new MenuFlyoutItem { Text = loc?["ContextMenu_RevealExplorer"] ?? "Reveal in File Explorer", Icon = new FontIcon { Glyph = "\uEC50" } };
+        explorerItem.Click += (s, args) => ViewModel.OpenInExplorer(clip);
+        flyout.Items.Add(explorerItem);
+
+        var copyItem = new MenuFlyoutItem { Text = loc?["ContextMenu_CopyPath"] ?? "Copy File Path", Icon = new FontIcon { Glyph = "\uE8C8" } };
+        copyItem.Click += (s, args) => ViewModel.CopyPath(clip);
+        flyout.Items.Add(copyItem);
+
+        flyout.Items.Add(new MenuFlyoutSeparator());
+
+        // Section 4: Destructive
+        var deleteItem = new MenuFlyoutItem
+        {
+            Text = loc?["ContextMenu_DeleteRecycle"] ?? "Delete to Recycle Bin",
+            Icon = new FontIcon { Glyph = "\uE74D" },
+            KeyboardAcceleratorTextOverride = "Del"
+        };
+        deleteItem.Click += async (s, args) => await ShowDeleteConfirmDialogAsync(clip);
+        flyout.Items.Add(deleteItem);
+
+        flyout.ShowAt(element, at);
     }
 
     private Brush GetThemeResourceBrush(string resourceKey)

@@ -26,7 +26,6 @@ public sealed partial class SettingsPage
 {
     private static readonly int[] EditorPreviewDivisors = { 1, 2, 4, 8 };
     private static readonly int[] EditorAudioBitrates = { 128, 160, 192, 256, 320 };
-    private static readonly ViewDensityMode[] LibraryDensityOrder = { ViewDensityMode.Compact, ViewDensityMode.Comfortable, ViewDensityMode.Large };
     private static readonly (int Rgb, string Hex)[] SettingsSubtitleColors =
     {
         (0xFFFFFF, "#FFFFFF"), (0xFFE45C, "#FFE45C"), (0x7CF0FF, "#7CF0FF"), (0x9CFF7C, "#9CFF7C"), (0xFF9EC4, "#FF9EC4")
@@ -61,9 +60,9 @@ public sealed partial class SettingsPage
 
         SnapshotFolderTitleText.Text = loc["Playback_SnapshotFolderTitle"];
         SnapshotBrowseButton.Content = loc["Playback_SnapshotBrowse"];
-        ToolTipService.SetToolTip(SnapshotOpenButton, loc["Playback_SnapshotOpen"]);
+        Helpers.Tip.Set(SnapshotOpenButton, loc["Playback_SnapshotOpen"]);
         AutomationProperties.SetName(SnapshotOpenButton, loc["Playback_SnapshotOpen"]);
-        ToolTipService.SetToolTip(SnapshotResetButton, loc["Playback_SnapshotReset"]);
+        Helpers.Tip.Set(SnapshotResetButton, loc["Playback_SnapshotReset"]);
         AutomationProperties.SetName(SnapshotResetButton, loc["Playback_SnapshotReset"]);
 
         // Default library view
@@ -117,12 +116,6 @@ public sealed partial class SettingsPage
                 loc["View_Cards"],
                 loc["View_List"]
             };
-            LibDensityCombo.ItemsSource = new[]
-            {
-                loc["View_Density_Compact"],
-                loc["View_Density_Comfortable"],
-                loc["View_Density_Large"]
-            };
             LibGroupingCombo.ItemsSource = new[]
             {
                 loc["View_Grouping_None"],
@@ -170,8 +163,7 @@ public sealed partial class SettingsPage
             UpdateSnapshotFolderVisuals();
 
             LibViewModeCombo.SelectedIndex = settings.LibraryViewMode == LibraryViewMode.List ? 1 : 0;
-            int densityIdx = Array.IndexOf(LibraryDensityOrder, settings.ViewDensity);
-            LibDensityCombo.SelectedIndex = densityIdx < 0 ? 1 : densityIdx;
+            LibCardSizeSlider.Value = App.GetService<HomeViewModel>().CardWidth;
             LibGroupingCombo.SelectedIndex = Math.Clamp((int)settings.DateGrouping, 0, 3);
             LibHoverDetailsToggle.IsOn = settings.MetadataHoverOnly;
 
@@ -353,7 +345,7 @@ public sealed partial class SettingsPage
         SnapshotFolderPathText.Text = isDefault
             ? string.Format(ViewModel.Loc["Playback_SnapshotDefaultFormat"], path)
             : path;
-        ToolTipService.SetToolTip(SnapshotFolderPathText, path);
+        Helpers.Tip.Set(SnapshotFolderPathText, path);
         SnapshotResetButton.IsEnabled = !isDefault;
         SnapshotResetButton.Opacity = isDefault ? 0.35 : 1.0;
     }
@@ -405,13 +397,6 @@ public sealed partial class SettingsPage
             settings.LibraryViewMode = LibViewModeCombo.SelectedIndex == 1 ? LibraryViewMode.List : LibraryViewMode.Grid;
             _ = Storage.SaveSettingsAsync(settings);
         }
-        else if (ReferenceEquals(sender, LibDensityCombo) && LibDensityCombo.SelectedIndex >= 0)
-        {
-            var density = LibraryDensityOrder[Math.Clamp(LibDensityCombo.SelectedIndex, 0, LibraryDensityOrder.Length - 1)];
-            settings.ViewDensity = density;
-            home.ViewDensity = density;
-            _ = Storage.SaveSettingsAsync(settings);
-        }
         else if (ReferenceEquals(sender, LibGroupingCombo) && LibGroupingCombo.SelectedIndex >= 0)
         {
             var grouping = (DateGroupingMode)Math.Clamp(LibGroupingCombo.SelectedIndex, 0, 3);
@@ -419,6 +404,12 @@ public sealed partial class SettingsPage
             home.DateGrouping = grouping;
             _ = Storage.SaveSettingsAsync(settings);
         }
+    }
+
+    private void OnLibraryCardSizeChanged(object sender, Microsoft.UI.Xaml.Controls.Primitives.RangeBaseValueChangedEventArgs e)
+    {
+        if (_syncingExtras || _isInitializing) return;
+        App.GetService<HomeViewModel>().CardWidth = e.NewValue; // saves it too
     }
 
     private void OnLibraryHoverDetailsToggled(object sender, RoutedEventArgs e)
@@ -476,6 +467,7 @@ public sealed partial class SettingsPage
         var settings = Storage.CurrentSettings;
         if (settings.RecentEditorProjects.Count == 0) return;
         settings.RecentEditorProjects.Clear();
+        Services.Editing.EditorProjects.NotifyChanged();
         await Storage.SaveSettingsAsync(settings);
         UpdateEditorRecentStats(ViewModel.Loc);
         ShowToast(ViewModel.Loc["Settings_EditorRecentCleared"], SettingsViewModel.StatusGlyphs.Cleared, false);

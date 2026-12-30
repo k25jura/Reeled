@@ -335,12 +335,9 @@ public partial class SettingsViewModel : ObservableObject
             "Light" => 2,
             _ => 0
         };
-        SelectedLanguageIndex = _storageService.CurrentSettings.Language switch
-        {
-            "en" => 1,
-            "uk" => 2,
-            _ => 0
-        };
+        // 0 is the system's language; -1 (a language whose file is gone) becomes that too
+        SelectedLanguageIndex = 1 + _localizationService.AvailableLanguages.ToList()
+            .FindIndex(l => string.Equals(l.Code, _storageService.CurrentSettings.Language, StringComparison.OrdinalIgnoreCase));
         AutoCheckUpdates = _storageService.CurrentSettings.AutoCheckUpdates;
         AutoDownloadUpdates = _storageService.CurrentSettings.AutoDownloadUpdates;
         ReduceMotion = _storageService.CurrentSettings.ReduceMotion;
@@ -375,12 +372,7 @@ public partial class SettingsViewModel : ObservableObject
     public void SetLanguage(int index)
     {
         SelectedLanguageIndex = index;
-        string langCode = index switch
-        {
-            1 => "en",
-            2 => "uk",
-            _ => "System"
-        };
+        string langCode = index > 0 ? _localizationService.AvailableLanguages[index - 1].Code : "System";
         var settings = _storageService.CurrentSettings;
         settings.Language = langCode;
         _ = _storageService.SaveSettingsAsync(settings);
@@ -779,7 +771,7 @@ public partial class SettingsViewModel : ObservableObject
         {
             OsVersionFormatted = "Windows (x64)";
             ArchitectureFormatted = "X64";
-            RuntimeFormatted = ".NET 8.0";
+            RuntimeFormatted = ".NET 10.0";
             MemoryUsageFormatted = "Normal";
             LibraryStatsFormatted = $"{WatchFolders.Count} folders, {_homeViewModel.AllClips.Count} clips";
         }
@@ -1054,19 +1046,40 @@ public partial class SettingsViewModel : ObservableObject
         }
     }
 
-    [RelayCommand]
+    // Set while a check has to say how it went: the user asked, or asked again during a background check
+    private bool _announceUpdateCheck;
+
+    // The button stays enabled during a check, so it keeps the keyboard focus; extra clicks join the running one
+    [RelayCommand(AllowConcurrentExecutions = true)]
     public Task CheckForUpdatesAsync() => CheckForUpdatesCoreAsync(silent: false);
 
     private async Task CheckForUpdatesCoreAsync(bool silent)
     {
-        if (IsCheckingForUpdates || IsDownloadingUpdate || IsPreparingUpdate || _isApplyingUpdate) return;
+        if (IsCheckingForUpdates)
+        {
+            if (!silent) _announceUpdateCheck = true;
+            return;
+        }
+        if (IsDownloadingUpdate || IsPreparingUpdate || _isApplyingUpdate)
+        {
+            if (!silent)
+            {
+                MarkStatus(StatusGlyphs.UpdateAvailable);
+                UpdatesStatusMessage = UpdateStatusFormatted;
+            }
+            return;
+        }
 
+        _announceUpdateCheck = !silent;
         IsCheckingForUpdates = true;
         RefreshUpdateStatusText();
 
         try
         {
+            // An answer that comes back at once still shows the ring long enough to be seen
+            var shown = silent ? Task.CompletedTask : Task.Delay(700);
             var info = await _updateService.CheckForUpdatesAsync();
+            await shown;
 
             if (info.IsUpdateAvailable)
             {
@@ -1086,7 +1099,7 @@ public partial class SettingsViewModel : ObservableObject
                 }
                 IsUpdateAvailable = true;
 
-                if (!silent)
+                if (_announceUpdateCheck)
                 {
                     MarkStatus(StatusGlyphs.UpdateAvailable);
                     UpdatesStatusMessage = string.Format(_localizationService["Updates_StatusAvailableFormat"], tag);
@@ -1104,13 +1117,28 @@ public partial class SettingsViewModel : ObservableObject
             }
             else if (!string.IsNullOrEmpty(info.ErrorMessage))
             {
-                if (!silent)
+                if (_announceUpdateCheck)
                 {
                     MarkStatus(StatusGlyphs.Error, error: true);
                     UpdatesStatusMessage = string.Format(_localizationService["Updates_ErrorCheck"], info.ErrorMessage);
                 }
             }
-            else if (!silent && !IsUpdateAvailable)
+            else if (IsUpdateAvailable && !IsUpdateReadyToInstall)
+            {
+                // The release offered earlier was withdrawn
+                IsUpdateAvailable = false;
+                if (_announceUpdateCheck)
+                {
+                    MarkStatus(StatusGlyphs.UpToDate);
+                    UpdatesStatusMessage = string.Format(_localizationService["Updates_NoUpdates"], info.CurrentVersion);
+                }
+            }
+            else if (_announceUpdateCheck && IsUpdateReadyToInstall)
+            {
+                MarkStatus(StatusGlyphs.UpdateAvailable);
+                UpdatesStatusMessage = string.Format(_localizationService["Updates_StatusReadyFormat"], UpdateAvailableVersion);
+            }
+            else if (_announceUpdateCheck)
             {
                 MarkStatus(StatusGlyphs.UpToDate);
                 UpdatesStatusMessage = string.Format(_localizationService["Updates_NoUpdates"], info.CurrentVersion);
@@ -1126,7 +1154,7 @@ public partial class SettingsViewModel : ObservableObject
         }
         catch (Exception ex)
         {
-            if (!silent)
+            if (_announceUpdateCheck)
             {
                 MarkStatus(StatusGlyphs.Error, error: true);
                 UpdatesStatusMessage = string.Format(_localizationService["Updates_ErrorCheck"], ex.Message);
@@ -1463,24 +1491,13 @@ public partial class SettingsViewModel : ObservableObject
                 }
             }
 
-            if (totalMoments == 0)
-            {
-                MomentsStatsFormatted = _localizationService.EffectiveLanguage == "uk" 
-                    ? "0 збережених моментів" 
-                    : "0 moments saved";
-            }
-            else
-            {
-                string mPlural = _localizationService.FormatPlural("Plural_Moment", totalMoments);
-                string cPlural = _localizationService.FormatPlural("Plural_Clip", clipsWithMoments);
-                MomentsStatsFormatted = _localizationService.EffectiveLanguage == "uk"
-                    ? $"{totalMoments} {mPlural} у {clipsWithMoments} {cPlural}"
-                    : $"{totalMoments} {mPlural} across {clipsWithMoments} {cPlural}";
-            }
+            string moments = $"{totalMoments} {_localizationService.FormatPlural("Plural_Moment", totalMoments)}";
+            string clips = $"{clipsWithMoments} {_localizationService.FormatPlural("Plural_Clip", clipsWithMoments)}";
+            MomentsStatsFormatted = totalMoments == 0 ? moments : string.Format(_localizationService["Storage_MomentsStats"], moments, clips);
         }
         catch
         {
-            MomentsStatsFormatted = "0 moments saved";
+            MomentsStatsFormatted = string.Empty;
         }
     }
 
@@ -1580,7 +1597,7 @@ public partial class SettingsViewModel : ObservableObject
         settings.ReopenTabs = true;
         settings.EnableBackdropBlur = true;
         settings.BackdropBlurLevel = 1;
-        settings.ViewDensity = ViewDensityMode.Comfortable;
+        settings.CardWidth = AppSettings.DefaultCardWidth;
         settings.DateGrouping = DateGroupingMode.None;
         settings.MetadataHoverOnly = false;
         settings.SortIndex = 0;
@@ -1593,6 +1610,10 @@ public partial class SettingsViewModel : ObservableObject
         settings.EditorPreferHardwareEncoder = true;
         settings.EditorDefaultAudioBitrateKbps = 160;
         settings.EditorExportBesideSource = false;
+
+        // Agents are off by default
+        settings.Agents = new AgentPreferences();
+        Services.Agents.AgentServer.Apply();
 
         // Sharing preferences (preserve saved encrypted PixelDrain API key)
         string? savedPixelDrainKey = settings.Share?.ProtectedPixelDrainKey;
@@ -1611,7 +1632,7 @@ public partial class SettingsViewModel : ObservableObject
         await _storageService.SaveSettingsAsync(settings);
 
         // Propagate reset live across services and HomeViewModel
-        _homeViewModel.ViewDensity = ViewDensityMode.Comfortable;
+        _homeViewModel.CardWidth = AppSettings.DefaultCardWidth;
         _homeViewModel.DateGrouping = DateGroupingMode.None;
         _homeViewModel.MetadataHoverOnly = false;
         _homeViewModel.SortIndex = 0;

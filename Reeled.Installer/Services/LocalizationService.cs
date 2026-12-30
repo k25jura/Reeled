@@ -22,6 +22,7 @@ public class LocalizationService
     public IReadOnlyList<LanguageInfo> SupportedLanguages { get; } = new List<LanguageInfo>
     {
         new("en", "English", "English"),
+        new("pl", "Polski", "Polish"),
         new("uk", "Українська", "Ukrainian")
     };
 

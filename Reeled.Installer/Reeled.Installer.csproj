@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
-    <TargetFramework>net8.0-windows10.0.26100.0</TargetFramework>
+    <TargetFramework>net10.0-windows10.0.26100.0</TargetFramework>
     <TargetPlatformMinVersion>10.0.17763.0</TargetPlatformMinVersion>
     <RootNamespace>Reeled.Installer</RootNamespace>
     <AssemblyName>ReeledSetup</AssemblyName>
@@ -26,7 +26,7 @@
     <AssemblyTitle>Reeled Setup</AssemblyTitle>
     <Copyright>Copyright © 2026 k25jura</Copyright>
     <Description>Reeled Setup and Installation Bootstrapper</Description>
-    <Version>2.2.0</Version>
+    <Version>2.3.0</Version>
     <EnableMsixTooling>true</EnableMsixTooling>
     <DefineConstants>$(DefineConstants);DISABLE_XAML_GENERATED_MAIN</DefineConstants>
   </PropertyGroup>

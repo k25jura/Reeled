@@ -95,6 +95,12 @@ public sealed class SearchPicker
         {
             Helpers.CursorHelper.ShowArrowNow();
             _search.Focus(FocusState.Programmatic);
+            if (_restore is { } state)
+            {
+                _restore = null;
+                ApplyState(state);
+                return;
+            }
             // Start where the current row is, not at the top of a long list
             var current = _rows.FirstOrDefault(r => r.Entry.IsCurrent && r.Row != null).Row;
             current?.StartBringIntoView(new BringIntoViewOptions { VerticalAlignmentRatio = 0.4, AnimationDesired = false });
@@ -130,6 +136,31 @@ public sealed class SearchPicker
         style.Setters.Add(new Setter(ScrollViewer.VerticalScrollModeProperty, ScrollMode.Disabled));
         style.Setters.Add(new Setter(ScrollViewer.VerticalScrollBarVisibilityProperty, ScrollBarVisibility.Disabled));
         _flyout.FlyoutPresenterStyle = style;
+    }
+
+    /// <summary>What was typed and how far the list was scrolled, to bring a reopened picker back as it was.</summary>
+    public (string Query, double Offset) ViewState => (_search.Text, _scroll.VerticalOffset);
+
+    /// <summary>Opens with this search and scroll position instead of at the current row.</summary>
+    public void RestoreOnOpen((string Query, double Offset) state) => _restore = state;
+
+    private (string Query, double Offset)? _restore;
+
+    /// <summary>Replaces the rows while the picker is open, keeping the search and the scroll position.</summary>
+    public void RefreshEntries(IEnumerable<PickerEntry> entries)
+    {
+        var state = ViewState;
+        SetEntries(entries);
+        ApplyState(state);
+    }
+
+    private void ApplyState((string Query, double Offset) state)
+    {
+        _search.Text = state.Query;
+        _search.SelectionStart = state.Query.Length;
+        ApplyFilter();
+        _scroll.UpdateLayout();
+        _scroll.ChangeView(null, state.Offset, null, true);
     }
 
     public void SetEntries(IEnumerable<PickerEntry> entries, IEnumerable<PickerEntry>? footer = null)

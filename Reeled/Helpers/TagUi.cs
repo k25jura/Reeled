@@ -168,7 +168,7 @@ internal static class TagUi
                 VerticalAlignment = VerticalAlignment.Center,
                 Content = new FontIcon { Glyph = glyph, FontSize = 13 }
             };
-            ToolTipService.SetToolTip(b, tip);
+            Helpers.Tip.Set(b, tip);
             b.Click += (s, e) => click();
             return b;
         }

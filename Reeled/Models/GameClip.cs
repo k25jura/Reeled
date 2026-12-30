@@ -22,6 +22,9 @@ public partial class GameClip : ObservableObject
 
     public string DisplayName => !string.IsNullOrWhiteSpace(CustomTitle) ? CustomTitle : FileName;
 
+    /// <summary>What screen readers say for the clip's card or row.</summary>
+    public override string ToString() => DisplayName;
+
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(FolderName))]
     private string _directoryPath = string.Empty;
@@ -166,6 +169,7 @@ public partial class GameClip : ObservableObject
         OnPropertyChanged(nameof(FormattedBookmarkCount));
         OnPropertyChanged(nameof(ShowBookmarkBadge));
         OnPropertyChanged(nameof(FormattedFileSize));
+        OnPropertyChanged(nameof(ShareTip));
     }
 
     public void NotifyMomentsBadgeChanged() => OnPropertyChanged(nameof(ShowBookmarkBadge));
@@ -173,9 +177,13 @@ public partial class GameClip : ObservableObject
     /// <summary>How many times this clip was shared (links and copies kept in the share history).</summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsShared))]
+    [NotifyPropertyChangedFor(nameof(ShareTip))]
     private int _shareCount;
 
     public bool IsShared => ShareCount > 0;
+
+    /// <summary>Tooltip and screen reader name of the badge, which itself only shows the number.</summary>
+    public string ShareTip => $"{App.GetService<Services.ILocalizationService>()["Nav_Shared"]}: {ShareCount}";
 
     public string FormattedDuration => _cachedFormattedDuration ??=
         Duration.Hours > 0
@@ -211,48 +219,45 @@ public partial class GameClip : ObservableObject
         }
     }
 
-    public string FormattedDate
+    public string FormattedDate => FormatDate(EffectiveDate);
+
+    /// <summary>Today and yesterday by name, this week by weekday, older ones by date.</summary>
+    internal static string FormatDate(DateTime dt)
     {
-        get
+        if (dt == DateTime.MinValue) return string.Empty;
+
+        var local = dt.ToLocalTime();
+        var diff = DateTime.Now.Date - local.Date;
+
+        try
         {
-            var dt = EffectiveDate;
-            if (dt == DateTime.MinValue) return string.Empty;
-
-            var local = dt.ToLocalTime();
-            var diff = DateTime.Now.Date - local.Date;
-
-            try
+            var loc = App.GetService<Services.ILocalizationService>();
+            if (loc != null)
             {
-                var loc = App.GetService<Services.ILocalizationService>();
-                if (loc != null)
-                {
-                    var culture = loc.CurrentCulture;
-                    string todayStr = loc.GetString("Date_Today");
-                    string yesterdayStr = loc.GetString("Date_Yesterday");
+                var culture = loc.CurrentCulture;
+                string todayStr = loc.GetString("Date_Today");
+                string yesterdayStr = loc.GetString("Date_Yesterday");
 
-                    if (diff.TotalDays == 0)
-                        return $"{todayStr} {local:HH:mm}";
-                    if (diff.TotalDays == 1)
-                        return $"{yesterdayStr} {local:HH:mm}";
-                    if (diff.TotalDays < 7)
-                        return local.ToString("ddd HH:mm", culture);
+                if (diff.TotalDays == 0)
+                    return $"{todayStr} {local:HH:mm}";
+                if (diff.TotalDays == 1)
+                    return $"{yesterdayStr} {local:HH:mm}";
+                if (diff.TotalDays < 7)
+                    return local.ToString("ddd HH:mm", culture);
 
-                    return loc.EffectiveLanguage == "uk"
-                        ? local.ToString("dd.MM.yyyy HH:mm", culture)
-                        : local.ToString("yyyy-MM-dd HH:mm", culture);
-                }
+                return local.ToString(loc.DateTimeFormat, culture);
             }
-            catch { }
-
-            if (diff.TotalDays == 0)
-                return $"Today {local:HH:mm}";
-            if (diff.TotalDays == 1)
-                return $"Yesterday {local:HH:mm}";
-            if (diff.TotalDays < 7)
-                return $"{local:ddd HH:mm}";
-
-            return local.ToString("yyyy-MM-dd HH:mm");
         }
+        catch { }
+
+        if (diff.TotalDays == 0)
+            return $"Today {local:HH:mm}";
+        if (diff.TotalDays == 1)
+            return $"Yesterday {local:HH:mm}";
+        if (diff.TotalDays < 7)
+            return $"{local:ddd HH:mm}";
+
+        return local.ToString("yyyy-MM-dd HH:mm");
     }
 
     public string FormattedQuality

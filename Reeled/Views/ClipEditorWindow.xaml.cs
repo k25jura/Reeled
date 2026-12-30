@@ -35,7 +35,7 @@ public sealed partial class ClipEditorWindow : Window
     private readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromMilliseconds(16) };
     private readonly DispatcherTimer scrubTimer = new() { Interval = TimeSpan.FromMilliseconds(24) };
     private readonly GameClip? initialClip;
-    private readonly string? initialProject;
+    private readonly string? initialProject, initialDraft;
     private readonly TimeSpan? initialPosition;
     private readonly (TimeSpan Start, TimeSpan Length)? initialRange;
     private readonly ShareDestination? destination;
@@ -46,14 +46,15 @@ public sealed partial class ClipEditorWindow : Window
     private long nextScrubFrameAt;
 
     public ClipEditorWindow(GameClip? clip = null, TimeSpan? position = null,
-        (TimeSpan Start, TimeSpan Length)? range = null, ShareDestination? destination = null, string? projectFile = null)
+        (TimeSpan Start, TimeSpan Length)? range = null, ShareDestination? destination = null, string? projectFile = null, string? draftFile = null)
     {
         initialClip = clip;
-        initialProject = projectFile;
+        initialProject = openingProject = projectFile;
+        initialDraft = draftFile;
         initialPosition = position;
         initialRange = range;
         this.destination = destination;
-        projectPanelOpen = projectFile != null;
+        projectPanelOpen = projectFile != null || draftFile != null;
         audioEngine = new EditorAudioEngine(renderer);
         InitializeComponent();
         compositor = new EditorGpuCompositor(renderer, DispatcherQueue,
@@ -101,7 +102,7 @@ public sealed partial class ClipEditorWindow : Window
             DisplayScrubFrame();
         };
         Status.RegisterPropertyChangedCallback(TextBlock.TextProperty, (_, _) =>
-            ToolTipService.SetToolTip(Status, string.IsNullOrEmpty(Status.Text) ? null : Status.Text));
+            Helpers.Tip.Set(Status, string.IsNullOrEmpty(Status.Text) ? null : Status.Text));
         Activated += (_, e) =>
         {
             Root.RequestedTheme = App.CurrentTheme;
@@ -211,7 +212,7 @@ public sealed partial class ClipEditorWindow : Window
         Describe(FullscreenButton, ShortcutTip(previewFullscreen ? "ExitFullscreen" : "Fullscreen", "F"));
         AutomationProperties.SetName(TimelineScroll, L("Timeline"));
         AutomationProperties.SetHelpText(TimelineScroll, L("TimelineWheelTip"));
-        ToolTipService.SetToolTip(ZoomIn, L("ZoomIn") + " · " + L("TimelineWheelTip"));
+        Helpers.Tip.Set(ZoomIn, L("ZoomIn") + " · " + L("TimelineWheelTip"));
     }
 
     private void OnLanguageChanged(object? sender, EventArgs e) => DispatcherQueue.TryEnqueue(() =>
@@ -219,8 +220,8 @@ public sealed partial class ClipEditorWindow : Window
         if (closed) return;
         localize();
         RefreshSettings(force: true);
-        ToolTipService.SetToolTip(Play, null);
-        ToolTipService.SetToolTip(AspectLock, null);
+        Helpers.Tip.Set(Play, null);
+        Helpers.Tip.Set(AspectLock, null);
         RefreshView();
     });
 
@@ -231,12 +232,15 @@ public sealed partial class ClipEditorWindow : Window
             Root.Loaded -= OnLoaded;
             ready = true;
             RefreshView();
-            if (initialProject != null)
+            if (initialDraft != null)
+                await ReadDraftAsync(initialDraft);
+            else if (initialProject != null)
                 await ReadProjectAsync(initialProject);
             else if (initialClip != null)
                 await AppendAsync([initialClip], initialRange, initialPosition);
             if (closed) return;
-            if (initialRange == null) cleanSequence = document.Sequence;
+            if (initialRange == null && initialDraft == null) cleanSequence = document.Sequence;
+            StartDrafts();
             if (!Motion.IsReduced)
             {
                 var reveal = new Storyboard();
@@ -451,7 +455,7 @@ public sealed partial class ClipEditorWindow : Window
         if (PlayIcon.Glyph == glyph && ToolTipService.GetToolTip(Play) != null) return;
         PlayIcon.Glyph = glyph;
         AutomationProperties.SetName(Play, playing ? L("Pause") : L("Play"));
-        ToolTipService.SetToolTip(Play, ShortcutTip(playing ? "Pause" : "Play", "Space"));
+        Helpers.Tip.Set(Play, ShortcutTip(playing ? "Pause" : "Play", "Space"));
     }
 
     private void UpdateTimelinePlayhead()
@@ -653,6 +657,7 @@ public sealed partial class ClipEditorWindow : Window
             audioEngine.PlaybackEnded -= OnAudioPlaybackEnded;
             lifetime.Cancel();
             timer.Stop();
+            draftTimer.Stop();
             scrubTimer.Stop();
             timelineDrawTimer.Stop();
             audioEngine.Dispose();

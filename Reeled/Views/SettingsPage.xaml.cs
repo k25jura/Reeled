@@ -29,6 +29,7 @@ public sealed partial class SettingsPage : Page
     {
         ViewModel = App.GetService<SettingsViewModel>();
         InitializeComponent();
+        StageSections();
 
         ViewModel.PropertyChanged += (s, e) =>
         {
@@ -63,6 +64,10 @@ public sealed partial class SettingsPage : Page
             else if (e.PropertyName == nameof(SettingsViewModel.UpdateAvailableNotes))
             {
                 RenderUpdateNotes();
+            }
+            else if (e.PropertyName == nameof(SettingsViewModel.IsCheckingForUpdates))
+            {
+                UpdateCheckRing();
             }
             else if (e.PropertyName == nameof(SettingsViewModel.IsDownloadingUpdate))
             {
@@ -100,6 +105,11 @@ public sealed partial class SettingsPage : Page
             // An update may have been found in the background while this page wasn't shown
             RenderUpdateNotes();
             SetUpdateCardState(ViewModel.IsUpdateAvailable);
+            // The active category is marked in the page's first frame. Waiting for the queue below left the
+            // navigation without its pill until every section had been laid out
+            CategoriesNavRoot.UpdateLayout();
+            SetActiveCategory(_activeSectionTag, animate: false);
+            StartRevealingSections();
             DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
             {
                 _isInitializing = false;
@@ -122,10 +132,12 @@ public sealed partial class SettingsPage : Page
         }
 
         this.SizeChanged += (s, e) => UpdateTitleBarDragArea();
+        Services.Agents.AgentServer.PreferencesChanged += () => SyncAgents(animate: false);
 
         ViewModel.Loc.LanguageChanged += (s, e) =>
         {
             ApplyLocalization(ViewModel.Loc);
+            ResetDefaultsHeaderText.Visibility = Visibility.Visible; // its new width decides whether it stays
             UpdateTitleBarDragArea();
         };
 
@@ -286,12 +298,17 @@ public sealed partial class SettingsPage : Page
         {
             var transform = ResetDefaultsHeaderButton.TransformToVisual(this);
             var bounds = transform.TransformBounds(new Windows.Foundation.Rect(0, 0, ResetDefaultsHeaderButton.ActualWidth, ResetDefaultsHeaderButton.ActualHeight));
-            double leftOffset = Math.Max(bounds.Right + 32, 540);
-            (App.Window as MainWindow)?.UpdateSettingsTitleBarMargin(leftOffset);
+            double titleRight = PlaceSettingsSearch(bounds.Right);
+            // Only one stretch can drag the window: the wider one of those beside the search field
+            double searchLeft = SettingsSearchHost.Margin.Left + SettingsHeader.Padding.Left, searchRight = searchLeft + SettingsSearchHost.Width;
+            if (searchLeft - titleRight > ActualWidth - MainWindow.CaptionInset - searchRight)
+                (App.Window as MainWindow)?.UpdateSettingsTitleBarMargin(titleRight + 16, ActualWidth - searchLeft + 8);
+            else
+                (App.Window as MainWindow)?.UpdateSettingsTitleBarMargin(searchRight + 8, 0);
         }
         catch
         {
-            (App.Window as MainWindow)?.UpdateSettingsTitleBarMargin(540);
+            (App.Window as MainWindow)?.UpdateSettingsTitleBarMargin(540, 0);
         }
     }
 
@@ -509,7 +526,7 @@ public sealed partial class SettingsPage : Page
     {
         if (sender is Button btn)
         {
-            ToolTipService.SetToolTip(btn, ViewModel.Loc["Folders_OpenTip"]);
+            Helpers.Tip.Set(btn, ViewModel.Loc["Folders_OpenTip"]);
         }
     }
 
@@ -517,7 +534,7 @@ public sealed partial class SettingsPage : Page
     {
         if (sender is Button btn)
         {
-            ToolTipService.SetToolTip(btn, ViewModel.Loc["Folders_MoreTip"]);
+            Helpers.Tip.Set(btn, ViewModel.Loc["Folders_MoreTip"]);
         }
     }
 
@@ -578,6 +595,7 @@ public sealed partial class SettingsPage : Page
 
     private void ScrollToPendingSection(string sectionName)
     {
+        EnsureAllSections();
         void TryScroll(int attempt)
         {
             if (SettingsScrollViewer == null || SettingsContentRoot == null) return;
@@ -607,6 +625,7 @@ public sealed partial class SettingsPage : Page
 
     private void ScrollToSection(string sectionName, bool disableAnimation = false)
     {
+        EnsureAllSections();
         FrameworkElement? target = sectionName switch
         {
             "FoldersSection" => FoldersSection,
@@ -614,6 +633,7 @@ public sealed partial class SettingsPage : Page
             "AppearanceSection" => AppearanceSection,
             "EditorSection" => EditorSection,
             "SharingSection" => SharingSection,
+            "AgentsSection" => AgentsSection,
             "LocalizationSection" => LocalizationSection,
             "StorageSection" => StorageSection,
             "UpdateSection" => UpdateSection,
@@ -660,9 +680,9 @@ public sealed partial class SettingsPage : Page
 
     private void UpdateCategoryButtonColors(ElementTheme theme)
     {
-        var buttons = new[] { CatFoldersBtn, CatPlaybackBtn, CatAppearanceBtn, CatEditorBtn, CatSharingBtn, CatLanguageBtn, CatStorageBtn, CatUpdatesBtn, CatAboutBtn };
-        var icons = new[] { CatFoldersIcon, CatPlaybackIcon, CatAppearanceIcon, CatEditorIcon, CatSharingIcon, CatLanguageIcon, CatStorageIcon, CatUpdatesIcon, CatAboutIcon };
-        var texts = new[] { CatFoldersText, CatPlaybackText, CatAppearanceText, CatEditorText, CatSharingText, CatLanguageText, CatStorageText, CatUpdatesText, CatAboutText };
+        var buttons = new[] { CatFoldersBtn, CatPlaybackBtn, CatAppearanceBtn, CatEditorBtn, CatSharingBtn, CatAgentsBtn, CatLanguageBtn, CatStorageBtn, CatUpdatesBtn, CatAboutBtn };
+        var icons = new[] { CatFoldersIcon, CatPlaybackIcon, CatAppearanceIcon, CatEditorIcon, CatSharingIcon, CatAgentsIcon, CatLanguageIcon, CatStorageIcon, CatUpdatesIcon, CatAboutIcon };
+        var texts = new[] { CatFoldersText, CatPlaybackText, CatAppearanceText, CatEditorText, CatSharingText, CatAgentsText, CatLanguageText, CatStorageText, CatUpdatesText, CatAboutText };
 
         bool isLight = (theme == ElementTheme.Light);
         var selectedBrush = isLight ? LightSelectedBrush : DarkSelectedBrush;
@@ -692,7 +712,7 @@ public sealed partial class SettingsPage : Page
         string previousTag = _activeSectionTag;
         _activeSectionTag = sectionTag;
 
-        var buttons = new[] { CatFoldersBtn, CatPlaybackBtn, CatAppearanceBtn, CatEditorBtn, CatSharingBtn, CatLanguageBtn, CatStorageBtn, CatUpdatesBtn, CatAboutBtn };
+        var buttons = new[] { CatFoldersBtn, CatPlaybackBtn, CatAppearanceBtn, CatEditorBtn, CatSharingBtn, CatAgentsBtn, CatLanguageBtn, CatStorageBtn, CatUpdatesBtn, CatAboutBtn };
         Button? selectedBtn = null;
 
         for (int i = 0; i < buttons.Length; i++)
@@ -748,6 +768,8 @@ public sealed partial class SettingsPage : Page
         if (selectedBtn != null)
         {
             AnimateIndicatorTo(selectedBtn, animate);
+            // Only does something when the window is too low for the whole list
+            selectedBtn.StartBringIntoView(new BringIntoViewOptions { AnimationDesired = animate && !Helpers.Motion.IsReduced });
         }
     }
 
@@ -1054,6 +1076,7 @@ public sealed partial class SettingsPage : Page
         _isProgrammaticScroll = true;
         SetActiveCategory(section, animate: true);
         SetActiveSubHeader(name);
+        EnsureAllSections();
         try
         {
             var pt = header.TransformToVisual(SettingsContentRoot).TransformPoint(new Windows.Foundation.Point(0, 0));
@@ -1109,6 +1132,7 @@ public sealed partial class SettingsPage : Page
             (AppearanceSection, "AppearanceSection"),
             (EditorSection, "EditorSection"),
             (SharingSection, "SharingSection"),
+            (AgentsSection, "AgentsSection"),
             (LocalizationSection, "LocalizationSection"),
             (StorageSection, "StorageSection"),
             (UpdateSection, "UpdateSection"),
@@ -1176,6 +1200,15 @@ public sealed partial class SettingsPage : Page
     // ---------------------------------------------------------------------------------------------
 
     private DispatcherTimer? _toastTimer;
+    private Storyboard? _toastStoryboard;
+
+    private void UpdateCheckRing()
+    {
+        bool checking = ViewModel.IsCheckingForUpdates;
+        CheckUpdatesRingHost.Child = checking ? new ProgressRing { IsActive = true, Width = 14, Height = 14, MinWidth = 0, MinHeight = 0 } : null;
+        CheckUpdatesRingHost.Visibility = checking ? Visibility.Visible : Visibility.Collapsed;
+    }
+
     private bool _isToastShown;
 
     private AcrylicBrush? _toastAcrylic;
@@ -1198,15 +1231,15 @@ public sealed partial class SettingsPage : Page
         Helpers.Backdrop.ApplyAppSurface(_toastAcrylic, Helpers.ThemeBrushes.ThemeOf(this));
 
         _toastTimer?.Stop();
-        if (!_isToastShown)
-        {
-            _isToastShown = true;
-            SettingsToast.Visibility = Visibility.Visible;
-            var sb = new Storyboard();
-            sb.Children.Add(Helpers.Motion.Spline(SettingsToast, "Opacity", 1, Helpers.Motion.Medium, from: 0));
-            sb.Children.Add(Helpers.Motion.Spline(SettingsToastTranslation, "Y", 0, Helpers.Motion.Long, from: 16));
-            Helpers.Motion.BeginExact(sb);
-        }
+        // A message over one still showing (or on its way out) comes in again, just from closer by
+        _toastStoryboard?.Stop();
+        SettingsToast.Visibility = Visibility.Visible;
+        var enter = new Storyboard();
+        enter.Children.Add(Helpers.Motion.Spline(SettingsToast, "Opacity", 1, Helpers.Motion.Medium, from: _isToastShown ? 0.4 : 0));
+        enter.Children.Add(Helpers.Motion.Spline(SettingsToastTranslation, "Y", 0, Helpers.Motion.Long, from: _isToastShown ? 8 : 16));
+        _isToastShown = true;
+        _toastStoryboard = enter;
+        Helpers.Motion.BeginExact(enter);
 
         _toastTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(isError ? 5000 : 3200) };
         _toastTimer.Tick += (s, e) =>
@@ -1221,6 +1254,7 @@ public sealed partial class SettingsPage : Page
                 _isToastShown = false;
                 SettingsToast.Visibility = Visibility.Collapsed;
             };
+            _toastStoryboard = sb;
             Helpers.Motion.BeginExact(sb);
         };
         _toastTimer.Start();
@@ -1593,10 +1627,11 @@ public sealed partial class SettingsPage : Page
         _localizedLanguage = lang;
 
         LocalizeSubCategories(loc);
+        LocalizeSettingsSearch(loc);
 
         // Header
         if (SettingsTitleText != null) SettingsTitleText.Text = loc["Settings_Title"];
-        if (BackToHomeButton != null) ToolTipService.SetToolTip(BackToHomeButton, loc["Settings_Back"]);
+        if (BackToHomeButton != null) Helpers.Tip.Set(BackToHomeButton, loc["Settings_Back"]);
 
         // Categories Navigation Rail
         if (CatFoldersText != null) CatFoldersText.Text = loc["Cat_Folders"];
@@ -1605,6 +1640,8 @@ public sealed partial class SettingsPage : Page
         if (CatLanguageText != null) CatLanguageText.Text = loc["Cat_Language"];
         if (CatSharingText != null) CatSharingText.Text = loc["Cat_Sharing"];
         LocalizeSharing(loc);
+        if (CatAgentsText != null) CatAgentsText.Text = loc["Cat_Agents"];
+        LocalizeAgents(loc);
         if (CatStorageText != null) CatStorageText.Text = loc["Cat_Storage"];
         if (CatUpdatesText != null) CatUpdatesText.Text = loc["Cat_Updates"];
         if (CatAboutText != null) CatAboutText.Text = loc["Cat_About"];
@@ -1668,9 +1705,11 @@ public sealed partial class SettingsPage : Page
         if (AccentSubtitleText != null) AccentSubtitleText.Text = loc["Appearance_AccentSubtitle"];
         if (ZoomTitleText != null) ZoomTitleText.Text = loc["Appearance_ZoomTitle"];
         if (ZoomSubtitleText != null) ZoomSubtitleText.Text = loc["Appearance_ZoomSubtitle"];
+        if (ZoomInButton != null) Helpers.Tip.Set(ZoomInButton, loc["Zoom_In"]);
+        if (ZoomOutButton != null) Helpers.Tip.Set(ZoomOutButton, loc["Zoom_Out"]);
         if (ZoomResetButton != null)
         {
-            ToolTipService.SetToolTip(ZoomResetButton, loc["Zoom_Reset"]);
+            Helpers.Tip.Set(ZoomResetButton, loc["Zoom_Reset"]);
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(ZoomResetButton, loc["Zoom_Reset"]);
         }
         if (CloseToLibraryTitleText != null) CloseToLibraryTitleText.Text = loc["Playback_CloseToLibraryTitle"];
@@ -1729,12 +1768,7 @@ public sealed partial class SettingsPage : Page
             if (LanguageComboBox != null)
             {
                 int langIdx = ViewModel.SelectedLanguageIndex;
-                LanguageComboBox.ItemsSource = new string[]
-                {
-                    loc["Language_SystemDefault"],
-                    loc["Language_English"],
-                    loc["Language_Ukrainian"]
-                };
+                LanguageComboBox.ItemsSource = loc.AvailableLanguages.Select(l => l.NativeName).Prepend(loc["Language_SystemDefault"]).ToArray();
                 LanguageComboBox.SelectedIndex = langIdx;
             }
 
@@ -1824,7 +1858,7 @@ public sealed partial class SettingsPage : Page
         if (AboutDiagnosticsTitleText != null) AboutDiagnosticsTitleText.Text = loc["About_DiagnosticsTitle"];
         if (AboutDiagnosticsSubtitleText != null) AboutDiagnosticsSubtitleText.Text = loc["About_DiagnosticsSubtitle"];
         if (CopyDiagnosticsButtonText != null) CopyDiagnosticsButtonText.Text = loc["About_DiagnosticsCopy"];
-        if (CopyDiagnosticsButton != null) ToolTipService.SetToolTip(CopyDiagnosticsButton, loc["About_DiagnosticsCopy"]);
+        if (CopyDiagnosticsButton != null) Helpers.Tip.Set(CopyDiagnosticsButton, loc["About_DiagnosticsCopy"]);
         if (DiagOsLabel != null) DiagOsLabel.Text = loc["About_DiagOS"];
         if (DiagnosticsToggleText != null) DiagnosticsToggleText.Text = loc[_isDiagnosticsOpen ? "About_DiagnosticsHide" : "About_DiagnosticsShow"];
         if (DiagDisplayLabel != null) DiagDisplayLabel.Text = loc["About_DiagDisplay"];
@@ -1833,20 +1867,20 @@ public sealed partial class SettingsPage : Page
         if (DiagMemoryLabel != null) DiagMemoryLabel.Text = loc["About_DiagMemory"];
         if (DiagLibraryLabel != null) DiagLibraryLabel.Text = loc["About_DiagLibrary"];
         if (AboutFrameworkText != null) AboutFrameworkText.Text = loc["About_Framework"];
-        if (AboutVersionText != null) AboutVersionText.Text = $"{string.Format(loc["About_Version"], App.GetService<IUpdateService>().CurrentVersion)} (.NET 8 Windows App SDK x64)";
+        if (AboutVersionText != null) AboutVersionText.Text = $"{string.Format(loc["About_Version"], App.GetService<IUpdateService>().CurrentVersion)} (.NET 10 Windows App SDK x64)";
         if (AboutGithubText != null) AboutGithubText.Text = loc["About_GitHub"];
         if (AboutReleasesText != null) AboutReleasesText.Text = loc["About_Releases"];
         if (AboutIssuesText != null) AboutIssuesText.Text = loc["About_Issues"];
-        if (AboutGithubButton != null) ToolTipService.SetToolTip(AboutGithubButton, loc["About_GitHub"]);
-        if (AboutReleasesButton != null) ToolTipService.SetToolTip(AboutReleasesButton, loc["About_Releases"]);
-        if (AboutIssuesButton != null) ToolTipService.SetToolTip(AboutIssuesButton, loc["About_Issues"]);
+        if (AboutGithubButton != null) Helpers.Tip.Set(AboutGithubButton, loc["About_GitHub"]);
+        if (AboutReleasesButton != null) Helpers.Tip.Set(AboutReleasesButton, loc["About_Releases"]);
+        if (AboutIssuesButton != null) Helpers.Tip.Set(AboutIssuesButton, loc["About_Issues"]);
         if (AboutLicenseText != null) AboutLicenseText.Text = loc["About_License"];
         if (ResetDefaultsHeaderText != null) ResetDefaultsHeaderText.Text = loc["About_ResetDefaults_Button"];
         if (ResetDefaultsCardTitle != null) ResetDefaultsCardTitle.Text = loc["About_ResetDefaults_Title"];
         if (ResetDefaultsCardSubtitle != null) ResetDefaultsCardSubtitle.Text = loc["About_ResetDefaults_Subtitle"];
         if (ResetDefaultsCardButton != null)
         {
-            ToolTipService.SetToolTip(ResetDefaultsCardButton, loc["About_ResetDefaults_Button"]);
+            Helpers.Tip.Set(ResetDefaultsCardButton, loc["About_ResetDefaults_Button"]);
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(ResetDefaultsCardButton, loc["About_ResetDefaults_Button"]);
         }
 
@@ -1865,7 +1899,7 @@ public sealed partial class SettingsPage : Page
             AutoHideTimeoutComboBox, AudioOutputComboBox, OsdPositionCombo, OsdDurationCombo,
             SettingsSubBackCombo, ThemeComboBox, BlurStrengthComboBox, LanguageComboBox,
             NavFavoritesComboBox, NavMomentsComboBox, NavSharedComboBox,
-            LibViewModeCombo, LibDensityCombo, LibGroupingCombo,
+            LibViewModeCombo, LibGroupingCombo,
             EditorPreviewDivisorCombo, EditorExportFormatCombo, EditorAudioBitrateCombo,
             ShareQualityCombo, ShareSizeCombo, ShareDestinationCombo, ShareExpiryCombo
         };

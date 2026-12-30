@@ -388,6 +388,6 @@ public sealed partial class SettingsPage
         if (PixelDrainKeyReveal.Content is FontIcon icon) icon.Glyph = revealed ? "" : "";
         string label = ViewModel.Loc[revealed ? "Appearance_IconHideKey" : "Appearance_IconShowKey"];
         AutomationProperties.SetName(PixelDrainKeyReveal, label);
-        ToolTipService.SetToolTip(PixelDrainKeyReveal, label);
+        Helpers.Tip.Set(PixelDrainKeyReveal, label);
     }
 }

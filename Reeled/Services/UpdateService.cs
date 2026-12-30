@@ -28,6 +28,15 @@ public class UpdateService : IUpdateService
         Timeout = Timeout.InfiniteTimeSpan
     };
 
+    // Reads where github.com/.../releases/latest points to, without following it
+    private static readonly HttpClient RedirectClient = new(new HttpClientHandler { AllowAutoRedirect = false })
+    {
+        Timeout = TimeSpan.FromSeconds(30)
+    };
+
+    // The last full answer from the API, reused when the API is out of requests for the hour
+    private UpdateInfo? _lastRelease;
+
     public Version CurrentVersion { get; }
 
     private static string UpdatesRoot => Path.Combine(
@@ -72,9 +81,16 @@ public class UpdateService : IUpdateService
                 return await CheckReleasesListFallbackAsync(cancellationToken);
             }
 
+            // The API allows 60 anonymous requests an hour per address; the website has no such limit
+            if (response.StatusCode is System.Net.HttpStatusCode.Forbidden or System.Net.HttpStatusCode.TooManyRequests
+                && await CheckWithoutApiAsync(cancellationToken) is { } fromSite)
+            {
+                return fromSite;
+            }
+
             if (!response.IsSuccessStatusCode)
             {
-                info.ErrorMessage = response.StatusCode == System.Net.HttpStatusCode.Forbidden
+                info.ErrorMessage = response.StatusCode is System.Net.HttpStatusCode.Forbidden or System.Net.HttpStatusCode.TooManyRequests
                     ? "GitHub rate limit reached. Try again later."
                     : $"GitHub API returned {(int)response.StatusCode}: {response.ReasonPhrase}";
                 return info;
@@ -82,7 +98,7 @@ public class UpdateService : IUpdateService
 
             string json = await response.Content.ReadAsStringAsync(cancellationToken);
             using var doc = JsonDocument.Parse(json);
-            return ParseRelease(doc.RootElement, CurrentVersion);
+            return _lastRelease = ParseRelease(doc.RootElement, CurrentVersion);
         }
         catch (OperationCanceledException)
         {
@@ -94,6 +110,48 @@ public class UpdateService : IUpdateService
             info.ErrorMessage = ex.Message;
             return info;
         }
+    }
+
+    /// <summary>
+    /// The same check through the website: the "latest release" link redirects to the release's tag, and the
+    /// files sit at fixed addresses under it. It has no release notes or sizes. Null when it can't tell.
+    /// </summary>
+    private async Task<UpdateInfo?> CheckWithoutApiAsync(CancellationToken cancellationToken)
+    {
+        string repo = $"https://github.com/{RepoOwner}/{RepoName}";
+        using var request = new HttpRequestMessage(HttpMethod.Get, $"{repo}/releases/latest");
+        request.Headers.UserAgent.Add(new ProductInfoHeaderValue("ReeledApp", CurrentVersion.ToString()));
+        using var response = await RedirectClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+
+        string location = response.Headers.Location?.ToString() ?? string.Empty;
+        const string marker = "/releases/tag/";
+        int at = location.IndexOf(marker, StringComparison.Ordinal);
+        if (at < 0) return null;
+        string tag = Uri.UnescapeDataString(location[(at + marker.Length)..]);
+        if (_lastRelease?.LatestVersionTag == tag) return _lastRelease;
+        if (ParseTag(tag) is not { } version) return null;
+
+        string files = $"{repo}/releases/download/{Uri.EscapeDataString(tag)}";
+        return new UpdateInfo
+        {
+            CurrentVersion = CurrentVersion,
+            LatestVersion = version,
+            LatestVersionTag = tag,
+            IsUpdateAvailable = version > CurrentVersion,
+            ReleaseHtmlUrl = $"{repo}/releases/tag/{Uri.EscapeDataString(tag)}",
+            PackageDownloadUrl = $"{files}/payload.zip",
+            InstallerDownloadUrl = $"{files}/ReeledSetup.exe",
+            ChecksumsUrl = $"{files}/checksums.txt"
+        };
+    }
+
+    /// <summary>"v1.0.1" is 1.0.1 and "1.1" is 1.1.0; null when it isn't a version.</summary>
+    private static Version? ParseTag(string tag)
+    {
+        string clean = tag.TrimStart('v', 'V').Trim();
+        return Version.TryParse(clean, out var parsed) || Version.TryParse(clean + ".0", out parsed)
+            ? new Version(parsed.Major, parsed.Minor, Math.Max(0, parsed.Build))
+            : null;
     }
 
     private async Task<UpdateInfo> CheckReleasesListFallbackAsync(CancellationToken cancellationToken)
@@ -151,11 +209,9 @@ public class UpdateService : IUpdateService
         if (element.TryGetProperty("html_url", out var urlProp)) info.ReleaseHtmlUrl = urlProp.GetString() ?? string.Empty;
         if (element.TryGetProperty("published_at", out var pubProp) && pubProp.TryGetDateTimeOffset(out var pubDate)) info.PublishedAt = pubDate;
 
-        // "v1.0.1" -> "1.0.1"; "1.1" -> "1.1.0"
-        string cleanTag = info.LatestVersionTag.TrimStart('v', 'V').Trim();
-        if (Version.TryParse(cleanTag, out var parsed) || Version.TryParse(cleanTag + ".0", out parsed))
+        if (ParseTag(info.LatestVersionTag) is { } parsed)
         {
-            info.LatestVersion = new Version(parsed.Major, parsed.Minor, Math.Max(0, parsed.Build));
+            info.LatestVersion = parsed;
             info.IsUpdateAvailable = info.LatestVersion > currentVer;
         }
 
@@ -482,16 +538,20 @@ public class UpdateService : IUpdateService
         Write-Log "Applying $Version from '$Source' to '$Target'"
         try { Wait-Process -Id $ProcessId -Timeout 60 -ErrorAction Stop } catch { }
 
-        # Any other Reeled window from this folder would keep files locked
-        Get-Process -Name Reeled -ErrorAction SilentlyContinue | Where-Object {
-            $_.Path -and $_.Path.StartsWith($Target, [System.StringComparison]::OrdinalIgnoreCase)
-        } | ForEach-Object {
-            $_.CloseMainWindow() | Out-Null
-            if (-not $_.WaitForExit(5000)) { $_.Kill() }
+        # Any other Reeled from this folder would keep files locked. Bridges for AI agents (Reeled.exe --mcp)
+        # have no window to close and nothing to save, and an agent's program may start another one meanwhile.
+        function Stop-OtherReeled {
+            Get-Process -Name Reeled -ErrorAction SilentlyContinue | Where-Object {
+                $_.Path -and $_.Path.StartsWith($Target, [System.StringComparison]::OrdinalIgnoreCase)
+            } | ForEach-Object {
+                if (-not $_.CloseMainWindow()) { $_.Kill(); $_.WaitForExit(5000) | Out-Null }
+                elseif (-not $_.WaitForExit(5000)) { $_.Kill(); $_.WaitForExit(5000) | Out-Null }
+            }
         }
 
         $ok = $false
         for ($i = 0; $i -lt 6 -and -not $ok; $i++) {
+            Stop-OtherReeled
             robocopy "$Source" "$Target" /E /R:2 /W:1 /NFL /NDL /NJH /NJS /NP | Out-Null
             if ($LASTEXITCODE -lt 8) { $ok = $true } else { Write-Log "robocopy exit $LASTEXITCODE, retrying"; Start-Sleep -Seconds 2 }
         }

@@ -30,6 +30,7 @@
 - **Tags & game icons**: Organize clips with custom tags and icons. Game folders can automatically pull their game icon from Steam (or SteamGridDB / IGDB if you add your own keys).
 - **Easy file management**: Multi-select clips to copy, cut, paste, or drag them between folders, File Explorer, and Discord. Deleted clips always go safely to the Recycle Bin.
 - **Favorites, Moments & Shared**: Dedicated views for starred clips, bookmarked highlights, and clips you've already shared.
+- **Keyboard friendly**: Browse, open, rename, and delete clips without touching the mouse.
 
 <p align="center">
   <img src=".github/assets/screenshots/library-list.png" alt="Reeled library list view with multi-select action bar and tags filter menu" width="900">
@@ -53,6 +54,7 @@
 - **Effects & color presets**: Add mirror, invert, pixelate, RGB split, fisheye, vignette, sepia, sharpen, or quick color presets.
 - **Captions & text**: Add styled text with any installed font, gradients, outlines, backgrounds, and drop shadows.
 - **Speed, audio & export**: Speed up or slow down clips, adjust audio volume or mute tracks, save `.reeled` projects to finish later, export straight to video, or send directly to Share.
+- **Projects page & drafts**: Find your projects in the library with a thumbnail and last edit. Unsaved work is kept as a draft if the app closes unexpectedly.
 
 <p align="center">
   <img src=".github/assets/screenshots/editor.png" alt="Reeled Clip Editor with multi-track timeline, live preview canvas, transform properties, and export panel" width="900">
@@ -61,6 +63,7 @@
 ### Sharing
 - **Discord-ready in two clicks**: Automatically compress clips to fit 20 MB, 50 MB (Nitro Basic), or any custom size limit, or send them in original quality.
 - **Share just the best part**: If you set an A-B loop in the player, you can share only that trimmed range.
+- **Several clips at once**: Select up to 50 clips, share them with one set of options, and copy all the links together.
 - **Flexible upload options**: Upload to Litterbox (temporary, 1 to 72 hours), Catbox (permanent), GoFile, PixelDrain (with your API key), or copy the compressed video straight to your clipboard.
 - **Hardware-accelerated compression**: Uses your NVIDIA, AMD, or Intel GPU when available via FFmpeg (which Reeled can install automatically through winget).
 - **Link history & web player**: Reeled keeps track of every shared link, its expiration time, and its compressed copy. Catbox and Litterbox uploads also include a clean browser player link.
@@ -77,7 +80,12 @@
   <img src=".github/assets/screenshots/bookmarks.png" alt="Reeled Moments flyout and color-coded bookmark markers on the player timeline" width="800">
 </p>
 
+### AI Agents
+- **Local MCP server**: Let an AI app that supports MCP find, tag, rename, move, trim, share, or delete clips for you. It's off by default, and Reeled asks before sharing or deleting unless you turn that off.
+
 ### Customization
+- **Languages**: English, Ukrainian, and Polish.
+- **Settings search**: Press `Ctrl+F` in Settings to jump straight to an option.
 - **Themes & accent color**: Follow Windows, pick a preset, or choose any custom accent color.
 - **Flexible layout**: Move the navigation bar to any window edge, hide sections you don't use, scale the interface from 80% to 175%, and drag-and-drop your own player toolbar layout.
 - **On-screen display**: Customize the position, size, duration, and backdrop of playback notifications.
@@ -91,7 +99,7 @@ See [docs/shortcuts.md](docs/shortcuts.md) for the full list of keyboard and mou
 ## Tech Stack
 
 - **UI Framework**: WinUI 3 (Windows App SDK) unpackaged
-- **Runtime**: .NET 8 (`net8.0-windows10.0.26100.0`)
+- **Runtime**: .NET 10 (`net10.0-windows10.0.26100.0`)
 - **Architecture**: MVVM via `CommunityToolkit.Mvvm` with dependency injection
 - **Video Player**: `LibVLCSharp.WinUI` and native VideoLAN LibVLC 3.0 (Direct3D11 SwapChainPanel)
 - **Clip Editor**: Win2D (`Microsoft.Graphics.Win2D`) GPU compositor, Windows `AudioGraph` audio engine, and FFmpeg (`FFMpegCore`) for encoding and export
@@ -102,7 +110,7 @@ See [docs/shortcuts.md](docs/shortcuts.md) for the full list of keyboard and mou
 
 ### Prerequisites
 - Windows 10 (version 1809 or newer) or Windows 11
-- [.NET 8 SDK](https://dotnet.microsoft.com/download/dotnet/8.0) (or newer)
+- [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0) (or newer)
 
 ### Build and Run
 

@@ -1134,6 +1134,7 @@
   "Share_Error_TooBig": "{0} takes files up to {1} MB.",
   "Share_Error_Network": "Couldn't reach {0}. Check the connection and try again.",
   "Share_Error_Host": "{0} didn't take the file: {1}",
+  "Share_Error_HostDown": "{0} is having problems right now (error {1}). Try again later or pick another host.",
   "Share_Error_PixelDrainKey": "PixelDrain refused the API key. Check it in Settings → Sharing.",
   "Share_Error_Generic": "Sharing failed: {0}",
   "Share_CopyLink": "Copy link",

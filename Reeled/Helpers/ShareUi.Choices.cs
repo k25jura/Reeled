@@ -170,7 +170,10 @@ internal static partial class ShareUi
                     Text = DestinationName(d, prefs),
                     VerticalAlignment = VerticalAlignment.Center
                 });
-                destinationBox.Items.Add(new ComboBoxItem { Content = itemRow });
+                var item = new ComboBoxItem { Content = itemRow };
+                // Its content is a panel, which has no name of its own to read out
+                Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(item, DestinationName(d, prefs));
+                destinationBox.Items.Add(item);
             }
             destinationBox.SelectedIndex = Math.Max(0, Array.IndexOf(destinations, initialDestination ?? prefs.Destination));
 

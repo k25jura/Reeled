@@ -142,6 +142,9 @@ public static class ShareUploader
             using var response = await Http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, watchdogCts.Token);
             watchdogCts.CancelAfter(ResponseBodyTimeout);
             string body = await response.Content.ReadAsStringAsync(watchdogCts.Token);
+            // The host's own trouble: its error page says nothing useful, and the file isn't to blame
+            if ((int)response.StatusCode >= 500)
+                throw new ShareUploadException(string.Format(Loc["Share_Error_HostDown"], hostName, (int)response.StatusCode));
             return (response.StatusCode, response.IsSuccessStatusCode, body);
         }
         catch (OperationCanceledException ex) when (!token.IsCancellationRequested)
@@ -168,7 +171,7 @@ public static class ShareUploader
         if (!ok || !body.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
         {
             throw new ShareUploadException(string.Format(Loc["Share_Error_Host"], hostName,
-                string.IsNullOrEmpty(body) ? ((int)statusCode).ToString() : Shorten(body)));
+                body.Length == 0 || body[0] == '<' ? ((int)statusCode).ToString() : Shorten(body)));
         }
         return body;
     }

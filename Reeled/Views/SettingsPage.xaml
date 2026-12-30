@@ -2954,8 +2954,7 @@
                                                      Click="OnPatchNotesClick"
                                                      Padding="8,4"
                                                      CornerRadius="6"
-                                                     VerticalAlignment="Center"
-                                                     ToolTipService.ToolTip="View GitHub release notes">
+                                                     VerticalAlignment="Center">
                                         <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
                                             <FontIcon Glyph="&#xE8A7;" FontSize="13" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" VerticalAlignment="Center" />
                                             <TextBlock x:Name="PatchNotesText" 

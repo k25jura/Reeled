@@ -1768,12 +1768,7 @@ public sealed partial class SettingsPage : Page
             if (LanguageComboBox != null)
             {
                 int langIdx = ViewModel.SelectedLanguageIndex;
-                LanguageComboBox.ItemsSource = new string[]
-                {
-                    loc["Language_SystemDefault"],
-                    loc["Language_English"],
-                    loc["Language_Ukrainian"]
-                };
+                LanguageComboBox.ItemsSource = loc.AvailableLanguages.Select(l => l.NativeName).Prepend(loc["Language_SystemDefault"]).ToArray();
                 LanguageComboBox.SelectedIndex = langIdx;
             }
 

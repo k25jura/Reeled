@@ -25,7 +25,8 @@ The full installer is built with `scripts/build-installer.ps1 -Version x.y.z`.
 - Branch from `main` and keep each PR focused on one change.
 - Keep the WinUI 3 / Windows 11 look: Didact Gothic typography, the shared motion tokens in `Helpers/Motion.cs`
   (start storyboards with `Motion.Begin`), and no decorative pills or backgrounds that don't carry information.
-- Every visible string goes through `Localization/en.json` (and `Localization/uk.json` when available; other languages fall back to English).
+- Every visible string goes through `Localization/en.json`, with a translation in `uk.json` and `pl.json` when you can (a missing one falls back to English).
+- A new language is one more file there: copy `en.json`, fill in the `__` entries at the start of the language section and translate the rest. The installer has its own files and lists its languages in `Services/LocalizationService.cs`.
 - Check both Dark and Light themes, and Reduce motion on and off.
 - `dotnet build` should finish with no new warnings.
 

@@ -335,12 +335,9 @@ public partial class SettingsViewModel : ObservableObject
             "Light" => 2,
             _ => 0
         };
-        SelectedLanguageIndex = _storageService.CurrentSettings.Language switch
-        {
-            "en" => 1,
-            "uk" => 2,
-            _ => 0
-        };
+        // 0 is the system's language; -1 (a language whose file is gone) becomes that too
+        SelectedLanguageIndex = 1 + _localizationService.AvailableLanguages.ToList()
+            .FindIndex(l => string.Equals(l.Code, _storageService.CurrentSettings.Language, StringComparison.OrdinalIgnoreCase));
         AutoCheckUpdates = _storageService.CurrentSettings.AutoCheckUpdates;
         AutoDownloadUpdates = _storageService.CurrentSettings.AutoDownloadUpdates;
         ReduceMotion = _storageService.CurrentSettings.ReduceMotion;
@@ -375,12 +372,7 @@ public partial class SettingsViewModel : ObservableObject
     public void SetLanguage(int index)
     {
         SelectedLanguageIndex = index;
-        string langCode = index switch
-        {
-            1 => "en",
-            2 => "uk",
-            _ => "System"
-        };
+        string langCode = index > 0 ? _localizationService.AvailableLanguages[index - 1].Code : "System";
         var settings = _storageService.CurrentSettings;
         settings.Language = langCode;
         _ = _storageService.SaveSettingsAsync(settings);
@@ -1499,24 +1491,13 @@ public partial class SettingsViewModel : ObservableObject
                 }
             }
 
-            if (totalMoments == 0)
-            {
-                MomentsStatsFormatted = _localizationService.EffectiveLanguage == "uk" 
-                    ? "0 збережених моментів" 
-                    : "0 moments saved";
-            }
-            else
-            {
-                string mPlural = _localizationService.FormatPlural("Plural_Moment", totalMoments);
-                string cPlural = _localizationService.FormatPlural("Plural_Clip", clipsWithMoments);
-                MomentsStatsFormatted = _localizationService.EffectiveLanguage == "uk"
-                    ? $"{totalMoments} {mPlural} у {clipsWithMoments} {cPlural}"
-                    : $"{totalMoments} {mPlural} across {clipsWithMoments} {cPlural}";
-            }
+            string moments = $"{totalMoments} {_localizationService.FormatPlural("Plural_Moment", totalMoments)}";
+            string clips = $"{clipsWithMoments} {_localizationService.FormatPlural("Plural_Clip", clipsWithMoments)}";
+            MomentsStatsFormatted = totalMoments == 0 ? moments : string.Format(_localizationService["Storage_MomentsStats"], moments, clips);
         }
         catch
         {
-            MomentsStatsFormatted = "0 moments saved";
+            MomentsStatsFormatted = string.Empty;
         }
     }
 

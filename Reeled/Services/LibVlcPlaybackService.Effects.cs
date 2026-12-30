@@ -162,7 +162,10 @@ public partial class LibVlcPlaybackService
             foreach (var d in devices)
             {
                 if (string.IsNullOrEmpty(d.DeviceIdentifier) && string.IsNullOrEmpty(d.Description)) continue;
-                result.Add((d.DeviceIdentifier ?? string.Empty, d.Description ?? d.DeviceIdentifier ?? string.Empty));
+                // The one without an id follows Windows; LibVLC only has an English name for it
+                result.Add(string.IsNullOrEmpty(d.DeviceIdentifier)
+                    ? (string.Empty, App.GetService<ILocalizationService>()["Playback_AudioOutputDefault"])
+                    : (d.DeviceIdentifier, d.Description ?? d.DeviceIdentifier));
             }
         }
         catch (Exception ex)

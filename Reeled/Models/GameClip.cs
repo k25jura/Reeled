@@ -169,6 +169,7 @@ public partial class GameClip : ObservableObject
         OnPropertyChanged(nameof(FormattedBookmarkCount));
         OnPropertyChanged(nameof(ShowBookmarkBadge));
         OnPropertyChanged(nameof(FormattedFileSize));
+        OnPropertyChanged(nameof(ShareTip));
     }
 
     public void NotifyMomentsBadgeChanged() => OnPropertyChanged(nameof(ShowBookmarkBadge));
@@ -176,9 +177,13 @@ public partial class GameClip : ObservableObject
     /// <summary>How many times this clip was shared (links and copies kept in the share history).</summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsShared))]
+    [NotifyPropertyChangedFor(nameof(ShareTip))]
     private int _shareCount;
 
     public bool IsShared => ShareCount > 0;
+
+    /// <summary>Tooltip and screen reader name of the badge, which itself only shows the number.</summary>
+    public string ShareTip => $"{App.GetService<Services.ILocalizationService>()["Nav_Shared"]}: {ShareCount}";
 
     public string FormattedDuration => _cachedFormattedDuration ??=
         Duration.Hours > 0
@@ -240,9 +245,7 @@ public partial class GameClip : ObservableObject
                 if (diff.TotalDays < 7)
                     return local.ToString("ddd HH:mm", culture);
 
-                return loc.EffectiveLanguage == "uk"
-                    ? local.ToString("dd.MM.yyyy HH:mm", culture)
-                    : local.ToString("yyyy-MM-dd HH:mm", culture);
+                return local.ToString(loc.DateTimeFormat, culture);
             }
         }
         catch { }

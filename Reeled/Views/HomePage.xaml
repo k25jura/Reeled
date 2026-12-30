@@ -406,7 +406,8 @@
                                 CornerRadius="4"
                                 VerticalAlignment="Center"
                                 Click="OnShareBadgeClick"
-                                ToolTipService.ToolTip="Shared"
+                                ToolTipService.ToolTip="{x:Bind ShareTip, Mode=OneWay}"
+                                AutomationProperties.Name="{x:Bind ShareTip, Mode=OneWay}"
                                 Visibility="{x:Bind IsShared, Mode=OneWay, Converter={StaticResource BoolToVisibilityConverter}}">
                             <StackPanel Orientation="Horizontal" Spacing="4">
                                 <FontIcon Glyph="&#xE72D;" FontSize="10" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
@@ -1488,7 +1489,8 @@
                                                 MinWidth="0"
                                                 MinHeight="0"
                                                 Click="OnShareBadgeClick"
-                                                ToolTipService.ToolTip="Shared"
+                                                ToolTipService.ToolTip="{x:Bind ShareTip, Mode=OneWay}"
+                                                AutomationProperties.Name="{x:Bind ShareTip, Mode=OneWay}"
                                                 Visibility="{x:Bind IsShared, Mode=OneWay, Converter={StaticResource BoolToVisibilityConverter}}">
                                             <Button.Resources>
                                                 <SolidColorBrush x:Key="ButtonBackgroundPointerOver" Color="#D91E242E" />

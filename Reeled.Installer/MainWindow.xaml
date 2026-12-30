@@ -432,7 +432,7 @@
                     BorderThickness="0,1,0,0"
                     Padding="28,14">
                 <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="10">
-                    <Button x:Name="BackButton"
+                    <Button AutomationProperties.Name="{x:Bind BackButtonText.Text, Mode=OneWay}" x:Name="BackButton"
                             Click="OnBackClicked"
                             IsEnabled="False"
                             MinWidth="96"
@@ -443,7 +443,7 @@
                             <TextBlock x:Name="BackButtonText" Text="Back" VerticalAlignment="Center" />
                         </StackPanel>
                     </Button>
-                    <Button x:Name="NextButton"
+                    <Button AutomationProperties.Name="{x:Bind NextButtonText.Text, Mode=OneWay}" x:Name="NextButton"
                             Click="OnNextClicked"
                             Style="{ThemeResource AccentButtonStyle}"
                             MinWidth="104"

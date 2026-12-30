@@ -53,7 +53,7 @@
 - **Motion & keyframes**: Animate position, scale, rotation, opacity, and effects over time.
 - **Effects & color presets**: Add mirror, invert, pixelate, RGB split, fisheye, vignette, sepia, sharpen, or quick color presets.
 - **Captions & text**: Add styled text with any installed font, gradients, outlines, backgrounds, and drop shadows.
-- **Speed, audio & export**: Speed up or slow down clips, adjust audio volume or mute tracks, save `.reeled` projects to finish later, export straight to video, or send directly to Share.
+- **Speed, audio & export**: Speed up or slow down clips, adjust audio volume or mute tracks, save `.reeledproject` projects to finish later, export straight to video, or send directly to Share.
 - **Projects page & drafts**: Find your projects in the library with a thumbnail and last edit. Unsaved work is kept as a draft if the app closes unexpectedly.
 
 <p align="center">
@@ -104,7 +104,7 @@ See [docs/shortcuts.md](docs/shortcuts.md) for the full list of keyboard and mou
 - **Video Player**: `LibVLCSharp.WinUI` and native VideoLAN LibVLC 3.0 (Direct3D11 SwapChainPanel)
 - **Clip Editor**: Win2D (`Microsoft.Graphics.Win2D`) GPU compositor, Windows `AudioGraph` audio engine, and FFmpeg (`FFMpegCore`) for encoding and export
 - **Thumbnails**: Windows Shell `StorageItemThumbnail` with persistent disk caching
-- **Storage**: JSON storage for user settings, watched folders, clip metadata, and `.reeled` editor projects
+- **Storage**: JSON storage for user settings, watched folders, clip metadata, and `.reeledproject` editor projects
 
 ## Getting Started
 
